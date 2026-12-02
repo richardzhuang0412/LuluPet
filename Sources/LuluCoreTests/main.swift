@@ -488,7 +488,10 @@ do {
             }
             func sound(_ n: String) -> String? { ((cobj[n] as? [String: Any])?["sound"]) as? String }
             check(sound("hug_sit") == "hug_missyou" && sound("hug") == nil && sound("hug_slow") == nil && sound("hug_soft") == nil, "shipped couples: only hug_sit says 我想你了")
-            check(sound("angry") == "angry_hmph" && sound("dance") == "dance_lalala" && sound("comfort") == "comfort_missyou", "shipped couples: pair sounds")
+            check(sound("angry") == "angry_hmph" && sound("comfort") == "comfort_missyou", "shipped couples: pair sounds")
+            // The dance clip lost its own line in the 2026-12 sound review: it now plays its category sound, which must have a file.
+            check(sound("dance") == nil && SoundEvent.meetingKeys(reaction: [], clipSound: sound("dance"), fallback: [], couple: "dance") == ["happy"]
+                  && !SoundManifest(url: URL(fileURLWithPath: "assets/sounds.json")).files(for: "happy").isEmpty, "shipped couples: dance has no bound sound and plays the happy category")
         }
     }
 }
@@ -914,7 +917,7 @@ do {
             check(shippedSounds.files(for: "poke").contains("v4/S03.m4a") && shippedSounds.files(for: "hug").contains("v4/S06.m4a") && shippedSounds.files(for: "cry").contains("v4/S08.m4a")
                   && shippedSounds.files(for: "angry").contains("v4/S10.m4a") && shippedSounds.files(for: "doze").contains("v4/S38.m4a") && shippedSounds.files(for: "doze").contains("v4/S39.m4a"),
                   "shipped sounds: category additions")
-            check(shippedSounds.files(for: "dance_lalala") == ["v4/S05.m4a"] && shippedSounds.files(for: "angry_hmph") == ["v4/S10.m4a"]
+            check(shippedSounds.files(for: "angry_hmph") == ["v4/S10.m4a"]
                   && shippedSounds.files(for: "hug_missyou") == ["v4/S06.m4a"] && shippedSounds.files(for: "comfort_missyou") == ["v4/S06.m4a"], "shipped sounds: pair sounds")
             let all = shippedSounds.entries.values.flatMap { $0 }
             check(all.allSatisfy { FileManager.default.fileExists(atPath: "assets/sounds/" + $0) }, "shipped sounds: every file exists")
@@ -3441,7 +3444,8 @@ do {
 do {
     let sm = SoundManifest(url: URL(fileURLWithPath: "assets/sounds.json"))
     let files = sm.files(for: "leave")
-    check(files.count == 10 && files.allSatisfy { FileManager.default.fileExists(atPath: "assets/sounds/" + $0) }, "shipped sounds: 10 leave footsteps, all present")
+    // 10 at first; the spring one was removed after the 2026-12 sound review.
+    check(files.count == 9 && files.allSatisfy { FileManager.default.fileExists(atPath: "assets/sounds/" + $0) }, "shipped sounds: 9 leave footsteps, all present")
 }
 
 // MARK: v0.15.5 叫 TA 升级

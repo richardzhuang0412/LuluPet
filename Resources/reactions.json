@@ -32,7 +32,7 @@
    "cuddle_bed"
   ],
   "visitor": {
-   "lumei": "lumei_more_07",
+   "lumei": "lumei_spin_01",
    "lulu": "vid_07"
   }
  },
@@ -55,7 +55,7 @@
   ],
   "visitor": {
    "lumei": [
-    "lumei_more_07",
+    "lumei_spin_01",
     "lumei_shy_03"
    ],
    "lulu": "vid_07"
@@ -94,7 +94,7 @@
   "couple": "none",
   "visitor": {
    "lumei": [
-    "lumei_more_08",
+    "lumei_happy_01",
     "lumei_stretch_01"
    ],
    "lulu": "lulu_celebrate_01"
@@ -112,7 +112,7 @@
  "heart": {
   "couple": "none",
   "visitor": {
-   "lumei": "lumei_more_07",
+   "lumei": "lumei_spin_01",
    "lulu": "vid_08"
   }
  },
@@ -120,7 +120,7 @@
   "couple": "none",
   "visitor": {
    "lumei": [
-    "lumei_more_07",
+    "lumei_spin_01",
     "lumei_shy_03"
    ],
    "lulu": "vid_07"
@@ -233,7 +233,7 @@
   "couple": "none",
   "visitor": {
    "lumei": [
-    "lumei_more_08",
+    "lumei_happy_01",
     "lumei_stretch_01"
    ],
    "lulu": "lulu_think_03"
@@ -248,7 +248,7 @@
   ],
   "visitor": {
    "lumei": [
-    "lumei_more_08",
+    "lumei_happy_01",
     "lumei_idle_03"
    ],
    "lulu": "lulu_shy_02"
@@ -310,7 +310,7 @@
   ],
   "visitor": {
    "lumei": [
-    "lumei_more_07",
+    "lumei_spin_01",
     "lumei_shy_03"
    ],
    "lulu": "vid_07"
@@ -324,7 +324,7 @@
   ],
   "visitor": {
    "lumei": [
-    "lumei_more_07",
+    "lumei_spin_01",
     "lumei_shy_03"
    ],
    "lulu": "vid_07"
@@ -334,7 +334,7 @@
   "couple": "none",
   "visitor": {
    "lumei": [
-    "lumei_more_07",
+    "lumei_spin_01",
     "lumei_shy_03"
    ],
    "lulu": "vid_07"
@@ -344,7 +344,7 @@
   "couple": "none",
   "visitor": {
    "lumei": [
-    "lumei_more_07",
+    "lumei_spin_01",
     "lumei_shy_03"
    ],
    "lulu": "vid_07"
@@ -359,7 +359,7 @@
   ],
   "visitor": {
    "lumei": [
-    "lumei_more_08",
+    "lumei_happy_01",
     "lumei_idle_03"
    ],
    "lulu": "lulu_shy_02"
@@ -368,21 +368,21 @@
  "xindong": {
   "couple": "none",
   "visitor": {
-   "lumei": "lumei_more_07",
+   "lumei": "lumei_spin_01",
    "lulu": "vid_08"
   }
  },
  "aini": {
   "couple": "none",
   "visitor": {
-   "lumei": "lumei_more_07",
+   "lumei": "lumei_spin_01",
    "lulu": "vid_08"
   }
  },
  "xingfu": {
   "couple": "none",
   "visitor": {
-   "lumei": "lumei_more_07",
+   "lumei": "lumei_spin_01",
    "lulu": "vid_08"
   }
  },
@@ -567,7 +567,7 @@
   "couple": "none",
   "visitor": {
    "lumei": [
-    "lumei_more_08",
+    "lumei_happy_01",
     "lumei_stretch_01"
    ],
    "lulu": "lulu_think_03"
@@ -630,7 +630,7 @@
   "couple": "none",
   "visitor": {
    "lumei": [
-    "lumei_more_08",
+    "lumei_happy_01",
     "lumei_stretch_01"
    ],
    "lulu": "lulu_think_03"
@@ -689,7 +689,7 @@
   ],
   "visitor": {
    "lumei": [
-    "lumei_more_08",
+    "lumei_happy_01",
     "lumei_idle_03"
    ],
    "lulu": "lulu_shy_02"
@@ -708,7 +708,7 @@
    "cuddle_bed"
   ],
   "visitor": {
-   "lumei": "lumei_more_07",
+   "lumei": "lumei_spin_01",
    "lulu": "vid_07"
   }
  },
@@ -716,7 +716,7 @@
   "couple": "none",
   "visitor": {
    "lumei": [
-    "lumei_more_07",
+    "lumei_spin_01",
     "lumei_shy_03"
    ],
    "lulu": "vid_07"
@@ -742,7 +742,7 @@
    "cuddle_bed"
   ],
   "visitor": {
-   "lumei": "lumei_more_07",
+   "lumei": "lumei_spin_01",
    "lulu": "vid_07"
   }
  },
@@ -765,7 +765,7 @@
   "couple": "none",
   "visitor": {
    "lumei": [
-    "lumei_more_08",
+    "lumei_happy_01",
     "lumei_stretch_01"
    ],
    "lulu": "lulu_think_03"

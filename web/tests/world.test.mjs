@@ -37,7 +37,7 @@ test("catalog: outfits, named clips, weather, couples, reactions, tool pools fro
     assert.deepEqual(cat.toolPool("eyedrops", "lumei"), []);
     const r = R.reactionFor(cat.reactions, "sticker", "missyou");
     assert.ok(r.couples.includes("hug"));
-    assert.deepEqual(R.visitorClips(r, "lumei"), ["lumei_more_07"]);
+    assert.deepEqual(R.visitorClips(r, "lumei"), ["lumei_spin_01"]);
   }
 });
 

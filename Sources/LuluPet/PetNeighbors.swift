@@ -40,6 +40,7 @@ enum PetNeighbors {
     /// On-screen pet windows of other LuluPet processes. `maxAge` lets callers that run often
     /// (bubble following a drag) reuse a recent answer.
     static func others(maxAge: TimeInterval = 0) -> [Pet] {
+        if DemoHooks.enabled { return [] }   // recording: every instance stands for its own Mac
         let now = ProcessInfo.processInfo.systemUptime
         if maxAge > 0, let cache, now - cache.time <= maxAge { return cache.pets }
         let pets = query()

@@ -8,7 +8,7 @@
   "flowers": {"gif": "couple_flowers_01", "speed": 0.8, "facing": "lulu-right", "frames": [1]},
   "angry": {"gif": "couple_angry_01", "speed": 0.8, "facing": "lulu-right", "sound": "angry_hmph"},
   "happy": {"gif": "couple_happy_01", "speed": 0.8, "facing": "lulu-right", "frames": [14]},
-  "dance": {"gif": "couple_dance_08", "speed": 0.8, "facing": "lulu-right", "sound": "dance_lalala"},
+  "dance": {"gif": "couple_dance_08", "speed": 0.8, "facing": "lulu-right"},
   "bench": {"gif": "couple_bench_01", "speed": 0.8, "facing": "lulu-left"},
   "walk": {"gif": "couple_walk_02", "speed": 0.8, "facing": "lulu-left"},
   "wink": {"gif": "couple_wink_01", "speed": 0.8, "facing": "lulu-left"},

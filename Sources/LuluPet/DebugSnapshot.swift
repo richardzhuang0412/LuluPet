@@ -123,10 +123,22 @@ enum DebugSnapshot {
         // They are hidden while AppKit draws, so cacheDisplay can't add their stale model state on top.
         var raw: [(layer: CALayer, shown: CALayer, offset: CGPoint)] = []
         if !String(describing: type(of: view)).contains("Hosting") {
-            for sub in view.layer?.sublayers ?? [] where (sub.delegate as? NSView) == nil && (sub.contents != nil || !(sub.sublayers ?? []).isEmpty) {
-                raw.append((sub, sub.presentation() ?? sub, .zero))
+            if DemoHooks.enabled {
+                // --demo-hooks: in the real z-order (hearts / toasts are added after the sprite view, so they are in
+                // front of the sprite on screen; the loop below draws them behind it).
+                for sub in view.layer?.sublayers ?? [] {
+                    if let v = sub.delegate as? NSView {
+                        if view.subviews.contains(v) { collectLayers(of: v, offset: v.frame.origin, into: &raw) }
+                    } else if sub.contents != nil || !(sub.sublayers ?? []).isEmpty {
+                        raw.append((sub, sub.presentation() ?? sub, .zero))
+                    }
+                }
+            } else {
+                for sub in view.layer?.sublayers ?? [] where (sub.delegate as? NSView) == nil && (sub.contents != nil || !(sub.sublayers ?? []).isEmpty) {
+                    raw.append((sub, sub.presentation() ?? sub, .zero))
+                }
+                for subview in view.subviews { collectLayers(of: subview, offset: subview.frame.origin, into: &raw) }
             }
-            for subview in view.subviews { collectLayers(of: subview, offset: subview.frame.origin, into: &raw) }
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

@@ -142,7 +142,7 @@ final class ComposeWindow: NSPanel {
             onOpenStickerSettings: { [weak self] in self?.dismiss(); self?.onOpenStickerSettings?() },
             onClose: { [weak self] in self?.dismiss() }
         )
-        let host = NSHostingView(rootView: view)
+        let host = DemoHooks.enabled ? DemoFirstClickHostingView(rootView: view) : NSHostingView(rootView: view)
         host.sizingOptions = [.intrinsicContentSize]
         contentView = host
         setContentSize(host.fittingSize)
@@ -161,7 +161,7 @@ final class ComposeWindow: NSPanel {
         setFrame(NSRect(origin: origin, size: size), display: true)
     }
 
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { !DemoHooks.enabled }   // --demo-hooks: a recording instance never takes the keyboard
     override var canBecomeMain: Bool { false }
 
     /// Esc (routed through the field editor / responder chain): clears 「搜表情」 first, closes the panel when there is
@@ -188,6 +188,10 @@ final class ComposeWindow: NSPanel {
         let left = NSPoint(x: petFrame.minX - size.width - 4, y: y), right = NSPoint(x: petFrame.maxX + 4, y: y)
         setFrameOrigin(PetNeighbors.bestOrigin([left, right], size: size, in: vf))
 
+        if DemoHooks.enabled {   // recording: no activation, not key, and a click elsewhere does not close it
+            orderFrontRegardless()
+            return
+        }
         NSApp.activate()
         makeKeyAndOrderFront(nil)
         if outsideClickMonitor == nil {
@@ -206,6 +210,7 @@ final class ComposeWindow: NSPanel {
         isDismissing = true
         orderOut(nil)
         isDismissing = false
+        DemoHooks.log("compose-close")
         // prelaunch: a dismissed panel is never shown again (each open builds a new one), but the app keeps the old
         // window until the next open — drop its SwiftUI tree so its TimelineViews (weather minute tick, tools timers)
         // and models stop. Deferred: dismiss() is often called from inside a SwiftUI button action.
@@ -408,12 +413,12 @@ private struct ComposeView: View {
             }
 
             HStack(spacing: 8) {
-                quickButton("❤️ 发送爱心", filled: true, help: "给TA发一颗爱心", action: onSendHeart)
+                quickButton("❤️ 发送爱心", filled: true, help: "给TA发一颗爱心", action: onSendHeart).demoAnchor("heart")
                 quickButton("去找TA 🏃", filled: false, help: "跑去TA的桌面串门（TA不在线时会跑回来）", action: onGoVisit)
             }
 
             HStack(spacing: 8) {
-                quickButton("💧 叫 TA 喝水", filled: false, help: "让 TA 的宠物跑过去叫 TA 喝水") { onSendRemind(.water) }
+                quickButton("💧 叫 TA 喝水", filled: false, help: "让 TA 的宠物跑过去叫 TA 喝水") { onSendRemind(.water) }.demoAnchor("water")
                 quickButton("🧍 叫 TA 起来动动", filled: false, help: "让 TA 的宠物跑过去叫 TA 起来动动") { onSendRemind(.stand) }
             }
 
@@ -431,6 +436,23 @@ private struct ComposeView: View {
                         // prelaunch-A: the limit is in UTF-16 units (like the Firebase rules), not Characters
                         if new.utf16.count > Message.maxTextLength { text = Message.clampText(new) }
                     }
+                    .demoAnchor("field")
+                    .onReceive(NotificationCenter.default.publisher(for: DemoHooks.typeNote)) { note in
+                        // --demo-type: one chunk of text, as if an IME candidate was committed
+                        guard DemoHooks.enabled, let chunk = note.object as? String else { return }
+                        text += chunk
+                        DemoHooks.log("type", "chunk=\(chunk) chars=\(text.count) \(DemoHooks.anchorFields())")
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: DemoHooks.pressNote)) { note in
+                        // --demo-press fallback (the synthetic click did not reach the button): the button's own action
+                        guard DemoHooks.enabled, let name = note.object as? String else { return }
+                        switch name {
+                        case "send": send()
+                        case "heart": onSendHeart()
+                        case "water": onSendRemind(.water)
+                        default: break
+                        }
+                    }
                 Button(action: send) {
                     Text("发送")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -441,6 +463,7 @@ private struct ComposeView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(trimmed.isEmpty)
+                .demoAnchor("send")
             }
 
             if !stickers.isEmpty {

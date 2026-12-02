@@ -35,6 +35,12 @@
 <!-- recent-changes:start -->
 ## 最近更新
 
+**v0.21.1（2026-12-01）**
+
+- 噜妹的默认造型不再中途换衣服：开心蹦一下、被点一下、收到爱心或早安这类表情时，都还是那身粉色连体衣
+- 点一下噜妹的反应短了很多：原来一次要 10 秒，现在 3 秒多
+- 整理了声音：去掉 6 条听着别扭的，另外 8 条裁掉了多余的尾巴、杂音和背景音乐
+
 **v0.21.0（2026-11-21）**
 
 - 新增「搜表情」：快捷栏下面多了一个 🔍 搜索框，输入名字就能找到表情，回车直接发第一个
@@ -44,10 +50,6 @@
 **v0.20.3（2026-11-03）**
 
 - 眼药水提醒晚了会说清楚：比如你 12 点多才回到电脑前，宠物会说「11 点那次还没滴哦（晚了 1 小时 17 分）」，不会再像是把时间弄错了
-
-**v0.20.2（2026-11-01）**
-
-- 说明文档整理了一遍：README 开头告诉你从哪里开始（Mac、公司电脑的网页版、iPhone、Pixoo 像素屏），补了网页版和手机的截图和常见问题
 
 完整的更新日志见 [CHANGELOG.md](CHANGELOG.md)。
 <!-- recent-changes:end -->
@@ -511,4 +513,4 @@ scripts/update_signing_key.sh verify F F.sig   # 用 UpdateKey.swift 里的公�
 - 测试用临时密钥：`LULUPET_SIGNING_KEY_FILE=/tmp/k LULUPET_UPDATE_KEY_SWIFT=/tmp/K.swift scripts/update_signing_key.sh init`
   不会碰真实密钥或仓库文件。
 
-<!-- docs-synced: v0.20.3 -->
+<!-- docs-synced: v0.21.1 -->

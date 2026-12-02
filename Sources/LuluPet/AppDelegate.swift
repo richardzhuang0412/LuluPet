@@ -669,6 +669,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         runV04Demos()
         runV05Demos()
+        DemoHooks.start(openCompose: { [weak self] in self?.pet?.onCompose?() },   // --demo-hooks (scripted recordings)
+                        petRect: { [weak self] in self?.pet?.visibleSpriteScreenRect })
         if let s = options.demoPomodoro { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.tools.demoPomodoro(focusSeconds: s) } }
         for (kind, t) in options.demoReminders { tools.demoReminder(kind, after: t) }
         // Background music (if turned on) once at launch, when the pet is on screen.

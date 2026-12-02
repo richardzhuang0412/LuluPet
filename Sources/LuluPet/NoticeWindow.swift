@@ -41,8 +41,9 @@ final class NoticeWindow: NSPanel {
         setContentSize(host.fittingSize)
         position(beside: petFrame)
         orderFrontRegardless()
+        DemoHooks.log("notice-show", "win=\(DemoHooks.fmt(frame))")
 
-        installMonitors()
+        if !DemoHooks.enabled { installMonitors() }   // recording: a click in another app must not close it
         hideWork?.cancel()
         hideWork = nil
         if let autoHide {
@@ -57,6 +58,7 @@ final class NoticeWindow: NSPanel {
         hideWork = nil
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
+        if isVisible { DemoHooks.log("notice-close") }
         orderOut(nil)
     }
 

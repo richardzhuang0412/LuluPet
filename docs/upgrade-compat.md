@@ -105,7 +105,7 @@
 | | `"heightFactor": 0.7` | 半身动画画得小一点（占桌宠高度的比例，0.3…1.5，缺省 1）。写进 `Couples/<name>/meta.json` |
 | `reactions.json` 的访客动画条目 / `sprites.json` 的 fidgets / stay | `"sound": "<sounds.json 的键>"` | 动画开始时放的声音（写进造型的 `clips.json` / `fidgets.json` 条目），配音和画面对齐 |
 | `reactions.json` | 伪条目 `"click"`：`{"visitor": {"lulu": [...]}}` | 单击桌宠时有 `ReactionTable.clickChance`（20%）的概率播这里的搞笑动画，代替普通 react |
-| `sounds.json` | 新的自定义键（`hug_missyou` / `comfort_missyou` / `angry_hmph` / `dance_lalala` / `sleep_snore` / `lulu_comein`） | 只被上面的 `"sound"` 引用，不是事件 |
+| `sounds.json` | 新的自定义键（`hug_missyou` / `comfort_missyou` / `angry_hmph` / `sleep_snore` / `lulu_comein`） | 只被上面的 `"sound"` 引用，不是事件。当时还有一个 `dance_lalala`（`dance` 合体动画的“啦啦啦”），2026-12 声音审听后删掉了：`dance` 不再绑定声音，改放类别声音 `happy`。声音文件随 App 打包、两边各放各的，删掉一个键不影响和旧版本互通 |
 | `changelog.json`（v0.13） | `[{"version": "0.12.2", "date": "2026-10-07", "items": ["…"]}]` | 只读资源，构建时从 `assets/changelog.json` 复制成 `Resources/changelog.json`；字段只增不改，读不出来 = 空日志，不弹卡片 |
 
 新增 / 改动的 `couples.json` 键名（`sleep` / `cuddle_bed` / `coldwar` / `makeup` / `comfort` / `hug_bed` / `sniff` / `bite` / `shout` / `lean`）只增不删；`reactions.json` 里引用了不存在的合体动画时，构建会警告、运行时从池里跳过。

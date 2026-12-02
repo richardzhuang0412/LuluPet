@@ -5,8 +5,6 @@
   "arrive_05.m4a",
   "v2/arrive_01.m4a",
   "v2/arrive_02.m4a",
-  "v2/arrive_03.m4a",
-  "v2/arrive_04.m4a",
   {
    "file": "v4/S01.m4a",
    "visitor": "lulu"
@@ -20,7 +18,6 @@
  "leave": [
   "v5/leave_L02.m4a",
   "v5/leave_L03.m4a",
-  "v5/leave_L04.m4a",
   "v5/leave_L07.m4a",
   "v5/leave_L09.m4a",
   "v5/leave_L10.m4a",
@@ -49,8 +46,6 @@
  ],
  "poke": [
   "poke_05.m4a",
-  "v2/poke_01.m4a",
-  "v2/poke_03.m4a",
   "v4/S03.m4a"
  ],
  "hug": [
@@ -109,6 +104,5 @@
   }
  ],
  "angry_hmph": "v4/S10.m4a",
- "dance_lalala": "v4/S05.m4a",
  "lulu_comein": "v4/lulu_comein.m4a"
 }

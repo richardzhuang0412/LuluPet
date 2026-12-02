@@ -17,6 +17,11 @@ import UniformTypeIdentifiers
 /// window frames over the recording, clipped to the screen, padded, even size), `--record-pad P` (36),
 /// `--record-bg PATH` (aspect-fills the main screen; default a soft pastel gradient), `--record-menubar`
 /// (a thin mock menu bar with 🍊 across the top of the crop), `--record-min W,H` (smallest auto crop).
+///
+/// `--record-layers` (scripted video recordings): no composited frames; the window images stay in `DIR/layers/` and
+/// `DIR/layers.txt` lists every frame as one JSON line: `{"ts": unix ms, "w": [{"n": class, "id": window number,
+/// "t": title, "x", "y", "w", "h": screen frame in points (Cocoa, bottom-left origin), "a": alpha, "f": layer file}]}`
+/// (back to front). A compositor can then place each window by itself, at any time between two frames.
 @MainActor
 final class DemoRecorder {
     struct Options {
@@ -31,6 +36,8 @@ final class DemoRecorder {
         var minSize = CGSize(width: 0, height: 0)
         var background: String?
         var menuBar = false
+        /// `--record-layers`: keep the per-window images and write layers.txt instead of composited frames.
+        var keepLayers = false
 
         init?(_ args: [String]) {
             guard let i = args.firstIndex(of: "--record"), i + 1 < args.count else { return nil }
@@ -56,10 +63,12 @@ final class DemoRecorder {
             }
             background = value("--record-bg")
             menuBar = args.contains("--record-menubar")
+            keepLayers = args.contains("--record-layers")
         }
     }
 
-    private struct Layer { var file: String; var frame: NSRect; var alpha: CGFloat; var name: String; var image: CGSize }
+    private struct Layer { var file: String; var frame: NSRect; var alpha: CGFloat; var name: String; var image: CGSize
+                           var number = 0; var title = "" }
     private struct Frame { var ts: Int64; var layers: [Layer] }
 
     static private(set) var shared: DemoRecorder?
@@ -136,7 +145,7 @@ final class DemoRecorder {
                 lastLayer[w.windowNumber] = (pixels, file)
             }
             layers.append(Layer(file: file, frame: w.frame, alpha: w.alphaValue, name: String(describing: type(of: w)),
-                                image: CGSize(width: img.width, height: img.height)))
+                                image: CGSize(width: img.width, height: img.height), number: w.windowNumber, title: w.title))
         }
         frames.append(Frame(ts: ts, layers: layers))
     }
@@ -149,6 +158,10 @@ final class DemoRecorder {
         timer = nil
         guard let main = NSScreen.main ?? NSScreen.screens.first else { return }
         let screen = main.frame
+        if options.keepLayers {
+            writeLayerIndex(screen: screen)
+            return
+        }
         let bottom = max(screen.minY, main.visibleFrame.minY - 12)   // just below the pets' feet (above the Dock)
         let anchored = options.anchoredSize.map { NSRect(x: screen.maxX - $0.width, y: bottom, width: $0.width, height: $0.height) }
         let region = (options.region ?? anchored ?? autoRegion(screen: screen)).integral
@@ -186,6 +199,30 @@ final class DemoRecorder {
             .write(to: options.dir.appendingPathComponent("region.txt"), atomically: true, encoding: .utf8)
         try? FileManager.default.removeItem(at: layersDir)
         NSLog("[lulu] record: %ld frames (%ld window images), region %@ → %@", frames.count, layerCount, NSStringFromRect(region), options.dir.path)
+    }
+
+    /// `--record-layers`: layers.txt (one JSON line per frame) + timestamps.txt + region.txt (the whole main screen);
+    /// the window images stay in `layers/`.
+    private func writeLayerIndex(screen: NSRect) {
+        var lines: [String] = []
+        var stamps: [String] = []
+        for (i, f) in frames.enumerated() {
+            let ws: [[String: Any]] = f.layers.map { l in
+                ["n": l.name, "id": l.number, "t": l.title, "x": Double(l.frame.minX), "y": Double(l.frame.minY),
+                 "w": Double(l.frame.width), "h": Double(l.frame.height), "a": Double(l.alpha), "f": l.file,
+                 "iw": Int(l.image.width), "ih": Int(l.image.height)]
+            }
+            let obj: [String: Any] = ["i": i + 1, "ts": f.ts, "w": ws]
+            if let d = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]), let s = String(data: d, encoding: .utf8) {
+                lines.append(s)
+            }
+            stamps.append("\(i + 1) \(f.ts)")
+        }
+        try? lines.joined(separator: "\n").write(to: options.dir.appendingPathComponent("layers.txt"), atomically: true, encoding: .utf8)
+        try? stamps.joined(separator: "\n").write(to: options.dir.appendingPathComponent("timestamps.txt"), atomically: true, encoding: .utf8)
+        try? "\(Int(screen.minX)) \(Int(screen.minY)) \(Int(screen.width)) \(Int(screen.height))"
+            .write(to: options.dir.appendingPathComponent("region.txt"), atomically: true, encoding: .utf8)
+        NSLog("[lulu] record: %ld frames, %ld window images kept in layers/ (--record-layers) → %@", frames.count, layerCount, options.dir.path)
     }
 
     /// Union of every recorded window frame, clipped to the screen, padded, at least `minSize`, kept on screen.

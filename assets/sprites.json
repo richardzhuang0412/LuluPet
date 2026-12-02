@@ -5,19 +5,19 @@
       "reactionClips": {"exclude": ["lumei_shy_03", "lumei_idle_03", "lumei_stretch_01"]},
       "idle": "lumei_more_01",
       "quiet": {"gif": "lumei_more_01", "frame": 0},
-      "react": "lumei_more_07",
-      "happy": "lumei_more_08",
+      "react": {"gif": "lumei_spin_01", "speed": 0.8},
+      "happy": {"gif": "lumei_happy_01", "speed": 0.7},
       "doze": {"gif": "lumei_spin_01", "frame": 0},
       "fidgets": [
         {"gif": "lumei_spin_01", "speed": 0.7},
         {"gif": "lumei_celebrate_01", "speed": 0.6, "scale": 0.93},
         {"gif": "lumei_dance_01", "speed": 0.6},
         {"gif": "lumei_pout_01", "speed": 0.7, "scale": 0.9},
-        {"gif": "lumei_more_08", "speed": 0.7}
+        {"gif": "lumei_happy_01", "speed": 0.6}
       ],
       "stay": [
         {"gif": "lumei_clap_01", "speed": 0.7},
-        {"gif": "lumei_more_07", "speed": 0.7},
+        {"gif": "lumei_more_01"},
         {"gif": "lumei_idle_02", "speed": 0.6, "scale": 0.88}
       ]
     },

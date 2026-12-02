@@ -164,6 +164,7 @@ final class BubbleWindow: NSPanel {
             render()
             onShow?(item)
             item.onShown?()
+            demoShown(item)
         } else {
             bubbleView.setPendingCount(items.waiting.count)
             relayout()
@@ -190,14 +191,47 @@ final class BubbleWindow: NSPanel {
         autoHideWork?.cancel()
         autoHideWork = nil
         guard let done = items.acknowledge() else { return }
+        DemoHooks.log("bubble-close")
         if !viaButton { done.onClose?() }
         onDismiss?(done)
         if let next = current {
             render()
             onShow?(next)
             next.onShown?()
+            demoShown(next)
         } else {
             orderOut(nil)
+        }
+    }
+
+    // MARK: --demo-hooks (scripted recordings; see DemoHooks)
+
+    /// The bubble that just became current: log where it and its buttons are, and press its button after the time
+    /// `--demo-ack-after` / `--demo-reply-after` asks for.
+    private func demoShown(_ item: BubbleItem) {
+        guard DemoHooks.enabled else { return }
+        DemoHooks.log("bubble-show", "kind=\(debugDescription_) win=\(DemoHooks.fmt(frame)) \(bubbleView.demoButtonFields())")
+        let wait = item.wantsAck ? DemoHooks.ackAfter : item.buttons.isEmpty ? nil : DemoHooks.replyAfter
+        guard let wait else { return }
+        let id = item.message?.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, let c = self.current, c.message?.id == id else { return }
+            self.demoPress(c.wantsAck ? "ack" : "tool0")
+        }
+    }
+
+    /// Presses a bubble button the way a click does: it darkens for 100 ms, then acts.
+    func demoPress(_ name: String) {
+        guard DemoHooks.enabled, let (button, rect) = bubbleView.demoButton(name) else { return }
+        DemoHooks.log("bubble-press", "name=\(name) phase=down rect=\(DemoHooks.fmt(rect)) win=\(DemoHooks.fmt(frame))")
+        button.demoHold(0.1) { [weak self] in
+            DemoHooks.log("bubble-press", "name=\(name) phase=up rect=\(DemoHooks.fmt(rect))")
+            switch name {
+            case "ack": self?.pressAck()
+            case "tool0": self?.pressToolButton(0)
+            case "tool1": self?.pressToolButton(1)
+            default: self?.pressButton()
+            }
         }
     }
 
@@ -428,6 +462,24 @@ private final class BubbleView: NSView {
         setPendingCount(pending)
     }
 
+    // --demo-hooks: a button of the current bubble (ack / tool0 / tool1 / card) and its rect on screen.
+    func demoButton(_ name: String) -> (PillButton, NSRect)? {
+        let b: PillButton?
+        switch name {
+        case "ack": b = hasAck ? ackButton : nil
+        case "tool0": b = toolButtonCount > 0 ? toolButtons[0] : nil
+        case "tool1": b = toolButtonCount > 1 ? toolButtons[1] : nil
+        default: b = isCard && !button.isHidden ? button : nil
+        }
+        guard let b, let r = DemoHooks.screenRect(of: b) else { return nil }
+        return (b, r)
+    }
+
+    func demoButtonFields() -> String {
+        layoutSubtreeIfNeeded()
+        return ["ack", "tool0", "tool1", "card"].compactMap { n in demoButton(n).map { "\(n)=\(DemoHooks.fmt($0.1))" } }.joined(separator: " ")
+    }
+
     func setPendingCount(_ n: Int) {
         footer.stringValue = n > 0 ? "（还有 \(n) 条）" : ""
         footer.isHidden = n == 0
@@ -557,6 +609,15 @@ private final class PillButton: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
+
+    /// --demo-hooks: looks pressed for `seconds`, then `then` runs.
+    func demoHold(_ seconds: TimeInterval, then: @escaping () -> Void) {
+        pressed = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            self?.pressed = false
+            then()
+        }
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { pressed = true }
