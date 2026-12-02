@@ -8,7 +8,7 @@
   "kiss": ["kiss_02.m4a"],
   "bubble": ["bubble_01.m4a", "bubble_04.m4a"],
   "angry": ["angry_01.m4a", "angry_03.m4a", "v2/angry_04.m4a", "v4/S10.m4a"],
-  "cry": ["v2/cry_01.m4a", "v4/S08.m4a"],
+  "cry": ["v4/S08.m4a"],
   "happy": ["happy_01.m4a"],
   "doze": ["doze_01.m4a", "doze_02.m4a", "v2/doze_01.m4a", "v2/doze_03.m4a", "v4/S38.m4a", "v4/S39.m4a"],
   "awaySummary": ["v2/awaySummary_01.m4a", "v2/awaySummary_02.m4a"],

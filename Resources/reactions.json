@@ -75,7 +75,7 @@
  "flower": {
   "couple": "flowers",
   "visitor": {
-   "lumei": "lumei_clap_01",
+   "lumei": "lumei_happy_01",
    "lulu": "lulu_clap_01"
   }
  },
@@ -129,10 +129,7 @@
  "angry": {
   "couple": "angry",
   "visitor": {
-   "lumei": [
-    "lumei_pout_01",
-    "lumei_stomp_01"
-   ],
+   "lumei": "lumei_stomp_01",
    "lulu": "lulu_angry_01"
   }
  },
@@ -143,7 +140,6 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": "lumei_pout_01",
    "lulu": "lulu_think_03"
   }
  },
@@ -162,7 +158,7 @@
    "dance_3"
   ],
   "visitor": {
-   "lumei": "lumei_dance_01",
+   "lumei": "lumei_spin_01",
    "lulu": "lulu_dance_04"
   }
  },
@@ -187,14 +183,11 @@
   "visitor": {
    "lumei": [
     "tool_W04",
-    "tool_W06",
-    "tool_W09"
+    "tool_W06"
    ],
    "lulu": [
     "lulu_drink_02",
     "sohu_107",
-    "baidu_019",
-    "tool_W05",
     "tool_W07"
    ]
   }
@@ -205,9 +198,6 @@
    "lumei": "lumei_stretch_01",
    "lulu": [
     "baidu_069",
-    "lulu_walk_03",
-    "lulu_walk_02",
-    "tool_S07",
     "tool_S08"
    ]
   }
@@ -260,7 +250,7 @@
    "dance_q"
   ],
   "visitor": {
-   "lumei": "lumei_clap_01",
+   "lumei": "lumei_celebrate_01",
    "lulu": "lulu_celebrate_01"
   }
  },
@@ -282,14 +272,14 @@
  "poke": {
   "visitor": {
    "lulu": [
-    "lulu_fart_01",
+    "vid_08",
     "vid_09"
    ]
   }
  },
  "click": {
   "visitor": {
-   "lulu": "lulu_fart_01"
+   "lulu": "lulu_shy_02"
   }
  },
  "visit": {
@@ -393,7 +383,6 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": "lumei_pout_01",
    "lulu": "lulu_think_03"
   }
  },
@@ -438,7 +427,7 @@
    "dance_q"
   ],
   "visitor": {
-   "lumei": "lumei_clap_01",
+   "lumei": "lumei_celebrate_01",
    "lulu": "lulu_celebrate_01"
   }
  },
@@ -448,7 +437,7 @@
    "dance_q"
   ],
   "visitor": {
-   "lumei": "lumei_clap_01",
+   "lumei": "lumei_celebrate_01",
    "lulu": "lulu_celebrate_01"
   }
  },
@@ -464,7 +453,7 @@
    "dance_q"
   ],
   "visitor": {
-   "lumei": "lumei_clap_01",
+   "lumei": "lumei_happy_01",
    "lulu": "lulu_celebrate_01"
   }
  },
@@ -484,37 +473,27 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": "lumei_pout_01",
    "lulu": "lulu_think_03"
   }
  },
  "heng": {
   "couple": "angry",
   "visitor": {
-   "lumei": [
-    "lumei_pout_01",
-    "lumei_stomp_01"
-   ],
+   "lumei": "lumei_stomp_01",
    "lulu": "lulu_angry_01"
   }
  },
  "heng2": {
   "couple": "angry",
   "visitor": {
-   "lumei": [
-    "lumei_pout_01",
-    "lumei_stomp_01"
-   ],
+   "lumei": "lumei_stomp_01",
    "lulu": "lulu_angry_01"
   }
  },
  "lengzhan": {
   "couple": "angry",
   "visitor": {
-   "lumei": [
-    "lumei_pout_01",
-    "lumei_stomp_01"
-   ],
+   "lumei": "lumei_stomp_01",
    "lulu": "lulu_angry_01"
   }
  },
@@ -525,17 +504,13 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": "lumei_pout_01",
    "lulu": "lulu_think_03"
   }
  },
  "xiongni": {
   "couple": "angry",
   "visitor": {
-   "lumei": [
-    "lumei_pout_01",
-    "lumei_stomp_01"
-   ],
+   "lumei": "lumei_stomp_01",
    "lulu": "lulu_angry_01"
   }
  },
@@ -559,7 +534,6 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": "lumei_pout_01",
    "lulu": "lulu_think_03"
   }
  },
@@ -658,7 +632,6 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": "lumei_pout_01",
    "lulu": "lulu_think_03"
   }
  },
@@ -669,7 +642,6 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": "lumei_pout_01",
    "lulu": "lulu_think_03"
   }
  },
@@ -725,7 +697,7 @@
  "xiexie": {
   "couple": "flowers",
   "visitor": {
-   "lumei": "lumei_clap_01",
+   "lumei": "lumei_happy_01",
    "lulu": "lulu_clap_01"
   }
  },
@@ -783,7 +755,7 @@
    "dance_q"
   ],
   "visitor": {
-   "lumei": "lumei_clap_01",
+   "lumei": "lumei_happy_01",
    "lulu": "lulu_celebrate_01"
   }
  },
@@ -793,7 +765,7 @@
    "dance_q"
   ],
   "visitor": {
-   "lumei": "lumei_clap_01",
+   "lumei": "lumei_happy_01",
    "lulu": "lulu_celebrate_01"
   }
  }

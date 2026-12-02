@@ -94,8 +94,8 @@
   "couple": "flowers",
   "visitor": {
    "lumei": {
-    "gif": "lumei_clap_01",
-    "speed": 0.7
+    "gif": "lumei_happy_01",
+    "speed": 0.6
    },
    "lulu": {
     "gif": "lulu_clap_01",
@@ -182,16 +182,10 @@
    "angry"
   ],
   "visitor": {
-   "lumei": [
-    {
-     "gif": "lumei_pout_01",
-     "speed": 0.7
-    },
-    {
-     "gif": "lumei_stomp_01",
-     "speed": 0.8
-    }
-   ],
+   "lumei": {
+    "gif": "lumei_stomp_01",
+    "speed": 0.8
+   },
    "lulu": {
     "gif": "lulu_angry_01",
     "speed": 0.7,
@@ -209,15 +203,13 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": {
-    "gif": "lumei_pout_01",
-    "speed": 0.6
-   },
+   "lumei": null,
    "lulu": {
     "gif": "lulu_think_03",
     "speed": 0.5
    }
-  }
+  },
+  "note": "噜妹: no reaction clip on purpose (no sad clip is drawn in her default look) — she holds her stay pose"
  },
  "happy": {
   "couple": "happy",
@@ -241,8 +233,8 @@
   ],
   "visitor": {
    "lumei": {
-    "gif": "lumei_dance_01",
-    "speed": 0.6
+    "gif": "lumei_spin_01",
+    "speed": 0.7
    },
    "lulu": {
     "gif": "lulu_dance_04",
@@ -293,11 +285,6 @@
      "gif": "tool_W06",
      "speed": 0.7,
      "scale": 0.9
-    },
-    {
-     "gif": "tool_W09",
-     "speed": 0.7,
-     "scale": 0.9
     }
    ],
    "lulu": [
@@ -309,14 +296,6 @@
      "gif": "sohu_107",
      "speed": 0.7,
      "scale": 0.8
-    },
-    {
-     "gif": "baidu_019",
-     "speed": 0.7
-    },
-    {
-     "gif": "tool_W05",
-     "speed": 0.7
     },
     {
      "gif": "tool_W07",
@@ -335,18 +314,6 @@
    "lulu": [
     {
      "gif": "baidu_069",
-     "speed": 0.7
-    },
-    {
-     "gif": "lulu_walk_03",
-     "speed": 0.7
-    },
-    {
-     "gif": "lulu_walk_02",
-     "speed": 0.7
-    },
-    {
-     "gif": "tool_S07",
      "speed": 0.7
     },
     {
@@ -427,8 +394,8 @@
   ],
   "visitor": {
    "lumei": {
-    "gif": "lumei_clap_01",
-    "speed": 0.7
+    "gif": "lumei_celebrate_01",
+    "speed": 0.6
    },
    "lulu": {
     "gif": "lulu_celebrate_01",
@@ -462,9 +429,8 @@
   "visitor": {
    "lulu": [
     {
-     "gif": "lulu_fart_01",
-     "speed": 0.8,
-     "scale": 0.8
+     "gif": "vid_08",
+     "speed": 0.6
     },
     "vid_09"
    ]
@@ -473,9 +439,8 @@
  "click": {
   "visitor": {
    "lulu": {
-    "gif": "lulu_fart_01",
-    "speed": 0.8,
-    "scale": 0.8
+    "gif": "lulu_shy_02",
+    "speed": 0.6
    }
   }
  },
@@ -647,15 +612,13 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": {
-    "gif": "lumei_pout_01",
-    "speed": 0.6
-   },
+   "lumei": null,
    "lulu": {
     "gif": "lulu_think_03",
     "speed": 0.5
    }
-  }
+  },
+  "note": "噜妹: no reaction clip on purpose (no sad clip is drawn in her default look) — she holds her stay pose"
  },
  "haha": {
   "couple": "happy",
@@ -729,8 +692,8 @@
   ],
   "visitor": {
    "lumei": {
-    "gif": "lumei_clap_01",
-    "speed": 0.7
+    "gif": "lumei_celebrate_01",
+    "speed": 0.6
    },
    "lulu": {
     "gif": "lulu_celebrate_01",
@@ -745,8 +708,8 @@
   ],
   "visitor": {
    "lumei": {
-    "gif": "lumei_clap_01",
-    "speed": 0.7
+    "gif": "lumei_celebrate_01",
+    "speed": 0.6
    },
    "lulu": {
     "gif": "lulu_celebrate_01",
@@ -770,8 +733,8 @@
   ],
   "visitor": {
    "lumei": {
-    "gif": "lumei_clap_01",
-    "speed": 0.7
+    "gif": "lumei_happy_01",
+    "speed": 0.6
    },
    "lulu": {
     "gif": "lulu_celebrate_01",
@@ -795,31 +758,23 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": {
-    "gif": "lumei_pout_01",
-    "speed": 0.6
-   },
+   "lumei": null,
    "lulu": {
     "gif": "lulu_think_03",
     "speed": 0.5
    }
-  }
+  },
+  "note": "噜妹: no reaction clip on purpose (no sad clip is drawn in her default look) — she holds her stay pose"
  },
  "heng": {
   "couple": [
    "angry"
   ],
   "visitor": {
-   "lumei": [
-    {
-     "gif": "lumei_pout_01",
-     "speed": 0.7
-    },
-    {
-     "gif": "lumei_stomp_01",
-     "speed": 0.8
-    }
-   ],
+   "lumei": {
+    "gif": "lumei_stomp_01",
+    "speed": 0.8
+   },
    "lulu": {
     "gif": "lulu_angry_01",
     "speed": 0.7,
@@ -835,16 +790,10 @@
    "angry"
   ],
   "visitor": {
-   "lumei": [
-    {
-     "gif": "lumei_pout_01",
-     "speed": 0.7
-    },
-    {
-     "gif": "lumei_stomp_01",
-     "speed": 0.8
-    }
-   ],
+   "lumei": {
+    "gif": "lumei_stomp_01",
+    "speed": 0.8
+   },
    "lulu": {
     "gif": "lulu_angry_01",
     "speed": 0.7,
@@ -860,16 +809,10 @@
    "angry"
   ],
   "visitor": {
-   "lumei": [
-    {
-     "gif": "lumei_pout_01",
-     "speed": 0.7
-    },
-    {
-     "gif": "lumei_stomp_01",
-     "speed": 0.8
-    }
-   ],
+   "lumei": {
+    "gif": "lumei_stomp_01",
+    "speed": 0.8
+   },
    "lulu": {
     "gif": "lulu_angry_01",
     "speed": 0.7,
@@ -887,31 +830,23 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": {
-    "gif": "lumei_pout_01",
-    "speed": 0.6
-   },
+   "lumei": null,
    "lulu": {
     "gif": "lulu_think_03",
     "speed": 0.5
    }
-  }
+  },
+  "note": "噜妹: no reaction clip on purpose (no sad clip is drawn in her default look) — she holds her stay pose"
  },
  "xiongni": {
   "couple": [
    "angry"
   ],
   "visitor": {
-   "lumei": [
-    {
-     "gif": "lumei_pout_01",
-     "speed": 0.7
-    },
-    {
-     "gif": "lumei_stomp_01",
-     "speed": 0.8
-    }
-   ],
+   "lumei": {
+    "gif": "lumei_stomp_01",
+    "speed": 0.8
+   },
    "lulu": {
     "gif": "lulu_angry_01",
     "speed": 0.7,
@@ -951,15 +886,13 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": {
-    "gif": "lumei_pout_01",
-    "speed": 0.6
-   },
+   "lumei": null,
    "lulu": {
     "gif": "lulu_think_03",
     "speed": 0.5
    }
-  }
+  },
+  "note": "噜妹: no reaction clip on purpose (no sad clip is drawn in her default look) — she holds her stay pose"
  },
  "ah": {
   "couple": "none",
@@ -1109,15 +1042,13 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": {
-    "gif": "lumei_pout_01",
-    "speed": 0.6
-   },
+   "lumei": null,
    "lulu": {
     "gif": "lulu_think_03",
     "speed": 0.5
    }
-  }
+  },
+  "note": "噜妹: no reaction clip on purpose (no sad clip is drawn in her default look) — she holds her stay pose"
  },
  "aqi": {
   "couple": [
@@ -1126,15 +1057,13 @@
    "comfort"
   ],
   "visitor": {
-   "lumei": {
-    "gif": "lumei_pout_01",
-    "speed": 0.6
-   },
+   "lumei": null,
    "lulu": {
     "gif": "lulu_think_03",
     "speed": 0.5
    }
-  }
+  },
+  "note": "噜妹: no reaction clip on purpose (no sad clip is drawn in her default look) — she holds her stay pose"
  },
  "haode": {
   "couple": "happy",
@@ -1219,8 +1148,8 @@
   "couple": "flowers",
   "visitor": {
    "lumei": {
-    "gif": "lumei_clap_01",
-    "speed": 0.7
+    "gif": "lumei_happy_01",
+    "speed": 0.6
    },
    "lulu": {
     "gif": "lulu_clap_01",
@@ -1305,8 +1234,8 @@
   ],
   "visitor": {
    "lumei": {
-    "gif": "lumei_clap_01",
-    "speed": 0.7
+    "gif": "lumei_happy_01",
+    "speed": 0.6
    },
    "lulu": {
     "gif": "lulu_celebrate_01",
@@ -1321,8 +1250,8 @@
   ],
   "visitor": {
    "lumei": {
-    "gif": "lumei_clap_01",
-    "speed": 0.7
+    "gif": "lumei_happy_01",
+    "speed": 0.6
    },
    "lulu": {
     "gif": "lulu_celebrate_01",

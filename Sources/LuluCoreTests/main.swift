@@ -1195,6 +1195,18 @@ do {
     check(!cat.namedClips(.lumei, outfit: "lace", list: .clips).isEmpty && cat.namedClips(.lulu, outfit: "bear", list: .clips).isEmpty
           && cat.namedClips(.lumei, outfit: "pinkhood", list: .clips).isEmpty, "reaction clips stay with their costume")
     check(!cat.namedClips(.lumei, outfit: "lace", list: .fidgets).map(\.name).contains("lumei_idle_03"), "lace fidgets without the maid clip")
+    // A default outfit never changes clothes (tasks/lessons.md 2026-12-01): none of the clips known to be drawn in
+    // another look is among its fidgets / stay poses / reaction clips, nor named by a tool pool. Weather clips excepted.
+    let otherLook: [(Role, String, Set<String>)] = [
+        (.lumei, "lace", ["lumei_more_07", "lumei_more_08", "lumei_dance_01", "lumei_pout_01", "lumei_clap_01", "lumei_idle_02", "tool_W09"]),
+        (.lulu, "classic", ["baidu_019", "tool_W05", "lulu_walk_02", "lulu_walk_03", "tool_S07", "lulu_fart_01"])]
+    for (ch, o, bad) in otherLook {
+        let names = Set(ClipList.allCases.flatMap { cat.namedClips(ch, outfit: o, list: $0).map(\.name) })
+        check(!names.isEmpty && names.isDisjoint(with: bad), "default outfit \(o): no clip drawn in other clothes (\(names.intersection(bad).sorted()))")
+        let tools = Set(ToolClips.Kind.allCases.flatMap { ToolClips.pool($0, for: ch) })
+        check(tools.isDisjoint(with: bad), "tool pools of \(ch.rawValue): no clip drawn in other clothes (\(tools.intersection(bad).sorted()))")
+    }
+    check(cat.namedClips(.lumei, outfit: "lace", list: .stay).map(\.name) == ["lumei_more_01"], "lace stay pose = her idle clip (the other two were another dress / a paler drawing)")
 }
 
 // MARK: v0.7 quit shortcut (three actions)
@@ -2557,8 +2569,8 @@ do {
 do {
     var rng = SeededRandom(seed: 3)
     for kind in ToolClips.Kind.allCases { for who in Role.allCases { _ = ToolClips.pool(kind, for: who) } }
-    check(ToolClips.pool(.water, for: .lulu).count == 5 && ToolClips.pool(.water, for: .lumei).count == 3, "tool clips: water pools")
-    check(ToolClips.pool(.stand, for: .lulu).count == 5 && ToolClips.pool(.focus, for: .lumei).isEmpty, "tool clips: stand pool, no lumei focus clip")
+    check(ToolClips.pool(.water, for: .lulu).count == 3 && ToolClips.pool(.water, for: .lumei).count == 2, "tool clips: water pools")
+    check(ToolClips.pool(.stand, for: .lulu).count == 2 && ToolClips.pool(.focus, for: .lumei).isEmpty, "tool clips: stand pool, no lumei focus clip")
     check((0..<30).allSatisfy { _ in ToolClips.pick(.water, for: .lulu, last: "sohu_107", has: { _ in true }, using: &rng) != "sohu_107" }, "tool clips: no immediate repeat")
     check(ToolClips.pick(.stand, for: .lumei, last: "lumei_stretch_01", has: { _ in true }, using: &rng) == "lumei_stretch_01", "tool clips: single clip may repeat")
     check(ToolClips.pick(.water, for: .lulu, last: nil, has: { $0 == "tool_W07" }, using: &rng) == "tool_W07"
