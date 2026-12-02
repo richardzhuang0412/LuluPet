@@ -12,6 +12,8 @@ import SwiftUI
 ///     --demo-press send@3.1,water@9,heart@1   a real click (mouse down, mouse up) on that compose-panel button
 ///     --demo-ack-after 1.3             「收到 ❤️」 this long after a text / sticker bubble shows (the button darkens first)
 ///     --demo-reply-after 1.2           the first button (喝了 ✓ / 好的 ✓) this long after a 叫你喝水 bubble shows
+///     --demo-decode-delay 600          a lazily decoded clip reports "ready" this many ms later (tests: widens the
+///                                      decode window so a race with it can be hit on purpose)
 ///
 /// With `--demo-hooks` the compose panel is shown without activating the app or becoming key (a recording instance
 /// must never take the keyboard from whoever is using the Mac) and nothing the user does elsewhere (a click in another
@@ -32,6 +34,7 @@ enum DemoHooks {
     /// Seconds after a bubble shows (nil = never by itself).
     nonisolated static let ackAfter = value("--demo-ack-after").flatMap(TimeInterval.init)
     nonisolated static let replyAfter = value("--demo-reply-after").flatMap(TimeInterval.init)
+    nonisolated static let decodeDelay: TimeInterval = enabled ? (value("--demo-decode-delay").flatMap(TimeInterval.init) ?? 0) / 1000 : 0
 
     // MARK: Log
 

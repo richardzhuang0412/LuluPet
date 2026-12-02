@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var demoMenuSound = false         // --demo-menu-sound: --demo-menu pops up the 声音 submenu instead
         var demoClicks: [TimeInterval] = []   // --demo-click 2,4: a single click on the home pet at these seconds
         var demoFidgets: [TimeInterval] = []  // --demo-fidget 2: a random fidget at these seconds (demo GIFs)
+        var demoOutfitChanges: [TimeInterval] = []   // --demo-outfit-change 2: 「换个造型」 at these seconds (tests)
         var demoSend: [TimeInterval] = []     // --demo-heart 3: 「❤️ 发送爱心」 at these seconds (demo database: nothing leaves)
         var outfit: String?               // --outfit NAME: wear this outfit at launch (not pinned; testing / snapshots)
         var forceCouple: String?          // --force-couple NAME: every meeting plays this couples.json clip (demos / tests)
@@ -188,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "--demo-menu-sound": demoMenuSound = true
                 case "--demo-click": demoClicks = Self.seconds(it.next())
                 case "--demo-fidget": demoFidgets = Self.seconds(it.next())
+                case "--demo-outfit-change": demoOutfitChanges = Self.seconds(it.next())
                 case "--demo-heart": demoSend = Self.seconds(it.next())
                 case "--outfit": outfit = it.next()
                 case "--demo-visit-outfit": demoVisitOutfit = it.next()
@@ -3058,6 +3060,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         for t in options.demoFidgets {
             DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.fidgetNow() }
+        }
+        for t in options.demoOutfitChanges {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.changeOutfit() }
         }
         if let (delta, t) = options.demoResizeDrag {
             DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in

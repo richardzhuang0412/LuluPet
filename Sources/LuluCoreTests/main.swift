@@ -4032,6 +4032,22 @@ do {
     check(StickerSearch.pinyin(of: "OK啦") == "ok la", "搜表情: latin letters pass through")
 }
 
+do {   // v0.21.3 PlayGate: a one-shot waiting for its decode is not lost to a rest change
+    var g = PlayGate()
+    check(!g.isPending, "play gate: starts idle")
+    let a = g.wait()
+    check(g.isPending, "play gate: a requested one-shot is pending (the pet is busy)")
+    check(g.claim(a) && !g.isPending, "play gate: decode finished under the same token → starts, no longer pending")
+    check(!g.claim(a), "play gate: a request starts once")
+    let b = g.wait()
+    g.supersede()   // run / couple clip / outfit change / explicit rest
+    check(!g.isPending && !g.claim(b), "play gate: superseded while decoding → discarded, not pending")
+    let c = g.wait(), d = g.wait()   // a newer one-shot replaces an older one that is still decoding
+    check(!g.claim(c) && g.claim(d), "play gate: only the newest one-shot starts")
+    let e = g.wait()
+    check(g.claim(e) && g.token == e, "play gate: claiming does not take a new token (a rest change after the start is not blocked)")
+}
+
 runWebVectors()   // web/tests/vectors/wire.json (WebVectors.swift)
 try? FileManager.default.removeItem(at: tmp)
 // UserDefaults suites leave their plist behind even after removePersistentDomain; delete test ones.

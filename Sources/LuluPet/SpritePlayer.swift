@@ -127,9 +127,10 @@ final class SpritePlayer: NSView {
         let urls = clip.frames
         let known = urls.map { cache[$0] }
         let t0 = CACurrentMediaTime()
+        let delay = DemoHooks.decodeDelay   // 0 outside `--demo-hooks --demo-decode-delay`
         DispatchQueue.global(qos: .utility).async {
             let imgs = Decoded(images: zip(urls, known).map { $1 ?? decode($0) })
-            DispatchQueue.main.async {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 lazyClips[first] = imgs.images.compactMap { $0 }
                 touch(first, owner: oid)
                 let waiters = inflight.removeValue(forKey: first) ?? []

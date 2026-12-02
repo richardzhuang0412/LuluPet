@@ -318,12 +318,14 @@ final class VisitController {
     /// Plays a reactions.json visitor clip once, with its bound sound (v0.9: the spec's `"sound"`, played
     /// as the clip starts so a voice line stays aligned with the picture).
     private func playVisitorClip(_ name: String, on visitor: PetWindow, completion: (() -> Void)?) -> Bool {
-        guard visitor.playNamed(name, completion: completion) else { return false }
-        if let key = visitor.namedSound(name) {
+        // The sound starts with the picture (a cold clip is decoded first: tens of ms), and not at all when the
+        // clip is cancelled before it starts (an outfit change, a newer animation).
+        let started: () -> Void = { [weak self, weak visitor] in
+            guard let self, let key = visitor?.namedSound(name) else { return }
             Self.log("visitor reaction sound: \(key)")
-            onSound?([key], visitorRole)
+            self.onSound?([key], self.visitorRole)
         }
-        return true
+        return visitor.playNamed(name, started: started, completion: completion)
     }
 
     /// A random clip from the reactions.json visitor pool for the visiting character.

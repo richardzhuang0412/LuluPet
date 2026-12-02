@@ -174,8 +174,8 @@ final class PetWindow: NSPanel {
         })
     }
 
-    /// True while a react / happy / couple clip is playing or the pet is running (not just idling).
-    var isBusy: Bool { player.isPlayingOneShot || isRunning || coupleRestore != nil }
+    /// True while a react / happy / couple clip is playing (or waiting for its decode) or the pet is running (not just idling).
+    var isBusy: Bool { player.isPlayingOneShot || gate.isPending || isRunning || coupleRestore != nil }
 
     var isRunning: Bool { runTimer != nil }
 
@@ -479,28 +479,51 @@ final class PetWindow: NSPanel {
         playClipOnce(clip, completion: completion)
     }
 
-    /// Bumped by everything that starts or changes what the player shows; a lazily decoded clip that finishes
-    /// decoding after that is dropped (prelaunch-F).
-    private var playToken = 0
+    /// Which one-shot request is still wanted (v0.21.3). Everything that starts or replaces what the player shows
+    /// (`supersede`) discards a lazily decoded clip that finishes decoding after that (prelaunch-F); a one-shot that is
+    /// still decoding counts as busy (`isBusy`), so a rest change (stay pose, quiet, pomodoro) waits for it instead of
+    /// racing its decode and silently dropping it.
+    private var gate = PlayGate()
+    private static var oneShotSerial = 0
 
-    private func playClipOnce(_ clip: SpriteClip, completion: (() -> Void)?) {
-        playToken += 1
-        guard !SpritePlayer.isReady(clip) else { startClipOnce(clip, completion: completion); return }
+    /// `started` runs when the clip's first frame is really handed to the player (at once when it was decoded already;
+    /// after its decode otherwise; never when a newer animation / an outfit change replaces it first): what is
+    /// heard with a clip is played from there, so a clip that never shows is never heard either.
+    private func playClipOnce(_ clip: SpriteClip, started: (() -> Void)? = nil, completion: (() -> Void)?) {
+        let name = clip.frames.first?.deletingLastPathComponent().lastPathComponent ?? "?"
+        Self.oneShotSerial += 1
+        let id = Self.oneShotSerial
+        guard !SpritePlayer.isReady(clip) else {
+            gate.supersede()
+            NSLog("[lulu] one-shot #%ld %@: requested (decoded)", id, name)
+            startClipOnce(clip, id: id, started: started, completion: completion)
+            return
+        }
+        NSLog("[lulu] one-shot #%ld %@: requested (decoding)", id, name)
         // Not decoded yet (a fidget / extra that was not prefetched): decode off-main, play when ready (≈ tens of ms).
-        let token = playToken, t0 = CACurrentMediaTime()
+        let token = gate.wait(), t0 = CACurrentMediaTime()
         SpritePlayer.prefetch(clip, owner: self) { [weak self] in
-            guard let self, token == self.playToken, !self.isRunning, self.coupleRestore == nil else { return }
-            NSLog("[lulu] lazy clip %@: not ready at play time, started %.0f ms late", clip.frames.first?.deletingLastPathComponent().lastPathComponent ?? "?",
-                  (CACurrentMediaTime() - t0) * 1000)
-            self.startClipOnce(clip, completion: completion)
+            guard let self else { return }
+            guard self.gate.claim(token) else {
+                NSLog("[lulu] one-shot #%ld %@: cancelled before it started (replaced by a newer animation or an outfit change)", id, name)
+                return
+            }
+            guard !self.isRunning, self.coupleRestore == nil else {
+                NSLog("[lulu] one-shot #%ld %@: cancelled before it started (the pet is running / in a couple clip)", id, name)
+                return
+            }
+            NSLog("[lulu] lazy clip %@: not ready at play time, started %.0f ms late", name, (CACurrentMediaTime() - t0) * 1000)
+            self.startClipOnce(clip, id: id, started: started, completion: completion)
         }
     }
 
-    private func startClipOnce(_ clip: SpriteClip, completion: (() -> Void)?) {
+    private func startClipOnce(_ clip: SpriteClip, id: Int, started: (() -> Void)?, completion: (() -> Void)?) {
+        NSLog("[lulu] one-shot #%ld %@: started", id, clip.frames.first?.deletingLastPathComponent().lastPathComponent ?? "?")
         player.play(clip, loop: false) { [weak self] in
             self?.returnToRest()
             completion?()
         }
+        started?()
     }
 
     // MARK: Lazy fidget prefetch (prelaunch-F)
@@ -540,7 +563,7 @@ final class PetWindow: NSPanel {
     /// Loops the rest pose (idle or the visitor's stay pose); v0.8: quiet and doze are held still (frame 0
     /// of the `quiet` clip / of the eyes-closed `sleep` clip), so nothing is drawn while the pet rests.
     private func returnToRest() {
-        playToken += 1
+        gate.supersede()
         if case .stay(let name) = rest, let c = stays.first(where: { $0.name == name })?.clip {
             // The visitor's stay pose is kept decoded while it is the rest pose (decoded now if need be).
             if !SpritePlayer.isReady(c) {
@@ -674,13 +697,13 @@ final class PetWindow: NSPanel {
         (fidgets + stays + extras).first(where: { $0.name == name })?.sound
     }
 
-    func playNamed(_ name: String, completion: (() -> Void)? = nil) -> Bool {
+    func playNamed(_ name: String, started: (() -> Void)? = nil, completion: (() -> Void)? = nil) -> Bool {
         if let a = Action(rawValue: name), let clip = clips[a] {
-            playClipOnce(clip, completion: completion)
+            playClipOnce(clip, started: started, completion: completion)
             return true
         }
         guard let c = (fidgets + stays + extras).first(where: { $0.name == name }) else { return false }
-        playClipOnce(c.clip, completion: completion)
+        playClipOnce(c.clip, started: started, completion: completion)
         return true
     }
 
@@ -718,7 +741,7 @@ final class PetWindow: NSPanel {
         let startX = frame.minX, y = frame.minY
         let duration = max(0.05, VisitGeometry.runDuration(targetX - startX, speed: speed))
         let runClip = clips[.run]
-        playToken += 1
+        gate.supersede()
         if let clip = runClip ?? clips[.idle] { player.play(clip, loop: true, completion: nil) }
         player.mirrored = runClip != nil && targetX < startX
         let start = CACurrentMediaTime()
@@ -783,7 +806,7 @@ final class PetWindow: NSPanel {
             self.coupleRestore = nil
             self.applyPendingScale()
         }
-        playToken += 1
+        gate.supersede()
         player.play(clip, loop: false) { [weak self] in
             self?.coupleRestore?()
             self?.coupleRestore = nil
