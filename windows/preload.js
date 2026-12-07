@@ -9,8 +9,13 @@ contextBridge.exposeInMainWorld("luluDesktop", {
   demoConfig: meta.demoConfig || null,
   version: meta.version || "0.21.3",
 
-  // 鼠标事件穿透（透明区域穿透至桌面，不透明宠物像素恢复点击）
-  setIgnoreMouseEvents(ignore, options = { forward: true }) {
+  // 上报窗口内可交互元素的 DIP 区域给主进程（由主进程用原生 screen.getCursorScreenPoint 做零 DPI 偏差穿透判定）
+  updateHitRegions(payload) {
+    ipcRenderer.send("desktop:updateHitRegions", payload);
+  },
+
+  // 鼠标事件穿透（保留兼容接口）
+  setIgnoreMouseEvents(ignore, options = { forward: false }) {
     ipcRenderer.send("desktop:setIgnoreMouseEvents", !!ignore, options);
   },
 

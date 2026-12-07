@@ -105,137 +105,89 @@
     scheduleBoundsFlush();
   };
 
-  // ---- 2. 逐像素透明鼠标穿透引擎 ----
+  // ---- 2. 主进程原生 DIP 坐标穿透区域同步（零高分屏 DPI 偏移） ----
   let currentWinMode = "pet";
-  let lastIgnore = null;
   let pointerPressed = false;
-  let hoverClearTimer = 0;
+  let lastHitPayloadJson = "";
 
-  // 始终捕获鼠标事件的 UI 选择器（气泡、按钮、菜单、弹窗、缩放角、状态提示等）
-  const SOLID_UI_SELECTOR = [
+  // 始终捕获鼠标事件的 UI 选择器（宠物画布、气泡、缩放角、状态条、提示框等）
+  const HIT_REGION_SELECTORS = [
+    ".lw-actor:not(.lw-gone) .lw-canvas",
     ".lw-bubble.show",
     ".lw-think.peek",
     ".lw-handle",
-    ".world-tools",
     ".world-strip:not([hidden])",
     ".lw-sign",
     ".lw-pill",
     ".titlebar .conn:not(:empty)",
     ".titlebar .update:not([hidden])",
-    ".menu",
-    ".sheet",
     ".toast",
     ".lw-toast",
     ".notice:not([hidden])",
-  ].join(",");
+  ];
 
-  function setClickThrough(ignore) {
-    const want = currentWinMode === "pet" && !pointerPressed && !!ignore;
-    if (want === lastIgnore) return;
-    lastIgnore = want;
-    api.setIgnoreMouseEvents(want, { forward: true });
+  function toRectObj(r, pad = 0) {
+    if (!r || r.width <= 0 || r.height <= 0) return null;
+    return {
+      left: Math.round(r.left - pad),
+      top: Math.round(r.top - pad),
+      right: Math.round(r.right + pad),
+      bottom: Math.round(r.bottom + pad),
+    };
   }
 
-  // 采样 canvas 指定坐标周边 5x5 像素的透明度，确保边缘描边也能顺手点中
-  function isCanvasOpaqueAt(canvas, clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return false;
-    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return false;
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const cx = Math.floor((clientX - rect.left) * scaleX);
-    const cy = Math.floor((clientY - rect.top) * scaleY);
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return true;
-    try {
-      const r = 4;
-      const sx = Math.max(0, cx - r);
-      const sy = Math.max(0, cy - r);
-      const sw = Math.min(canvas.width - sx, r * 2 + 1);
-      const sh = Math.min(canvas.height - sy, r * 2 + 1);
-      if (sw <= 0 || sh <= 0) return false;
-      const data = ctx.getImageData(sx, sy, sw, sh).data;
-      for (let i = 3; i < data.length; i += 4) {
-        if (data[i] > 14) return true;
+  function syncHitRegions(force = false) {
+    if (currentWinMode !== "pet") {
+      const payload = { regions: [], toolsRect: null, forceSolid: true };
+      const j = JSON.stringify(payload);
+      if (force || j !== lastHitPayloadJson) {
+        lastHitPayloadJson = j;
+        api.updateHitRegions(payload);
       }
-      return false;
-    } catch {
-      return true;
+      return;
     }
-  }
 
-  function hitTestDesktop(clientX, clientY) {
-    if (currentWinMode !== "pet" || pointerPressed) return true;
-    if (document.querySelector(".menu, .sheet, .panel-inline")) return true;
-
-    // 当右上角 💬/🍊 悬停按钮可见时，适当扩大其命中区，方便鼠标顺手移过去点击
-    if (document.body.classList.contains("win-pet-hover")) {
-      const tools = document.querySelector(".world-tools");
-      if (tools) {
-        const r = tools.getBoundingClientRect();
-        if (r.width > 0 && clientX >= r.left - 10 && clientX <= r.right + 10 && clientY >= r.top - 10 && clientY <= r.bottom + 10) {
-          return true;
-        }
+    const forceSolid = pointerPressed || !!document.querySelector(".menu, .sheet, .panel-inline");
+    const regions = [];
+    for (const sel of HIT_REGION_SELECTORS) {
+      const nodes = document.querySelectorAll(sel);
+      for (const el of nodes) {
+        const pad = el.classList.contains("lw-handle") ? 10 : el.classList.contains("lw-canvas") ? 2 : 4;
+        const rect = toRectObj(el.getBoundingClientRect(), pad);
+        if (rect) regions.push(rect);
       }
     }
 
-    const els = document.elementsFromPoint(clientX, clientY);
-    for (const el of els) {
-      if (el.matches && el.matches(SOLID_UI_SELECTOR)) return true;
-      if (el.closest && el.closest(SOLID_UI_SELECTOR)) return true;
-      if (el.classList && el.classList.contains("lw-canvas")) {
-        if (isCanvasOpaqueAt(el, clientX, clientY)) return true;
-      }
-    }
-    return false;
-  }
+    const toolsEl = document.querySelector(".world-tools");
+    const toolsRect = toolsEl ? toRectObj(toolsEl.getBoundingClientRect(), 10) : null;
 
-  function updatePetHoverUI(hit) {
-    if (currentWinMode !== "pet") return;
-    if (hit) {
-      clearTimeout(hoverClearTimer);
-      document.body.classList.add("win-pet-hover");
-    } else {
-      clearTimeout(hoverClearTimer);
-      hoverClearTimer = setTimeout(() => {
-        document.body.classList.remove("win-pet-hover");
-      }, 1400);
+    const payload = { regions, toolsRect, forceSolid };
+    const j = JSON.stringify(payload);
+    if (force || j !== lastHitPayloadJson) {
+      lastHitPayloadJson = j;
+      api.updateHitRegions(payload);
     }
   }
-
-  window.addEventListener(
-    "mousemove",
-    (e) => {
-      if (currentWinMode !== "pet") {
-        setClickThrough(false);
-        return;
-      }
-      const hit = hitTestDesktop(e.clientX, e.clientY);
-      setClickThrough(!hit);
-      updatePetHoverUI(hit);
-    },
-    { passive: true }
-  );
 
   window.addEventListener(
     "pointerdown",
     () => {
       pointerPressed = true;
-      setClickThrough(false);
+      syncHitRegions(true);
     },
     true
   );
 
   const releasePointer = () => {
+    if (!pointerPressed) return;
     pointerPressed = false;
+    syncHitRegions(true);
   };
   window.addEventListener("pointerup", releasePointer, true);
   window.addEventListener("pointercancel", releasePointer, true);
-  window.addEventListener("blur", () => {
-    pointerPressed = false;
-    document.body.classList.remove("win-pet-hover");
-    if (currentWinMode === "pet") setClickThrough(true);
-  });
+  window.addEventListener("blur", releasePointer);
+  window.addEventListener("resize", () => syncHitRegions(false));
+  setInterval(() => syncHitRegions(false), 200);
 
   // ---- 3. 窗口模式自动切换 & 自定义设置卡片标题栏 ----
   function ensureCardTitlebar() {
@@ -270,10 +222,10 @@
       currentWinMode = nextMode;
       api.setWindowMode(nextMode);
       if (nextMode === "pet") {
-        setClickThrough(true);
+        syncHitRegions(true);
       } else {
         ensureCardTitlebar();
-        setClickThrough(false);
+        syncHitRegions(true);
       }
     } else if (nextMode === "setup" || nextMode === "minimal") {
       ensureCardTitlebar();
@@ -482,6 +434,116 @@
     }
   }
 
+  // 为传话弹窗提供即时操作反馈（避免等待远端在线检测或对方离线/冷却期间看起来「点完没反应」）
+  function showPanelToast(doc, text, ms = 2400) {
+    try {
+      const host = doc.getElementById("toasts");
+      if (!host) return;
+      host.querySelector(".toast.win-send-toast")?.remove();
+      const t = doc.createElement("div");
+      t.className = "toast win-send-toast";
+      t.textContent = text;
+      host.append(t);
+      setTimeout(() => {
+        t.classList.add("out");
+        setTimeout(() => t.remove(), 350);
+      }, ms);
+    } catch {}
+  }
+
+  function isPartnerCurrentlyOnline() {
+    const line = document.getElementById("ta-line")?.textContent || "";
+    return line.includes("在线") || line.includes("专注") || line.includes("勿扰");
+  }
+
+  function isPartnerNeverPaired() {
+    const line = document.getElementById("ta-line")?.textContent || "";
+    return line.includes("还没上线过") || line.includes("等 TA");
+  }
+
+  function attachComposeFeedback(doc) {
+    if (!doc || doc.body?.dataset.winFeedbackBound === "1") return;
+    if (doc.body) doc.body.dataset.winFeedbackBound = "1";
+
+    doc.addEventListener(
+      "click",
+      (e) => {
+        const stickerBtn = e.target?.closest?.(".compose .sticker");
+        if (stickerBtn) {
+          const label = stickerBtn.querySelector(".sticker-label")?.textContent?.trim() || "表情";
+          const online = isPartnerCurrentlyOnline();
+          const never = isPartnerNeverPaired();
+          showPanelToast(
+            doc,
+            online
+              ? `正在送出表情「${label}」✓`
+              : never
+                ? `「${label}」已存好（TA 配对后就能收到）✓`
+                : `「${label}」已留言（TA 离线，上线后自动补收）✓`,
+            2600
+          );
+          return;
+        }
+
+        const sendBtn = e.target?.closest?.(".compose button.send");
+        if (sendBtn && !sendBtn.disabled) {
+          const online = isPartnerCurrentlyOnline();
+          const never = isPartnerNeverPaired();
+          showPanelToast(
+            doc,
+            online
+              ? "消息已交给宠物送去啦 ✓"
+              : never
+                ? "消息已存好（TA 配对后就能收到）✓"
+                : "消息已留言（TA 离线，上线后自动补收）✓",
+            2600
+          );
+          return;
+        }
+
+        const actBtn = e.target?.closest?.(".compose button.mini-act");
+        if (actBtn) {
+          const text = actBtn.textContent?.trim() || "";
+          if (text.includes("偷看")) return;
+          const online = isPartnerCurrentlyOnline();
+          if (!online) {
+            showPanelToast(doc, "TA 当前离线（文字和表情可留言，爱心/提醒/串门需等 TA 在线）", 3200);
+          } else {
+            showPanelToast(doc, `已发出「${text}」✓`, 2200);
+          }
+        }
+      },
+      true
+    );
+
+    doc.addEventListener(
+      "keydown",
+      (e) => {
+        if (
+          e.key === "Enter" &&
+          !e.shiftKey &&
+          !e.isComposing &&
+          e.keyCode !== 229 &&
+          e.target?.classList?.contains("compose-text") &&
+          e.target.value.trim()
+        ) {
+          const online = isPartnerCurrentlyOnline();
+          const never = isPartnerNeverPaired();
+          showPanelToast(
+            doc,
+            online
+              ? "消息已交给宠物送去啦 ✓"
+              : never
+                ? "消息已存好（TA 配对后就能收到）✓"
+                : "消息已留言（TA 离线，上线后自动补收）✓",
+            2600
+          );
+        }
+      },
+      true
+    );
+  }
+
   // 劫持 window.open，以便在面板弹窗打开后也能对其中的「设置」与「连接」表单自动应用 Windows 增强
   const origOpen = window.open.bind(window);
   window.open = function desktopWindowOpen(url, name, features) {
@@ -498,6 +560,8 @@
             link.rel = "stylesheet";
             link.href = new URL("/desktop-bridge/desktop.css", location.href).href;
             child.document.head.append(link);
+            // 绑定传话即时反馈提示
+            attachComposeFeedback(child.document);
             // 监听弹窗内 DOM 变化，切到设置页时自动挂载城市与模式选择器
             const mo = new child.MutationObserver(() => enhanceSettingsDocument(child.document));
             mo.observe(child.document.body, { childList: true, subtree: true });
@@ -517,6 +581,7 @@
     const bodyObs = new MutationObserver(() => {
       syncWindowMode();
       enhanceSetupForm(document);
+      syncHitRegions(false);
     });
     bodyObs.observe(document.body, { attributes: true, attributeFilter: ["class"], childList: true, subtree: true });
 
@@ -541,6 +606,10 @@
   // 托盘与全局热键动作路由
   api.onAction((payload) => {
     if (!payload) return;
+    if (payload.type === "hoverTools") {
+      document.body.classList.toggle("win-pet-hover", !!payload.visible);
+      return;
+    }
     if (payload.type === "openCompose") {
       const btn = document.getElementById("compose-btn");
       if (btn && !btn.hidden) btn.click();

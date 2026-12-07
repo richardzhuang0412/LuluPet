@@ -42,9 +42,10 @@ function parseArgs(argv) {
 }
 
 const cli = parseArgs(process.argv.slice(1));
-const ROOT_DIR = path.resolve(__dirname, "..");
-const WEB_DIR = path.join(ROOT_DIR, "web");
-const SOUNDS_DIR = path.join(ROOT_DIR, "Resources", "Sounds");
+const ASSET_ROOT = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, "..");
+const ROOT_DIR = ASSET_ROOT;
+const WEB_DIR = path.join(ASSET_ROOT, "web");
+const SOUNDS_DIR = path.join(ASSET_ROOT, "Resources", "Sounds");
 const RENDERER_DIR = path.join(__dirname, "renderer");
 const ICON_PATH = path.join(WEB_DIR, "icons", "icon-192.png");
 const TRAY_ICON_PATH = path.join(WEB_DIR, "icons", "favicon-32.png");
@@ -108,6 +109,83 @@ let serverPort = portForProfile(cli.profile);
 let currentMode = "pet";
 let isPetHiddenByTray = false;
 let lastTrayInfo = { tooltip: "噜噜桌宠", unread: 0, partnerLine: "" };
+
+// ---- 主进程原生 DIP 坐标穿透检测（彻底绕开 Windows 高分屏 forward:true 坐标缩放 Bug） ----
+let hitState = {
+  regions: [],        // 宠物、气泡、缩放角等常驻命中区（相对于主窗口左上角的 DIP 矩形）
+  toolsRect: null,    // 右上角 💬 / 🍊 悬浮按钮区（仅悬停激活期间命中）
+  forceSolid: false,  // 拖拽中、菜单/弹窗打开时强制禁止穿透
+};
+let lastIgnoreMouse = null;
+let hoverToolsVisible = false;
+let hoverHideDeadline = 0;
+let cursorPollTimer = null;
+
+function pointInRect(x, y, r) {
+  return r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+function setHoverTools(on) {
+  if (hoverToolsVisible === on) return;
+  hoverToolsVisible = on;
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send("desktop:action", { type: "hoverTools", visible: on });
+  }
+}
+
+function applyMouseIgnore(ignore) {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  const want = currentMode === "pet" && !hitState.forceSolid && !!ignore;
+  if (want === lastIgnoreMouse) return;
+  lastIgnoreMouse = want;
+  // 不使用 forward: true，完全由主进程精确 DIP 坐标驱动，杜绝 Windows 125%/150% DPI 错位
+  mainWin.setIgnoreMouseEvents(want);
+}
+
+function startCursorHitPoller() {
+  if (cursorPollTimer) return;
+  cursorPollTimer = setInterval(() => {
+    if (!mainWin || mainWin.isDestroyed() || !mainWin.isVisible()) return;
+    if (currentMode !== "pet") {
+      applyMouseIgnore(false);
+      return;
+    }
+    if (hitState.forceSolid) {
+      applyMouseIgnore(false);
+      return;
+    }
+
+    const pt = screen.getCursorScreenPoint();
+    const b = mainWin.getBounds();
+    const rx = pt.x - b.x;
+    const ry = pt.y - b.y;
+    const inWin = rx >= 0 && rx <= b.width && ry >= 0 && ry <= b.height;
+
+    if (!inWin) {
+      applyMouseIgnore(true);
+      if (hoverToolsVisible && Date.now() > hoverHideDeadline) {
+        setHoverTools(false);
+      }
+      return;
+    }
+
+    const hitMain = hitState.regions.some((r) => pointInRect(rx, ry, r));
+    const hitTools = hoverToolsVisible && pointInRect(rx, ry, hitState.toolsRect);
+    const now = Date.now();
+
+    if (hitMain || hitTools) {
+      hoverHideDeadline = now + 1800;
+      setHoverTools(true);
+      applyMouseIgnore(false);
+    } else {
+      // 鼠标位于宠物和右上角 💬 按钮之间的过渡空白区时，透明穿透同时保留按钮 1.8 秒以便顺手移过去点
+      applyMouseIgnore(true);
+      if (hoverToolsVisible && now > hoverHideDeadline) {
+        setHoverTools(false);
+      }
+    }
+  }, 33);
+}
 
 // ---- MIME 类型表 ----
 const MIME = {
@@ -299,11 +377,11 @@ function applyAlwaysOnTop() {
   }
 }
 
-// 应用开机自启设置（静默启动当前应用）
+// 应用开机自启设置（静默启动当前应用；兼容开发态与打包后独立 exe）
 function applyAutoLaunch(enabled) {
   try {
     if (process.platform === "win32") {
-      const args = [path.resolve(__dirname)];
+      const args = app.isPackaged ? [] : [path.resolve(__dirname)];
       if (cli.profile && cli.profile !== "default") args.push(`--profile=${cli.profile}`);
       app.setLoginItemSettings({
         openAtLogin: !!enabled,
@@ -411,8 +489,10 @@ function createMainWindow() {
     child.setMenuBarVisibility(false);
     child.removeMenu();
     if (desktopPrefs.alwaysOnTop) {
-      child.setAlwaysOnTop(true, "floating");
+      child.setAlwaysOnTop(true, "screen-saver");
     }
+    child.show();
+    child.focus();
     child.on("closed", () => {
       if (panelWin === child) panelWin = null;
     });
@@ -569,10 +649,13 @@ function createTray() {
 }
 
 function openFirebaseGuide() {
-  const guidePath = path.join(ROOT_DIR, "docs", "firebase-setup.md");
-  const winGuidePath = path.join(__dirname, "README.md");
-  const target = fs.existsSync(winGuidePath) ? winGuidePath : guidePath;
-  if (fs.existsSync(target)) shell.openPath(target);
+  const candidates = [
+    path.join(ASSET_ROOT, "README-Windows.md"),
+    path.join(__dirname, "README.md"),
+    path.join(ASSET_ROOT, "docs", "firebase-setup.md"),
+  ];
+  const target = candidates.find((p) => fs.existsSync(p));
+  if (target) shell.openPath(target);
   else shell.openExternal("https://github.com/richardzhuang0412/LuluPet/blob/main/docs/firebase-setup.md");
 }
 
@@ -626,13 +709,17 @@ ipcMain.handle("desktop:setPrefs", (_event, patch = {}) => {
   return { ...desktopPrefs };
 });
 
-ipcMain.on("desktop:setIgnoreMouseEvents", (_event, ignore, options) => {
-  if (!mainWin || mainWin.isDestroyed()) return;
-  if (currentMode !== "pet") {
-    mainWin.setIgnoreMouseEvents(false);
-    return;
-  }
-  mainWin.setIgnoreMouseEvents(!!ignore, options || { forward: true });
+ipcMain.on("desktop:updateHitRegions", (_event, payload = {}) => {
+  hitState = {
+    regions: Array.isArray(payload.regions) ? payload.regions : [],
+    toolsRect: payload.toolsRect || null,
+    forceSolid: !!payload.forceSolid,
+  };
+  if (hitState.forceSolid) applyMouseIgnore(false);
+});
+
+ipcMain.on("desktop:setIgnoreMouseEvents", (_event, ignore) => {
+  applyMouseIgnore(!!ignore);
 });
 
 ipcMain.on("desktop:setWindowMode", (_event, mode) => {
@@ -837,9 +924,11 @@ app.whenReady().then(async () => {
   createMainWindow();
   createTray();
   registerShortcuts();
+  startCursorHitPoller();
 });
 
 app.on("will-quit", () => {
+  if (cursorPollTimer) { clearInterval(cursorPollTimer); cursorPollTimer = null; }
   globalShortcut.unregisterAll();
   if (server) {
     try { server.close(); } catch {}
