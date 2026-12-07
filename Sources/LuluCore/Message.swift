@@ -87,6 +87,10 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// v0.11 (optional): the character the sender's pet is drawn as. An unknown value (a future character) reads as
     /// nil and its raw string stays in `extra["character"]`, re-encoded unchanged. Older clients keep it in `extra`.
     public var character: PetCharacter?
+    /// Optional custom reply target message id (backward-compatible; older clients preserve in `extra`).
+    public var replyTo: String?
+    /// Optional short preview of the message being replied to (clamped to 64 UTF-16 units).
+    public var replyPreview: String?
     /// Local only (history file, never sent): the client id a sent message had before the server
     /// assigned its push id.
     public var localId: String?
@@ -109,7 +113,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
 
     public init(id: String = UUID().uuidString, from: Role, kind: Kind, text: String? = nil, stickerId: String? = nil,
                 ts: Int64, v: Int? = Message.currentSchemaVersion, outfit: String? = nil, trip: String? = nil, localId: String? = nil,
-                remind: ReminderKind? = nil, ackOf: String? = nil, character: PetCharacter? = nil, extra: [String: JSONValue] = [:]) {
+                remind: ReminderKind? = nil, ackOf: String? = nil, character: PetCharacter? = nil,
+                replyTo: String? = nil, replyPreview: String? = nil, extra: [String: JSONValue] = [:]) {
         self.id = id
         self.from = from
         self.kind = kind
@@ -122,12 +127,19 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         self.remindRaw = remind?.rawValue
         self.ackOf = ackOf
         self.character = character
+        self.replyTo = replyTo.map { WireLimits.clipUTF16($0, max: WireLimits.maxField) }
+        self.replyPreview = replyPreview.map { WireLimits.clipUTF16($0, max: WireLimits.maxField) }
         self.localId = localId
         self.extra = extra
     }
 
     public static func text(_ text: String, from: Role, ts: Int64 = nowMs()) -> Message {
         Message(from: from, kind: .text, text: text, ts: ts)
+    }
+
+    /// Custom reply to a partner message: wire kind stays `"text"` so older clients / web display it normally.
+    public static func reply(_ text: String, to targetId: String, preview: String?, from: Role, ts: Int64 = nowMs()) -> Message {
+        Message(from: from, kind: .text, text: text, ts: ts, replyTo: targetId, replyPreview: preview)
     }
 
     public static let stickerFallbackPrefix = "[表情] "
@@ -168,7 +180,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         init?(intValue: Int) { nil }
     }
 
-    private static let knownKeys: Set<String> = ["id", "from", "kind", "text", "stickerId", "ts", "v", "outfit", "trip", "localId", "remind", "ackOf", "answer", "late", "character"]
+    private static let knownKeys: Set<String> = ["id", "from", "kind", "text", "stickerId", "ts", "v", "outfit", "trip", "localId", "remind", "ackOf", "answer", "late", "character", "replyTo", "replyPreview"]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
@@ -185,6 +197,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         ackOf = try? c.decodeIfPresent(String.self, forKey: Key("ackOf"))
         answer = try? c.decodeIfPresent(String.self, forKey: Key("answer"))
         late = try? c.decodeIfPresent(Bool.self, forKey: Key("late"))
+        replyTo = try? c.decodeIfPresent(String.self, forKey: Key("replyTo"))
+        replyPreview = try? c.decodeIfPresent(String.self, forKey: Key("replyPreview"))
         localId = try? c.decodeIfPresent(String.self, forKey: Key("localId"))
         var extra: [String: JSONValue] = [:]
         for k in c.allKeys where !Self.knownKeys.contains(k.stringValue) {
@@ -216,6 +230,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         try c.encodeIfPresent(ackOf, forKey: Key("ackOf"))
         try c.encodeIfPresent(answer, forKey: Key("answer"))
         try c.encodeIfPresent(late, forKey: Key("late"))
+        try c.encodeIfPresent(replyTo, forKey: Key("replyTo"))
+        try c.encodeIfPresent(replyPreview, forKey: Key("replyPreview"))
         if let character { try c.encode(character, forKey: Key("character")) }
         else if let raw = extra["character"] { try c.encode(raw, forKey: Key("character")) }   // unknown value, kept verbatim
         if local { try c.encodeIfPresent(localId, forKey: Key("localId")) }
@@ -247,6 +263,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         m.remindRaw = WireLimits.field(m.remindRaw)
         m.ackOf = WireLimits.field(m.ackOf)
         m.answer = WireLimits.field(m.answer)
+        m.replyTo = WireLimits.field(m.replyTo)
+        m.replyPreview = WireLimits.field(m.replyPreview)
         return m
     }
 }

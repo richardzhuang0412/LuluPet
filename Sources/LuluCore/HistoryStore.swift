@@ -16,6 +16,9 @@ public final class HistoryStore: @unchecked Sendable {
     private var consumed: UInt64 = 0       // bytes of the file already parsed (always ends at a newline)
     private var sortedCache: [Message]?    // `all()`, rebuilt only after new lines were parsed
 
+    /// Notification posted on the main queue whenever new messages are appended or history is replaced/cleared.
+    public static let didChangeNotification = Notification.Name("LuluPet.HistoryStoreDidChange")
+
     /// `~/Library/Application Support/LuluPet/<profile or "default">`.
     public static func defaultDirectory(profile: String?) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -109,7 +112,55 @@ public final class HistoryStore: @unchecked Sendable {
             return 0
         }
         refresh()
-        return added.count
+        let countAdded = added.count
+        if countAdded > 0 {
+            let url = fileURL
+            DispatchQueue.main.async { NotificationCenter.default.post(name: Self.didChangeNotification, object: url) }
+        }
+        return countAdded
+    }
+
+    /// Rewrites `history.jsonl`, keeping only messages matching `keep`. Used by local cache cleanup.
+    @discardableResult
+    public func prune(keeping keep: (Message) -> Bool) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        refresh()
+        let before = sorted()
+        let kept = before.filter(keep)
+        let removed = before.count - kept.count
+        guard removed > 0 else { return 0 }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var out = Data()
+        for m in kept {
+            if let line = try? encoder.encode(m) {
+                out.append(line)
+                out.append(0x0A)
+            }
+        }
+        let tmpURL = fileURL.deletingLastPathComponent().appendingPathComponent("history.jsonl.tmp")
+        do {
+            try out.write(to: tmpURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpURL.path)
+            _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: tmpURL)
+        } catch {
+            try? FileManager.default.removeItem(at: tmpURL)
+            NSLog("[lulu] history: prune failed: %@", String(describing: error))
+            return 0
+        }
+        byId = [:]
+        ids = []
+        consumed = 0
+        sortedCache = nil
+        refresh()
+        let url = fileURL
+        DispatchQueue.main.async { NotificationCenter.default.post(name: Self.didChangeNotification, object: url) }
+        return removed
+    }
+
+    /// Exports the full history file size in bytes (0 if missing).
+    public var fileSizeBytes: Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
     }
 
     /// Parses complete lines appended since the last read. Caller holds `lock`.

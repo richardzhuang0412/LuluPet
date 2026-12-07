@@ -74,6 +74,94 @@ public final class FirebaseClient: Sendable {
         return FirebaseDecode.messages(fromSnapshot: try await data(for: req))
     }
 
+    /// Snapshot of this pair's Firebase Realtime Database footprint (vs the 1 GB Spark free quota).
+    public struct CloudStorageStats: Sendable, Equatable {
+        public static let sparkQuotaBytes: Int64 = 1_073_741_824   // 1 GiB
+        public let totalBytes: Int64
+        public let messageCount: Int
+        public let messageBytes: Int64
+        public let quotaBytes: Int64
+
+        public var remainingBytes: Int64 { max(0, quotaBytes - totalBytes) }
+        public var usedFraction: Double { quotaBytes > 0 ? min(1, Double(totalBytes) / Double(quotaBytes)) : 0 }
+
+        public init(totalBytes: Int64, messageCount: Int, messageBytes: Int64, quotaBytes: Int64 = Self.sparkQuotaBytes) {
+            self.totalBytes = totalBytes
+            self.messageCount = messageCount
+            self.messageBytes = messageBytes
+            self.quotaBytes = quotaBytes
+        }
+    }
+
+    /// Fetches `/pairs/<code>.json` once and reports raw JSON size + message count/size.
+    public func fetchStorageStats() async throws -> CloudStorageStats {
+        var req = URLRequest(url: try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: ""))
+        // Trim trailing "/" before ".json": `path: ""` yields `/pairs/<code>/.json`, which Firebase accepts,
+        // or normalize cleanly to `/pairs/<code>.json`.
+        var s = req.url?.absoluteString ?? ""
+        s = s.replacingOccurrences(of: "/.json", with: ".json")
+        if let clean = URL(string: s) { req.url = clean }
+        req.timeoutInterval = Self.sendTimeout
+        let body = try await data(for: req)
+        let totalBytes = Int64(body.count)
+        var messageCount = 0
+        var messageBytes: Int64 = 0
+        if let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+           let msgs = root["messages"] as? [String: Any] {
+            messageCount = msgs.count
+            if let serialized = try? JSONSerialization.data(withJSONObject: msgs) {
+                messageBytes = Int64(serialized.count)
+            }
+        }
+        return CloudStorageStats(totalBytes: totalBytes, messageCount: messageCount, messageBytes: messageBytes)
+    }
+
+    /// Deletes cloud messages older than `cutoffMs` that BOTH seats have already read (using `read/lulu` & `read/lumei`).
+    /// Never deletes unread messages. Returns `(deletedCount, estimatedFreedBytes)`.
+    public func pruneCloudMessages(olderThan cutoffMs: Int64) async throws -> (deleted: Int, freedBytes: Int64) {
+        let luluCursor = (try? await readCursor(.lulu))?.ts
+        let lumeiCursor = (try? await readCursor(.lumei))?.ts
+        // Safe watermark: a message sent by `from` must be read by `from.partner` before pruning.
+        let req = URLRequest(url: try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "messages"))
+        let body = try await data(for: req)
+        guard let rawMap = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+            return (0, 0)
+        }
+        var toDelete: [String] = []
+        var freedBytes: Int64 = 0
+        for (key, value) in rawMap {
+            guard let dict = value as? [String: Any],
+                  let ts = (dict["ts"] as? NSNumber)?.int64Value,
+                  ts < cutoffMs else { continue }
+            let sender = (dict["from"] as? String).flatMap(Role.init(rawValue:))
+            let partnerReadTs: Int64? = sender == .lulu ? lumeiCursor : sender == .lumei ? luluCursor : min(luluCursor ?? 0, lumeiCursor ?? 0)
+            // Only delete if the recipient seat has a read cursor at or past this message's ts.
+            guard let readTs = partnerReadTs, readTs >= ts else { continue }
+            toDelete.append(key)
+            if let itemData = try? JSONSerialization.data(withJSONObject: [key: value]) {
+                freedBytes += Int64(itemData.count)
+            }
+        }
+        guard !toDelete.isEmpty else { return (0, 0) }
+        // Batch PATCH with null values (200 keys per request) to stay well under payload limits.
+        let chunkSize = 200
+        let url = try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "messages")
+        var idx = 0
+        while idx < toDelete.count {
+            let end = min(idx + chunkSize, toDelete.count)
+            var patch: [String: Any] = [:]
+            for k in toDelete[idx..<end] { patch[k] = NSNull() }
+            var patchReq = URLRequest(url: url)
+            patchReq.httpMethod = "PATCH"
+            patchReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            patchReq.timeoutInterval = Self.sendTimeout
+            patchReq.httpBody = try JSONSerialization.data(withJSONObject: patch)
+            _ = try await data(for: patchReq)
+            idx = end
+        }
+        return (toDelete.count, freedBytes)
+    }
+
     /// v0.8: `{"lastSeen": ms, "dnd": {"mood", "until"}}` (`dnd` only while 勿扰 is on; old clients read
     /// only `presence/<role>/lastSeen`).
     /// v0.10: plus `"focus": {"phase", "until"}` while a pomodoro focus round runs (older clients ignore it).

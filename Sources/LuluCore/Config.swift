@@ -170,6 +170,12 @@ public struct ConfigStore: @unchecked Sendable {
         nonmutating set { defaults.set(newValue, forKey: "autoHideFullscreen") }
     }
 
+    /// Show the pet and its bubbles above fullscreen apps / video overlays (`alwaysOnTopFullscreen`; absent = off).
+    public var alwaysOnTopFullscreen: Bool {
+        get { (defaults.object(forKey: "alwaysOnTopFullscreen") as? NSNumber)?.boolValue ?? false }
+        nonmutating set { defaults.set(newValue, forKey: "alwaysOnTopFullscreen") }
+    }
+
     /// v0.6.3: keep the Dock icon visible (default off: menu-bar only). New key `showInDock`.
     public var showInDock: Bool {
         get { (defaults.object(forKey: "showInDock") as? NSNumber)?.boolValue ?? false }

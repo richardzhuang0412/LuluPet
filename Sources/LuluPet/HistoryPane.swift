@@ -11,16 +11,29 @@ final class HistoryModel: ObservableObject {
     let source: ComposeWindow.HistorySource
     let thumbnails: [String: NSImage]
     let labels: [String: String]
+    let stickers: [ComposeWindow.StickerChoice]
     @Published private(set) var messages: [Message] = []
     @Published private(set) var hasMore = false
     @Published private(set) var loaded = false
     /// Row to keep in view after loading an older page.
     @Published var anchor: String?
+    /// Incremented whenever live messages arrive so the chat view scrolls to the bottom.
+    @Published private(set) var scrollBottomTick = 0
+    private var changeObserver: NSObjectProtocol?
 
-    init(source: ComposeWindow.HistorySource, thumbnails: [String: NSImage], labels: [String: String]) {
+    init(source: ComposeWindow.HistorySource, thumbnails: [String: NSImage], labels: [String: String], stickers: [ComposeWindow.StickerChoice] = []) {
         self.source = source
         self.thumbnails = thumbnails
         self.labels = labels
+        self.stickers = stickers
+        let url = source.store.fileURL
+        changeObserver = NotificationCenter.default.addObserver(forName: HistoryStore.didChangeNotification, object: url, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadLatest() }
+        }
+    }
+
+    deinit {
+        if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) }
     }
 
     func loadIfNeeded() {
@@ -30,6 +43,19 @@ final class HistoryModel: ObservableObject {
         hasMore = page.hasMore
         loaded = true
         NSLog("[lulu] history tab: %ld of %ld messages loaded (more: %@)", page.messages.count, source.store.count, page.hasMore ? "yes" : "no")
+    }
+
+    /// Refreshes the visible list when new messages are written to `HistoryStore` while the chat tab is open.
+    func reloadLatest() {
+        guard loaded else { return }
+        let limit = max(Self.pageSize, messages.count + 20)
+        let page = source.store.page(limit: limit)
+        let prevLastId = messages.last?.id
+        messages = page.messages
+        hasMore = page.hasMore
+        if page.messages.last?.id != prevLastId {
+            scrollBottomTick += 1
+        }
     }
 
     func loadOlder() {
@@ -46,16 +72,116 @@ final class HistoryModel: ObservableObject {
 struct HistoryPane: View {
     @ObservedObject var model: HistoryModel
     let partnerName: String
+    var onSendText: ((String) -> Void)? = nil
+    var onSendSticker: ((String) -> Void)? = nil
+    var onSendHeart: (() -> Void)? = nil
+
+    @State private var draft = ""
+    @State private var showStickers = false
+    @FocusState private var inputFocused: Bool
 
     private static let accent = Color(red: 0.91, green: 0.54, blue: 0.29)
-    private static let listHeight: CGFloat = 330
+    private static let listHeight: CGFloat = 310
+
+    private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let away = model.source.away { awayCard(away) }
             list
+            if onSendText != nil { chatBar }
         }
         .onAppear { model.loadIfNeeded() }
+    }
+
+    private var chatBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if showStickers && !model.stickers.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(model.stickers.prefix(24)) { s in
+                            Button {
+                                onSendSticker?(s.id)
+                                showStickers = false
+                            } label: {
+                                VStack(spacing: 2) {
+                                    if let img = s.thumbnail {
+                                        Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
+                                            .frame(width: 42, height: 34)
+                                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    } else {
+                                        Text("🧸").font(.system(size: 18))
+                                    }
+                                    Text(s.label)
+                                        .font(.system(size: 9, design: .rounded))
+                                        .foregroundStyle(Color(white: 0.4))
+                                        .lineLimit(1)
+                                }
+                                .frame(width: 48)
+                                .padding(4)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 3)
+                }
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.65)))
+            }
+            HStack(spacing: 6) {
+                if let onSendHeart {
+                    Button(action: onSendHeart) {
+                        Text("❤️")
+                            .font(.system(size: 13))
+                            .padding(6)
+                            .background(Circle().fill(Self.accent.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("发送爱心")
+                }
+                if !model.stickers.isEmpty {
+                    Button { showStickers.toggle() } label: {
+                        Image(systemName: showStickers ? "face.smiling.fill" : "face.smiling")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Self.accent)
+                            .padding(6)
+                            .background(Circle().fill(Self.accent.opacity(showStickers ? 0.22 : 0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("发个表情")
+                }
+                TextField("和\(partnerName)聊点什么…", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5, design: .rounded))
+                    .focused($inputFocused)
+                    .onSubmit(submitChat)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Self.accent.opacity(0.35), lineWidth: 1))
+                    .onChange(of: draft) { _, new in
+                        if new.utf16.count > Message.maxTextLength { draft = Message.clampText(new) }
+                    }
+                Button(action: submitChat) {
+                    Text("发送")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(trimmedDraft.isEmpty ? Self.accent.opacity(0.4) : Self.accent))
+                }
+                .buttonStyle(.plain)
+                .disabled(trimmedDraft.isEmpty)
+            }
+        }
+    }
+
+    private func submitChat() {
+        let t = trimmedDraft
+        guard !t.isEmpty else { return }
+        draft = ""
+        onSendText?(t)
     }
 
     private func awayCard(_ s: AwaySummary) -> some View {
@@ -128,6 +254,13 @@ struct HistoryPane: View {
             .onChange(of: model.anchor) { _, id in
                 guard let id else { return }
                 DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) }
+            }
+            .onChange(of: model.scrollBottomTick) { _, _ in
+                DispatchQueue.main.async {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
             }
         }
     }
@@ -205,7 +338,18 @@ struct HistoryPane: View {
         case .visit:
             chip("🏃", mine ? "去找\(partnerName)玩" : "\(partnerName)来找你玩", mine: mine)
         case .text:
-            bubble(m.text ?? "", mine: mine)
+            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                if let q = m.replyPreview, !q.isEmpty {
+                    Text("↩ \(q)")
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(mine ? Color.white.opacity(0.85) : Self.accent.opacity(0.9))
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(mine ? Color.white.opacity(0.18) : Self.accent.opacity(0.1)))
+                }
+                bubble(m.text ?? "", mine: mine)
+            }
         case .remind:
             if let line = Visits.remindHistoryLine(m, fromMe: mine) {
                 chip(String(line.prefix(1)), String(line.dropFirst(2)), mine: mine)

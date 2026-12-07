@@ -479,6 +479,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.petMoved()   // v0.12.1: anchor per item (my own bubbles stay on the home pet)
             if case .card = item.content { self?.sound.play(.awaySummary) } else { self?.sound.play(.bubble) }
         }
+        bubble.onReplyModeChanged = { [weak self] replying in
+            if replying {
+                self?.visits.holdVisitorForReply()
+            } else {
+                self?.visits.bubbleDismissed()
+            }
+        }
+        bubble.onReply = { [weak self] item, text in
+            self?.sendBubbleReply(text, to: item)
+        }
         visits.onSound = { [weak self] keys, who in
             self?.sound.playFirstAvailable(keys, visitor: who, allowIntimate: self?.contentPolicy.allowsIntimate ?? true)
         }
@@ -554,7 +564,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return NSScreen.screens.first { $0.frame.contains(NSPoint(x: pet.frame.midX, y: pet.frame.minY + 1)) } ?? NSScreen.main
         }
         fullscreenWatcher.onChange = { [weak self] fs in self?.fullscreenChanged(fs) }
+        LuluWindowLevel.alwaysOnTopFullscreen = store.alwaysOnTopFullscreen
+        if store.alwaysOnTopFullscreen && store.autoHideInFullscreen {
+            store.autoHideInFullscreen = false
+        }
         setAutoHideFullscreen(store.autoHideInFullscreen)
+        refreshOverlayWindowLevels()
 
         let migrated = store.runMigrations()
         if !migrated.isEmpty { NSLog("[lulu] migrated local data to schema %ld", store.schemaVersion) }
@@ -2168,6 +2183,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showRemindAck(m, reply: reply, fromChannel: fromChannel, live: live)
             return
         }
+        // When the user is actively chatting in the「记录」tab, incoming text/sticker updates live in the chat pane
+        // without popping a duplicate desktop bubble.
+        if live, fromChannel, compose?.isShowingHistoryChat == true,
+           (m.kind == .text || m.kind == .sticker) {
+            channel?.markRead(m)
+            sound.play(.bubble)
+            return
+        }
         // v0.6: our pet may be out delivering (no host to visit) — or both set off at once.
         let action = visits.incomingAction(for: m)
         switch action {
@@ -2236,6 +2259,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return (BubbleItem(header: header, content: .text(m.text ?? ""), message: source,
                                    buttons: [BubbleButton(title: "一键更新", action: { [weak self] in self?.updater.updateTapped() }),
                                              BubbleButton(title: "知道啦", action: {})]), nil)
+            }
+            if let replyId = m.replyTo {
+                let replyHeader = "\(partnerCharacter(for: m).displayName)回复说："
+                var quote = m.replyPreview
+                if quote == nil, let orig = history.page(limit: 200).messages.first(where: { $0.id == replyId }) {
+                    quote = orig.text ?? orig.stickerId.flatMap { stickers.label(for: $0) }
+                }
+                return (BubbleItem(header: replyHeader, content: .text(m.text ?? ""), message: source, replyQuote: quote), nil)
             }
             return (BubbleItem(header: header, content: .text(m.text ?? ""), message: source), nil)
         case .sticker:
@@ -2389,11 +2420,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         switch action {
         case .localMeeting:
-            if connected { pet?.showToast("已发送 ✓") } else { showNotConnectedNotice() }
+            if connected { pet?.showToast(message.replyTo != nil ? "已回复 ✓" : "已发送 ✓") } else { showNotConnectedNotice() }
         case .deliver, .extendAway, .bounce, .coolingDown, .sendOnly:
             // The trip itself tells how it went ("送到啦 ❤️" / "TA 不在…" when the pet is back).
             if sent != nil, !connected, !usingDummyConfig { showNotConnectedNotice() }
         }
+    }
+
+    private var lastChatSendAt: Date?
+
+    /// Inline reply from a received bubble: builds a short quote preview and sends a backward-compatible `.text` reply.
+    private func sendBubbleReply(_ text: String, to item: BubbleItem) {
+        guard let role, !isSolo, let orig = item.message else { return }
+        let rawPreview: String?
+        switch orig.kind {
+        case .text:
+            rawPreview = orig.text
+        case .sticker:
+            let lbl = orig.stickerId.flatMap(stickers.label(for:)) ?? orig.stickerFallbackLabel ?? orig.stickerId
+            rawPreview = lbl.map { "［\($0)］" }
+        case .remind:
+            rawPreview = orig.remind == .water ? "💧 喝水提醒" : orig.remind == .stand ? "🧍 站立提醒" : nil
+        default:
+            rawPreview = nil
+        }
+        let preview = rawPreview.map { s -> String in
+            let oneLine = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            return oneLine.count > 24 ? String(oneLine.prefix(24)) + "…" : oneLine
+        }
+        send(.reply(text, to: orig.id, preview: preview, from: role))
+    }
+
+    /// Sends from the live chat bar in the「记录」tab. Rapid back-to-back messages (within 30 s) go out directly
+    /// (`tripLocal`) so the pet doesn't spam-run across the screen on every line.
+    private func sendFromChat(_ message: Message) {
+        guard !isSolo else { return }
+        let now = Date()
+        let rapid = lastChatSendAt.map { now.timeIntervalSince($0) < 30 } ?? false
+        lastChatSendAt = now
+        if rapid {
+            noteActivity("chat send")
+            var m = message
+            m.trip = Message.tripLocal
+            transmit(m)
+            if message.kind == .poke {
+                pet?.showHearts()
+                sound.play(.poke)
+            } else {
+                pet?.playOnce(.happy)
+            }
+            return
+        }
+        send(message)
     }
 
     /// Single click on a pet: a cute local reaction only. Nothing is sent (too easy to trigger by accident);
@@ -2514,6 +2592,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         c.onSendText = { [weak self] text in self?.send(.text(text, from: role)) }
         c.onSendSticker = { [weak self] id in self?.send(.sticker(id, from: role, label: self?.stickers.label(for: id))) }
+        c.onSendChatText = { [weak self] text in self?.sendFromChat(.text(text, from: role)) }
+        c.onSendChatSticker = { [weak self] id in self?.sendFromChat(.sticker(id, from: role, label: self?.stickers.label(for: id))) }
+        c.onSendChatHeart = { [weak self] in self?.sendFromChat(.poke(from: role)) }
         c.onGoVisit = { [weak self] in self?.goVisit() }
         c.onPeek = { [weak self] in self?.peekAtPartner() }   // v0.14.3
         c.onSendHeart = { [weak self] in self?.sendHeart() }
@@ -2543,7 +2624,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var warning: String?
         if case .misconfigured(let reason)? = connection { warning = reason }
         let prefs = SettingsWindow.Prefs(
-            shortcuts: storedShortcuts, autoHideFullscreen: store.autoHideInFullscreen,
+            shortcuts: storedShortcuts,
+            autoHideFullscreen: store.autoHideInFullscreen,
+            alwaysOnTopFullscreen: store.alwaysOnTopFullscreen,
             setShortcut: { [weak self] action, shortcut in self?.setShortcut(shortcut, for: action) },
             recording: { [weak self] on in
                 if on { HotkeyCenter.shared.suspend(); NSLog("[lulu] hotkey: recording, hotkeys released") } else { self?.registerHotkeys() }
@@ -2551,6 +2634,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             setAutoHide: { [weak self] on in
                 self?.store.autoHideInFullscreen = on
                 self?.setAutoHideFullscreen(on)
+            },
+            setAlwaysOnTopFullscreen: { [weak self] on in
+                self?.setAlwaysOnTopFullscreen(on)
             },
             showInDock: store.showInDock,
             setShowInDock: { [weak self] on in
@@ -2568,7 +2654,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             city: CityAccess(model: cityModel, set: { [weak self] in self?.setMyPlace($0) }, search: citySearch, partnerPlace: weather.partnerPlace,
                              setAuto: { [weak self] in self?.setAutoLocation($0) },
                              openLocationSettings: { [weak self] in self?.openLocationSettings() }),   // v0.12 / v0.14.1
-            stickers: StickerSettingsAccess(model: stickerPrefs, choices: ComposeWindow.choices(stickers, policy: contentPolicy)))   // v0.15.2
+            stickers: StickerSettingsAccess(model: stickerPrefs, choices: ComposeWindow.choices(stickers, policy: contentPolicy)),   // v0.15.2
+            storage: makeStorageAccess())
         let w = SettingsWindow(initial: config ?? store.load(), defaultRole: options.role ?? .lulu, warning: warning, prefs: prefs)
         w.onSave = { [weak self] cfg in
             guard let self else { return }
@@ -2749,6 +2836,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func setAlwaysOnTopFullscreen(_ on: Bool) {
+        store.alwaysOnTopFullscreen = on
+        LuluWindowLevel.alwaysOnTopFullscreen = on
+        NSLog("[lulu] always on top above fullscreen: %@", on ? "on" : "off")
+        if on, store.autoHideInFullscreen {
+            store.autoHideInFullscreen = false
+            setAutoHideFullscreen(false)
+        }
+        refreshOverlayWindowLevels()
+    }
+
+    private func refreshOverlayWindowLevels() {
+        pet?.setLuluLevel(.floating)
+        visits.refreshWindowLevel()
+        bubble.setLuluLevel(.floating)
+        personalBubble.setLuluLevel(.floating)
+        thinkWindow.setLuluLevel(.floating)
+        notice.setLuluLevel(.floating)
+        compose?.setLuluLevel(.floating)
+    }
+
+    private func makeStorageAccess() -> SettingsWindow.StorageAccess {
+        let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/LuluPet")
+        return SettingsWindow.StorageAccess(
+            isPaired: { [weak self] in
+                guard let self else { return false }
+                return !self.isSolo && self.channel != nil
+            },
+            localStats: { [weak self] in
+                let fm = FileManager.default
+                var logBytes: Int64 = 0
+                var logFiles = 0
+                if let items = try? fm.contentsOfDirectory(at: logDir, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) {
+                    for u in items {
+                        if let sz = try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                            logBytes += Int64(sz)
+                            logFiles += 1
+                        }
+                    }
+                }
+                return SettingsWindow.LocalCacheStats(
+                    logBytes: logBytes,
+                    logFileCount: logFiles,
+                    historyBytes: self?.history.fileSizeBytes ?? 0,
+                    historyCount: self?.history.count ?? 0
+                )
+            },
+            clearLogs: {
+                let fm = FileManager.default
+                var freed: Int64 = 0
+                guard let items = try? fm.contentsOfDirectory(at: logDir, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else {
+                    return 0
+                }
+                for u in items {
+                    let sz = Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                    if (try? fm.removeItem(at: u)) != nil {
+                        freed += sz
+                    }
+                }
+                return freed
+            },
+            pruneLocalHistory: { [weak self] days in
+                guard let self else { return 0 }
+                let cutoff = nowMs() - Int64(max(1, days)) * 86_400_000
+                return self.history.prune { $0.ts >= cutoff }
+            },
+            fetchCloudStats: { [weak self] in
+                guard let ch = self?.channel else { throw FirebaseError.badURL }
+                return try await ch.fetchCloudStorageStats()
+            },
+            pruneCloudMessages: { [weak self] days in
+                guard let ch = self?.channel else { throw FirebaseError.badURL }
+                return try await ch.pruneCloudMessages(olderThanDays: days)
+            }
+        )
+    }
+
     private func fullscreenChanged(_ fs: Bool) {
         if !fs { fullscreenOverride = false }
         hide.fullscreen = fs && !fullscreenOverride
@@ -2836,6 +3000,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !hide.isHidden, !dndOn, let role, !tripMessages.isEmpty else { return }
         let batch = tripMessages
         tripMessages = []
+        // Single custom reply that arrived while our pet was returning: show it directly on the home pet
+        // instead of wrapping it inside a generic summary card.
+        if batch.count == 1, batch[0].message.kind == .text, batch[0].message.replyTo != nil,
+           let item = bubbleItem(for: batch[0].message, fromChannel: batch[0].fromChannel).0 {
+            noteActivity("trip reply")
+            bubble.enqueueAtHome(item)
+            petMoved()
+            return
+        }
         guard let summary = AwaySummary.build(batch.map(\.message), me: role, stickerLabel: stickers.label(for:)) else { return }
         let followers = batch.filter { $0.message.kind == .text || $0.message.kind == .sticker }
         let collapse = followers.count > 3

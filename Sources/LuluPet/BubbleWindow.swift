@@ -36,6 +36,8 @@ struct BubbleItem {
     var atHome = false
     /// prelaunch-B17: runs when this item actually becomes the bubble on screen (not while it waits in the queue).
     var onShown: (() -> Void)? = nil
+    /// Custom reply quote shown above the bubble text when TA replied to a previous message.
+    var replyQuote: String? = nil
 
     /// v0.7.4: text / sticker bubbles that stay until acknowledged get the「收到 ❤️」button.
     var wantsAck: Bool {
@@ -43,6 +45,9 @@ struct BubbleItem {
         if case .card = content { return false }
         return true
     }
+
+    /// Partner text / sticker bubbles can be replied to inline right from the bubble.
+    var canReply: Bool { wantsAck && message != nil }
 }
 
 /// Speech bubble floating above the pet. Items queue up and stay until acknowledged (「收到 ❤️」 or a click).
@@ -52,6 +57,12 @@ final class BubbleWindow: NSPanel {
     var onDismiss: ((BubbleItem) -> Void)?
     /// v0.5: an item became the current bubble (for its sound).
     var onShow: ((BubbleItem) -> Void)?
+    /// Custom inline reply submitted from the bubble: `(originalItem, replyText)` (the bubble is already dismissed & marked read).
+    var onReply: ((BubbleItem, String) -> Void)?
+    /// Fired when inline reply editing begins / ends (so VisitController keeps the visitor from leaving mid-typing).
+    var onReplyModeChanged: ((Bool) -> Void)?
+    /// True while the user is typing a custom reply inside the bubble.
+    private(set) var isReplying = false
 
     private var items = AckQueue<BubbleItem>()
     private var current: BubbleItem? { items.current }
@@ -79,6 +90,47 @@ final class BubbleWindow: NSPanel {
         bubbleView.onButton = { [weak self] in self?.pressButton() }
         bubbleView.onAck = { [weak self] in self?.pressAck() }
         bubbleView.onToolButton = { [weak self] i in self?.pressToolButton(i) }
+        bubbleView.onStartReply = { [weak self] in self?.beginReply() }
+        bubbleView.onSubmitReply = { [weak self] text in self?.submitReply(text) }
+        bubbleView.onCancelReply = { [weak self] in self?.cancelReply() }
+    }
+
+    func beginReply() {
+        guard let c = current, c.canReply, !isReplying else { return }
+        isReplying = true
+        bubbleView.setReplyExpanded(true)
+        relayout()
+        if !LuluWindowLevel.alwaysOnTopFullscreen || NSApp.activationPolicy() == .accessory {
+            NSApp.activate()
+        }
+        makeKeyAndOrderFront(nil)
+        bubbleView.focusReplyField(in: self)
+        onReplyModeChanged?(true)
+    }
+
+    func cancelReply() {
+        guard isReplying else { return }
+        isReplying = false
+        bubbleView.setReplyExpanded(false)
+        relayout()
+        onReplyModeChanged?(false)
+    }
+
+    private func submitReply(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let item = current else {
+            cancelReply()
+            return
+        }
+        isReplying = false
+        bubbleView.setReplyExpanded(false)
+        onReplyModeChanged?(false)
+        dismissCurrent()
+        onReply?(item, text)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if isReplying { cancelReply() }
     }
 
     /// v0.10: button `index` of the current bubble: dismiss it, then run the button's action.
@@ -146,7 +198,7 @@ final class BubbleWindow: NSPanel {
         return "\(kind) +\(items.waiting.count)"
     }
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { isReplying }
 
     var isShowingSomething: Bool { current != nil }
     /// prelaunch-B11: a bubble is actually on screen (not just held in the queue while the pet is hidden / 勿扰).
@@ -178,6 +230,11 @@ final class BubbleWindow: NSPanel {
     }
 
     func clearAll() {
+        if isReplying {
+            isReplying = false
+            bubbleView.setReplyExpanded(false)
+            onReplyModeChanged?(false)
+        }
         autoHideWork?.cancel()
         autoHideWork = nil
         let dropped = items.all
@@ -188,6 +245,11 @@ final class BubbleWindow: NSPanel {
 
     /// Same as clicking the bubble (also used by the hidden `--demo-dismiss-bubble` flag).
     func dismissCurrent(viaButton: Bool = false) {
+        if isReplying {
+            isReplying = false
+            bubbleView.setReplyExpanded(false)
+            onReplyModeChanged?(false)
+        }
         autoHideWork?.cancel()
         autoHideWork = nil
         guard let done = items.acknowledge() else { return }
@@ -289,12 +351,15 @@ final class BubbleWindow: NSPanel {
 }
 
 /// Draws the rounded white bubble with a tail and lays out header / content / footer.
-private final class BubbleView: NSView {
+private final class BubbleView: NSView, NSTextFieldDelegate {
     var onClick: (() -> Void)?
     var onButton: (() -> Void)?
     var onAck: (() -> Void)?
     /// v0.10: index of the pressed tool button.
     var onToolButton: ((Int) -> Void)?
+    var onStartReply: (() -> Void)?
+    var onSubmitReply: ((String) -> Void)?
+    var onCancelReply: (() -> Void)?
     var tailOnTop = false { didSet { needsLayout = true } }
     var tailX: CGFloat = 0
 
@@ -318,7 +383,17 @@ private final class BubbleView: NSView {
     private let button = PillButton()
     /// v0.7.4「收到 ❤️」(text / sticker bubbles), bottom-right, beside the "还有 n 条" footer.
     private let ackButton = PillButton(small: true)
+    private let replyButton = PillButton(small: true, secondary: true)
+    private let sendReplyButton = PillButton(small: true)
+    private let replyField = NSTextField()
+    private let quoteLabel = NSTextField(labelWithString: "")
     private var hasAck = false
+    private var hasReply = false
+    private var replyExpanded = false
+    private var quoteHeight: CGFloat = 0
+    private static let quoteGap: CGFloat = 4
+    private static let replyRowHeight: CGFloat = 26
+    private static let replyRowGap: CGFloat = 8
     /// v0.10: up to two small buttons in the bottom row (right-aligned, like「收到 ❤️」, which they replace).
     private let toolButtons = [PillButton(small: true), PillButton(small: true)]
     private var toolButtonCount = 0
@@ -356,21 +431,77 @@ private final class BubbleView: NSView {
         button.onClick = { [weak self] in self?.onButton?() }
         ackButton.title = Visits.ackTitle
         ackButton.onClick = { [weak self] in self?.onAck?() }
+        replyButton.title = "回复"
+        replyButton.isHidden = true
+        replyButton.onClick = { [weak self] in self?.onStartReply?() }
+        sendReplyButton.title = "发送"
+        sendReplyButton.isHidden = true
+        sendReplyButton.onClick = { [weak self] in
+            guard let self else { return }
+            self.onSubmitReply?(self.replyField.stringValue)
+        }
+        replyField.placeholderString = "回复 TA…（回车发送，Esc 取消）"
+        replyField.font = Effects.roundedFont(12.5, weight: .regular)
+        replyField.focusRingType = .none
+        replyField.isBezeled = true
+        replyField.bezelStyle = .roundedBezel
+        replyField.isHidden = true
+        replyField.delegate = self
+        quoteLabel.font = Effects.roundedFont(11, weight: .medium)
+        quoteLabel.textColor = NSColor(calibratedRed: 0.62, green: 0.39, blue: 0.22, alpha: 0.9)
+        quoteLabel.lineBreakMode = .byTruncatingTail
+        quoteLabel.maximumNumberOfLines = 1
+        quoteLabel.isHidden = true
         for (i, b) in toolButtons.enumerated() {
             b.isHidden = true
             b.onClick = { [weak self] in self?.onToolButton?(i) }
         }
-        ([header, footer, textLabel, gifView, previewLabel, button, ackButton] + toolButtons).forEach { addSubview($0) }
+        ([header, quoteLabel, footer, textLabel, gifView, previewLabel, button, ackButton, replyButton, replyField, sendReplyButton] + toolButtons).forEach { addSubview($0) }
+    }
+
+    func setReplyExpanded(_ expanded: Bool) {
+        replyExpanded = expanded
+        replyField.isHidden = !expanded
+        sendReplyButton.isHidden = !expanded
+        replyButton.isHidden = !(hasReply && !expanded)
+        ackButton.isHidden = !(hasAck && !expanded)
+        if !expanded { replyField.stringValue = "" }
+        needsLayout = true
+    }
+
+    func focusReplyField(in window: NSWindow) {
+        window.makeFirstResponder(replyField)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            onSubmitReply?(replyField.stringValue)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            onCancelReply?()
+            return true
+        }
+        return false
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseUp(with event: NSEvent) { onClick?() }
+    override func mouseUp(with event: NSEvent) {
+        if replyExpanded { return }
+        onClick?()
+    }
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard frame.contains(point) else { return nil }
         let p = convert(point, from: superview)
+        if replyExpanded {
+            if replyField.frame.contains(p) { return replyField.hitTest(p) ?? replyField }
+            if sendReplyButton.frame.insetBy(dx: -3, dy: -3).contains(p) { return sendReplyButton }
+            return self
+        }
         if isCard, !button.isHidden, button.frame.contains(p) { return button }
+        if hasReply, replyButton.frame.insetBy(dx: -3, dy: -3).contains(p) { return replyButton }
         if hasAck, ackButton.frame.insetBy(dx: -3, dy: -3).contains(p) { return ackButton }
         for b in toolButtons.prefix(toolButtonCount) where b.frame.insetBy(dx: -3, dy: -3).contains(p) { return b }
         return self
@@ -382,7 +513,22 @@ private final class BubbleView: NSView {
         previewLabel.isHidden = true
         button.isHidden = true
         hasAck = item.wantsAck
+        hasReply = item.canReply
+        replyExpanded = false
+        replyField.stringValue = ""
+        replyField.isHidden = true
+        sendReplyButton.isHidden = true
         ackButton.isHidden = !hasAck
+        replyButton.isHidden = !hasReply
+        if let q = item.replyQuote, !q.isEmpty {
+            quoteLabel.stringValue = "↩ \(q)"
+            quoteLabel.isHidden = false
+            quoteHeight = ceil(quoteLabel.intrinsicContentSize.height) + 2
+        } else {
+            quoteLabel.stringValue = ""
+            quoteLabel.isHidden = true
+            quoteHeight = 0
+        }
         toolButtonCount = min(toolButtons.count, item.buttons.count)
         for (i, b) in toolButtons.enumerated() {
             b.isHidden = i >= toolButtonCount
@@ -495,15 +641,23 @@ private final class BubbleView: NSView {
     private var footerWidth: CGFloat { footer.isHidden ? 0 : ceil(footer.intrinsicContentSize.width) }
     /// 收到 or the v0.10 tool buttons share the bottom row (right-aligned).
     private var hasButtonRow: Bool { hasAck || toolButtonCount > 0 }
-    private var rowButtons: [PillButton] { hasAck ? [ackButton] : Array(toolButtons.prefix(toolButtonCount)) }
+    private var rowButtons: [PillButton] {
+        if hasAck { return hasReply ? [replyButton, ackButton] : [ackButton] }
+        return Array(toolButtons.prefix(toolButtonCount))
+    }
     private var rowButtonsWidth: CGFloat { rowButtons.map(\.fittingWidth).reduce(0, +) + CGFloat(max(0, rowButtons.count - 1)) * 6 }
-    /// The bottom row: the buttons (and the footer beside them), or the footer alone.
-    private var bottomHeight: CGFloat { hasButtonRow ? Self.ackGap + PillButton.smallHeight : footerHeight }
+    /// The bottom row: the reply input bar, the buttons (and the footer beside them), or the footer alone.
+    private var bottomHeight: CGFloat {
+        if replyExpanded { return Self.replyRowGap + Self.replyRowHeight }
+        return hasButtonRow ? Self.ackGap + PillButton.smallHeight : footerHeight
+    }
 
     var fittingBubbleSize: NSSize {
-        let bottomW = hasButtonRow ? (footer.isHidden ? 0 : footerWidth + 8) + rowButtonsWidth : footerWidth
-        let innerW = max(contentSize.width, header.intrinsicContentSize.width, bottomW, 60)
-        let innerH = headerHeight + 6 + contentSize.height + bottomHeight
+        let bottomW = replyExpanded ? 240 : (hasButtonRow ? (footer.isHidden ? 0 : footerWidth + 8) + rowButtonsWidth : footerWidth)
+        let quoteW = quoteHeight > 0 ? min(240, ceil(quoteLabel.intrinsicContentSize.width)) : 0
+        let innerW = max(contentSize.width, header.intrinsicContentSize.width, quoteW, bottomW, 60)
+        let qh = quoteHeight > 0 ? quoteHeight + Self.quoteGap : 0
+        let innerH = headerHeight + 6 + qh + contentSize.height + bottomHeight
         return NSSize(width: ceil(innerW) + Self.pad * 2 + Self.margin * 2,
                       height: ceil(innerH) + Self.pad * 2 + Self.margin * 2 + Self.tail)
     }
@@ -521,7 +675,13 @@ private final class BubbleView: NSView {
         let body = bodyRect.insetBy(dx: Self.pad, dy: Self.pad)
         var y = body.maxY - headerHeight
         header.frame = NSRect(x: body.minX, y: y, width: body.width, height: headerHeight)
-        y -= 6 + contentSize.height
+        if quoteHeight > 0 {
+            y -= 4 + quoteHeight
+            quoteLabel.frame = NSRect(x: body.minX, y: y, width: body.width, height: quoteHeight)
+            y -= Self.quoteGap + contentSize.height
+        } else {
+            y -= 6 + contentSize.height
+        }
         let contentFrame = NSRect(x: body.minX, y: y, width: body.width, height: contentSize.height)
         if isCard {
             textLabel.frame = NSRect(x: body.minX, y: contentFrame.maxY - linesHeight, width: body.width, height: linesHeight)
@@ -536,7 +696,14 @@ private final class BubbleView: NSView {
         } else {
             textLabel.frame = contentFrame
         }
-        if hasButtonRow {
+        if replyExpanded {
+            let sw = sendReplyButton.fittingWidth
+            sendReplyButton.frame = NSRect(x: body.maxX - sw, y: body.minY + (Self.replyRowHeight - PillButton.smallHeight) / 2,
+                                           width: sw, height: PillButton.smallHeight)
+            replyField.frame = NSRect(x: body.minX, y: body.minY + 1,
+                                      width: max(60, body.width - sw - 6), height: Self.replyRowHeight - 2)
+            footer.frame = .zero
+        } else if hasButtonRow {
             var x = body.maxX
             for b in rowButtons.reversed() {
                 let bw = b.fittingWidth
@@ -593,18 +760,20 @@ private final class PillButton: NSView {
     /// v0.7.4 the small「收到 ❤️」pill.
     static let smallHeight: CGFloat = 22
     private let small: Bool
+    private let secondary: Bool
     var onClick: (() -> Void)?
     var title = "" { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
     private static let accent = NSColor(calibratedRed: 0.91, green: 0.54, blue: 0.29, alpha: 1)
     private var attributed: NSAttributedString {
         NSAttributedString(string: title, attributes: [.font: Effects.roundedFont(small ? 11.5 : 13, weight: .semibold),
-                                                       .foregroundColor: NSColor.white])
+                                                       .foregroundColor: secondary ? Self.accent : NSColor.white])
     }
     var fittingWidth: CGFloat { ceil(attributed.size().width) + (small ? 20 : 30) }
 
-    init(small: Bool = false) {
+    init(small: Bool = false, secondary: Bool = false) {
         self.small = small
+        self.secondary = secondary
         super.init(frame: .zero)
     }
 
@@ -628,8 +797,18 @@ private final class PillButton: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        (pressed ? Self.accent.blended(withFraction: 0.2, of: .black) ?? Self.accent : Self.accent).setFill()
-        NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
+        if secondary {
+            let bg = pressed ? Self.accent.withAlphaComponent(0.22) : Self.accent.withAlphaComponent(0.11)
+            bg.setFill()
+            let path = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
+            path.fill()
+            Self.accent.withAlphaComponent(0.45).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        } else {
+            (pressed ? Self.accent.blended(withFraction: 0.2, of: .black) ?? Self.accent : Self.accent).setFill()
+            NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
+        }
         let a = attributed, size = a.size()
         a.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
     }
