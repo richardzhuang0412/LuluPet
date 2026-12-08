@@ -665,9 +665,9 @@
         }, 120);
       }
     } else if (payload.type === "visit") {
-      window.__luluDesktopMenuHooks?.triggerByLabel?.("去找TA");
+      if (!window.__luluDesktopMenuHooks?.triggerByLabel?.("去找TA")) window.__luluAct?.("visit");
     } else if (payload.type === "peek") {
-      window.__luluDesktopMenuHooks?.triggerByLabel?.("偷看 TA");
+      if (!window.__luluDesktopMenuHooks?.triggerByLabel?.("偷看 TA")) window.__luluAct?.("peek");   // no menu opened yet: the hook has no items
     } else if (payload.type === "placeCorner") {
       const wa = api.getWorkAreaSync();
       const b = api.getBoundsSync();

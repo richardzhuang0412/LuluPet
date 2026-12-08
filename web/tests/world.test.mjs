@@ -201,6 +201,9 @@ test("rules (W1 via world/rules.js): PetLocation, couples, collisions, peek, idl
   assert.equal(R.peekVerdict({ ...ctx, bubbleShowing: true }, true).verdict, "wait");
   assert.equal(R.peekVerdict({ ...ctx, visitActive: true }, true).text, "TA 正在你这儿呢");
   assert.equal(R.peekVerdict(ctx, false).text, "还看不到 TA，等 TA 上线吧");
+  assert.equal(R.peekWaitExpired(1000, 30999), false);
+  assert.equal(R.peekWaitExpired(1000, 31000), true);
+  assert.ok(R.PEEK_WAIT_TOAST && R.PEEK_GAVE_UP_TOAST);
   assert.equal(R.thinkShouldShow("hover", { dnd: true }, null, 0), false);
   assert.equal(R.thinkShouldShow("hover", {}, 0, 59_000), false);
   assert.equal(R.thinkShouldShow("weather:rain", {}, 0, 1000), true);

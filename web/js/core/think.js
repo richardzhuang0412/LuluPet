@@ -14,6 +14,12 @@ export const IDLE_RANGE = Object.freeze([20 * 60, 40 * 60]);
 export const PEEK_DURATION = 9;
 export const PEEK_NEVER_SEEN_TOAST = "还看不到 TA，等 TA 上线吧";
 export const PEEK_VISIT_TOAST = "TA 正在你这儿呢";
+// Feedback for the paths that used to end in nothing (same texts as the Mac's ThinkRules).
+export const PEEK_CHECKING_TOAST = "去看看 TA…";
+export const PEEK_WAIT_TOAST = "先点掉对话气泡，就能偷看啦";
+export const PEEK_GAVE_UP_TOAST = "气泡一直在，先点掉它再偷看哦";
+export const PEEK_WAIT_LIMIT_MS = 30_000;
+export const peekWaitExpired = (sinceMs, nowMs) => nowMs - sinceMs >= PEEK_WAIT_LIMIT_MS;
 
 const blocked = (c) => !!(c.solo || c.hidden || c.dnd || c.focus || c.quiet || c.visitActive || c.bubbleShowing || c.petBusy);
 

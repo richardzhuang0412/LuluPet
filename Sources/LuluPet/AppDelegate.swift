@@ -1875,6 +1875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         peekInFlight = true
+        pet?.showToast(ThinkRules.peekCheckingToast)   // the press is acknowledged at once (the fetch takes up to 2 s)
         let started = uptime
         channel?.refreshPartnerPresenceNow { [weak self] online in
             guard let self else { return }
@@ -1894,8 +1895,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .wait:
             // A speech bubble is on screen: look again every 0.5 s (only while a peek is waiting), give up after 30 s.
             let since = waitedSince ?? uptime
-            guard uptime - since < 30 else { peekWaiting = false; return }   // prelaunch-A
-            if waitedSince == nil { peekWaiting = true; NSLog("[lulu] peek: waiting for the speech bubble") }
+            guard !ThinkRules.peekWaitExpired(since: since, now: uptime) else {   // prelaunch-A; an unread bubble never goes by itself: say so
+                peekWaiting = false
+                NSLog("[lulu] peek: gave up waiting for the speech bubble")
+                pet?.showToast(ThinkRules.peekGaveUpToast)
+                return
+            }
+            if waitedSince == nil {
+                peekWaiting = true
+                NSLog("[lulu] peek: waiting for the speech bubble")
+                pet?.showToast(ThinkRules.peekWaitToast)
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.finishPeek(waitedSince: since) }
         default:
             peekWaiting = false   // prelaunch-A

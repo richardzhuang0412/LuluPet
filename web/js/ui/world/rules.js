@@ -124,6 +124,7 @@ export const THINK = Object.freeze({
 export const thinkIdleDelayMs = (unit) => think.idleDelay(unit) * S;
 export const thinkShouldShow = (reason, ctx, lastShown, now) => think.shouldShow(reason, ctx, lastShown == null ? null : lastShown / S, now / S);
 export const peekVerdict = (ctx, everSeen) => think.peekVerdict(ctx, everSeen);
+export const { PEEK_WAIT_TOAST, PEEK_GAVE_UP_TOAST, peekWaitExpired } = think;
 
 // ---- tool clips -----------------------------------------------------------------------------------------------------
 /** Fallback when the manifest has no toolClips (v1 assets): none; the caller plays `happy`. */

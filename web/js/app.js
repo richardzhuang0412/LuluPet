@@ -478,8 +478,10 @@ async function run(config) {
     if (kind === "peek") return peek();
   }
 
+  window.__luluAct = act;   // the Windows tray's 去找 TA / 偷看 TA call this before any menu has ever been opened
   /** 偷看: one fresh GET of TA's presence, then a 9 s cloud (the world says 「还看不到 TA」 / 「TA 正在你这儿呢」 itself). */
   async function peek() {
+    if (worldVisible()) toast(v2.think.PEEK_CHECKING_TOAST, 1500);   // the press is acknowledged at once (the read can take a moment)
     let p = state.partner;
     try { p = (await channel.peekPartner?.()) ?? p; } catch { /* use what we have */ }
     if (!worldVisible()) return toast(everSeen() ? "把宠物放出来才能偷看哦" : v2.think.PEEK_NEVER_SEEN_TOAST);

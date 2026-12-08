@@ -26,7 +26,7 @@ import { Visits } from "./visitor.js";
 import { ALWAYS_EVENTS } from "./sound.js";
 import {
   IDLE, fidgetDelayMs, restPose, poolPick, pickFidget, derivePose, CLICK_CHANCE, clickClips, VISITS, THINK,
-  thinkIdleDelayMs, thinkShouldShow, peekVerdict, toolClipPool,
+  thinkIdleDelayMs, thinkShouldShow, peekVerdict, toolClipPool, PEEK_WAIT_TOAST, PEEK_GAVE_UP_TOAST, peekWaitExpired,
 } from "./rules.js";
 import { decodeReply, replyLine } from "../../core/remind.js";
 import { summarize, summaryParts } from "../../core/away.js";
@@ -406,8 +406,12 @@ export function createWorld(opts = {}) {
     const since = Date.now();
     const attempt = () => {
       const v = peekVerdict(thinkContext(), scene?.everSeen !== false);
-      if (v.verdict === "wait" && Date.now() - since < 30_000) { peekWaiting = true; timers.after(500, attempt); return; }
+      if (v.verdict === "wait" && !peekWaitExpired(since, Date.now())) {
+        if (!peekWaiting) me.toast(PEEK_WAIT_TOAST, 3000);   // an unread bubble never goes by itself: say what is in the way
+        peekWaiting = true; timers.after(500, attempt); return;
+      }
       peekWaiting = false;
+      if (v.verdict === "wait") { me.toast(PEEK_GAVE_UP_TOAST, 3000); return onPeekDone?.("ignored"); }
       if (v.verdict === "show") {
         thinker.close();
         const ok = thinker.show({ scene: scene || {}, peek: true, durationMs: THINK.peekDurationMs, anchor: me, done: () => onPeekDone?.("closed") });

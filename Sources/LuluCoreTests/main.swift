@@ -2841,6 +2841,8 @@ do {
     check(ThinkRules.peekVerdict(context: ThinkContext(solo: true), partnerEverSeen: true) == .ignore, "peek: solo ignored")
     check(ThinkRules.peekVerdict(context: ThinkContext(hidden: true), partnerEverSeen: true) == .ignore, "peek: hidden ignored")
     check(ThinkRules.peekVerdict(context: ThinkContext(visitActive: true), partnerEverSeen: true) == .toast("TA 正在你这儿呢"), "peek: visit → toast")
+    check(!ThinkRules.peekWaitExpired(since: 100, now: 129.9) && ThinkRules.peekWaitExpired(since: 100, now: 130), "peek: waits 30 s for a bubble, then gives up (and says so)")
+    check(!ThinkRules.peekWaitToast.isEmpty && !ThinkRules.peekGaveUpToast.isEmpty && !ThinkRules.peekCheckingToast.isEmpty, "peek: every wait / give-up path has a message")
     check(ThinkRules.peekVerdict(context: ThinkContext(), partnerEverSeen: false) == .toast("还看不到 TA，等 TA 上线吧"), "peek: never seen → toast")
     check(ThinkRules.peekVerdict(context: ThinkContext(bubbleShowing: true), partnerEverSeen: true) == .wait, "peek: speech bubble → wait")
     check(!ThinkRules.shouldShow(.peek, context: ThinkContext(bubbleShowing: true), lastShown: nil, now: 0), "peek: shouldShow false while waiting")

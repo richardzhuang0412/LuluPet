@@ -62,6 +62,14 @@ public enum ThinkRules {
     public static let peekDuration: TimeInterval = 9
     public static let peekNeverSeenToast = "还看不到 TA，等 TA 上线吧"
     public static let peekVisitToast = "TA 正在你这儿呢"
+    /// Feedback for the paths that used to end in nothing: the press is acknowledged at once, a bubble in the way is
+    /// named, and giving up after `peekWaitLimit` says so.
+    public static let peekCheckingToast = "去看看 TA…"
+    public static let peekWaitToast = "先点掉对话气泡，就能偷看啦"
+    public static let peekGaveUpToast = "气泡一直在，先点掉它再偷看哦"
+    /// How long a peek waits for a speech bubble to go (an unread bubble never goes by itself).
+    public static let peekWaitLimit: TimeInterval = 30
+    public static func peekWaitExpired(since: TimeInterval, now: TimeInterval) -> Bool { now - since >= peekWaitLimit }
 
     public enum PeekVerdict: Equatable, Sendable {
         case show
