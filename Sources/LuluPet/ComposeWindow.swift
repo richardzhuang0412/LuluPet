@@ -11,6 +11,10 @@ final class ComposeWindow: NSPanel {
     var onSendText: ((String) -> Void)?
     var onSendSticker: ((String) -> Void)?
     var onSendHeart: (() -> Void)?
+    /// Live chat bar inside the「记录」tab: sends without closing the panel.
+    var onSendChatText: ((String) -> Void)?
+    var onSendChatSticker: ((String) -> Void)?
+    var onSendChatHeart: (() -> Void)?
     var onGoVisit: (() -> Void)?
     /// v0.10: 「💧 叫 TA 喝水」/「🧍 叫 TA 起来动动」.
     var onSendRemind: ((ReminderKind) -> Void)?
@@ -38,6 +42,14 @@ final class ComposeWindow: NSPanel {
 
     private var outsideClickMonitor: Any?
     private var isDismissing = false
+    private(set) var isPinned = false
+    private(set) var currentTab: Tab = .compose
+    var isShowingHistoryChat: Bool { isVisible && currentTab == .history }
+
+    private func setPinned(_ pinned: Bool) {
+        isPinned = pinned
+        isMovableByWindowBackground = pinned
+    }
 
     /// v0.13.3: the weather card at the top of the 传话 / 表情 tab. Updated while the panel is open.
     private let weatherModel = WeatherCardModel()
@@ -111,9 +123,11 @@ final class ComposeWindow: NSPanel {
               policy.mode.rawValue, solo ? ", solo panel" : "")
         let thumbs = Dictionary(choices.compactMap { c in c.thumbnail.map { (c.id, $0) } }, uniquingKeysWith: { a, _ in a })
         let labels = Dictionary(choices.map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
-        let model = solo ? nil : history.map { HistoryModel(source: $0, thumbnails: thumbs, labels: labels) }
+        let model = solo ? nil : history.map { HistoryModel(source: $0, thumbnails: thumbs, labels: labels, stickers: choices) }
         weatherModel.data = weather
         stickerPrefs = sprefs
+        let resolvedTab: Tab = (tab == .history && model == nil) || (tab == .tools && tools == nil) ? .compose : tab
+        currentTab = resolvedTab
         let view = ComposeView(
             weather: weatherModel,
             partnerName: partnerName,
@@ -126,14 +140,19 @@ final class ComposeWindow: NSPanel {
             search: stickerSearch,
             history: model,
             tools: tools,
-            initialTab: (tab == .history && model == nil) || (tab == .tools && tools == nil) ? .compose : tab,
+            initialTab: resolvedTab,
             onTabChanged: { [weak self] tab in
+                self?.currentTab = tab
                 if tab == .history { self?.onHistorySeen?() }
                 DispatchQueue.main.async { self?.refit() }
             },
+            onPinChanged: { [weak self] pinned in self?.setPinned(pinned) },
             onSendText: { [weak self] text in self?.onSendText?(text); self?.dismiss() },
             onSendSticker: { [weak self] id in self?.onSendSticker?(id); self?.dismiss() },
             onSendHeart: { [weak self] in self?.onSendHeart?(); self?.dismiss() },
+            onSendChatText: { [weak self] text in self?.onSendChatText?(text) },
+            onSendChatSticker: { [weak self] id in self?.onSendChatSticker?(id) },
+            onSendChatHeart: { [weak self] in self?.onSendChatHeart?() },
             onGoVisit: { [weak self] in self?.dismiss(); self?.onGoVisit?() },
             onPeek: { [weak self] in self?.dismiss(); self?.onPeek?() },
             onSendRemind: { [weak self] kind in self?.onSendRemind?(kind); self?.dismiss() },
@@ -173,7 +192,7 @@ final class ComposeWindow: NSPanel {
 
     override func resignKey() {
         super.resignKey()
-        dismiss()
+        if !isPinned { dismiss() }
     }
 
     /// Shows the panel beside `petFrame` (left if there is room, otherwise right).
@@ -196,7 +215,10 @@ final class ComposeWindow: NSPanel {
         makeKeyAndOrderFront(nil)
         if outsideClickMonitor == nil {
             outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-                MainActor.assumeIsolated { self?.dismiss() }
+                MainActor.assumeIsolated {
+                    guard let self, !self.isPinned else { return }
+                    self.dismiss()
+                }
             }
         }
     }
@@ -243,9 +265,13 @@ private struct ComposeView: View {
     let tools: ToolsPanelModel?
     let initialTab: ComposeWindow.Tab
     let onTabChanged: (ComposeWindow.Tab) -> Void
+    let onPinChanged: (Bool) -> Void
     let onSendText: (String) -> Void
     let onSendSticker: (String) -> Void
     let onSendHeart: () -> Void
+    let onSendChatText: (String) -> Void
+    let onSendChatSticker: (String) -> Void
+    let onSendChatHeart: () -> Void
     let onGoVisit: () -> Void
     let onPeek: () -> Void
     let onSendRemind: (ReminderKind) -> Void
@@ -256,6 +282,7 @@ private struct ComposeView: View {
 
     @State private var text = ""
     @State private var tab: ComposeWindow.Tab?
+    @State private var pinned = false
     @FocusState private var focused: Bool
 
     private var currentTab: ComposeWindow.Tab { tab ?? initialTab }
@@ -276,6 +303,18 @@ private struct ComposeView: View {
                     .layoutPriority(-1)
                 Spacer(minLength: 4)
                 if history != nil || tools != nil { tabPicker }
+                if currentTab == .history {
+                    Button {
+                        pinned.toggle()
+                        onPinChanged(pinned)
+                    } label: {
+                        Image(systemName: pinned ? "pin.fill" : "pin")
+                            .font(.system(size: 11))
+                            .foregroundStyle(pinned ? Self.accent : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(pinned ? "取消固定（点击窗口外会自动收起）" : "固定聊天窗口（点击窗口外不关闭，可拖动）")
+                }
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 13))
@@ -287,7 +326,13 @@ private struct ComposeView: View {
             .padding(.bottom, statusNote == nil || currentTab == .history ? 0 : -6)
 
             if currentTab == .history, let history {
-                HistoryPane(model: history, partnerName: partnerName)
+                HistoryPane(
+                    model: history,
+                    partnerName: partnerName,
+                    onSendText: onSendChatText,
+                    onSendSticker: onSendChatSticker,
+                    onSendHeart: onSendChatHeart
+                )
             } else if currentTab == .tools, let tools {
                 ToolsTabView(model: tools, onOpenSettings: onOpenToolsSettings)
             } else {

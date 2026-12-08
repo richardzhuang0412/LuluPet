@@ -21,6 +21,7 @@
 | | `hotkeyToggle`（v0.4，`Shortcut` 的 JSON：`keyCode`（macOS 虚拟键码）/ `modifiers`（位：1=⌃ 2=⌥ 4=⇧ 8=⌘）/ `key`（显示用，如 `"L"`）；缺省 = ⌃⌥L） | 显示 / 隐藏桌宠的全局快捷键 |
 | | `hotkeyCompose`（v0.4，同上；缺省 = ⌃⌥M） | 打开传话面板的全局快捷键 |
 | | `autoHideFullscreen`（v0.4，Bool；缺省 = true） | 全屏时自动隐藏 |
+| | `alwaysOnTopFullscreen`（PR #3，Bool；缺省 = false） | 始终显示在全屏应用上层（见第 21 节）。老版本忽略 |
 | | `soundEnabled`（v0.5，Bool；缺省 = 开，即 `SoundDefaults.enabled`） | 声音开 / 关 |
 | | `soundVolume`（v0.5，Double 0…1；缺省 = 0.25，菜单"小 / 中 / 大" = 0.25 / 0.5 / 0.8） | 音量 |
 | | `bgmEnabled`（v0.5，Bool；缺省 = 关） | 背景音乐（只在启动时放一首，不循环） |
@@ -273,3 +274,32 @@
 - 它直接 import `web/js/core/message.js`（`decodeChildren`）、`presence.js`（`decodePresence` / `dndActive` / `focusActive` / `isOnline`）、`remind.js`（`decodeReply` / `replyLine` / `reminderKind`）、`visits.js`（`VISIT_GREETING`）、`paircode.js` 和 `web/js/net/firebase.js`（`createFirebase` / `MessageFeed`）。这些导出改名或改签名时，跑 `cd tools/pixoo-bridge && npm test`。
 - 读 `web/assets/manifest.json` v2 的 `clips`（`file` / `cells` / `cols` / `w` / `h` / `src` / `delays` / `seq`）、`characters.<c>.order` / `outfits.<o>.actions`（`idle` / `happy` / `react` / `sleep` / `quiet`）/ `named`、`toolClips`、`stickers`（`id` / `label` / `file`）。这些字段只能加，不能改名或改含义。
 - 新的消息 `kind`：它显示成「有新消息～」，不会出错；新的 presence 字段：忽略。
+
+## 21. Windows 桌面端（windows/，社区贡献、实验性）
+
+不改任何格式、规则或路径。它就是网页版（`web/` 原样由本机 `http://127.0.0.1:<端口>` 提供），在 Firebase 里和网页版完全一样：设备 id 是 `web-…`，presence 写 `client: "web"`，`devices/{seat}/{deviceId}` 写 `kind: "web"`，遇到在线的 Mac 照样让座（§4.2 `seatYield`）。
+
+唯一不同是**谁决定这个座位的角色 / 模式 / 城市**（`windows/renderer/desktop-seat.js`，替换 `web/js/core/seat.js` 的 `adoptIdentity`）：
+
+- **这个座位上有 Mac** → 和网页版一样，从 presence 照抄，Windows 自己从不改这三项（Mac 说了算，Mac 不在线时 Windows 接着用 Mac 的身份发心跳，不会来回翻）。
+- **这个座位上从来没有 Mac** → Windows 用自己设置里的角色 / 模式 / 城市（本地键 `lulupet.winIdentity`）。同一座位上的网页版照抄它（网页版规则本来就是「照抄座位上最后写的」）。
+- **还不知道**（刚启动、设备列表没读到、断网）→ 先按网页版照抄。
+
+「有 Mac」只用线上已有的数据判断：presence 的 `device` 不是 `web-` 开头；或 `/pairs/{code}/devices/{seat}` 下有 `kind == "mac"` 的记录 / 不带 `web-` 的设备 id（Mac ≥ 0.19 会写；Windows 只读**自己座位**的这一格）；或这台 Windows 以前在同一配对 + 座位上见过 Mac（本地键 `lulupet.winSeatMac` = `{key: "<seat>@<配对码>@<数据库地址>"}`，只记「有」，换配对或座位就失效）。「没有」不记，每次启动重新读。
+
+已知限制：同一个座位上**两台 Windows（或 Windows + 别的网页）且没有 Mac** 时，只有 Windows 会发自己的设置；两台 Windows 设置不同就会来回改。一个座位只在一台 Windows 上设置身份即可。
+
+`web/tests/windows-overrides.test.mjs` 检查：被替换的三个 web 模块（`windows/overrides.json`）导出名和函数签名没变；上面的规则在 Mac↔Windows、Windows↔Windows、Windows + 网页、Mac + Windows 同座位（两个座位、情侣 / 朋友）下成立。改 `web/js/core/seat.js`、`web/js/ui/menu.js`、`web/js/ui/world/sound.js` 的导出时要同步改 `windows/renderer/` 里的替身。
+
+## 22. 气泡里直接回复 / 全屏置顶 / 存储页（PR #3，@1rubbishyuan）
+
+全部是**纯加**：没有新的 `kind`，Firebase 规则不变，没有迁移。
+
+- **消息新可选字段 `replyTo` / `replyPreview`**（只在 `kind: "text"` 上）：`replyTo` = 被回复的那条消息的 push id，`replyPreview` = 那条消息的一行摘要（发送时最多 24 个字 +「…」，上限 64 个 UTF-16 单位）。
+  - 发送：`replyTo` 超过 64 **不截断、直接不带**（id 截断了就指错了），`replyPreview` 截到 64。
+  - 接收（`Message.decode`）：两个字段超过 64 或不是字符串 = 没有（消息本身照常显示）。
+  - 老版本（≤ 0.21.3）和网页版、Pixoo：不认识这两个键，按第 2 节放进 `extra` 原样保留、写回；界面上就是一条普通文字消息（没有「…回复说」和引用）。`web/tests/vectors/wire.json` 有一条解码 / 回写向量（网页核心把它们放在 `extra`）。
+  - 新版本：气泡标题「<TA>回复说：」，正文上方一行「↩ 引用」；「记录」里文字上方一行引用。没有 `replyPreview` 时在本地最近 200 条里按 `replyTo` 找原文。
+- **本地新键 `alwaysOnTopFullscreen`**（Bool，缺省 = 关）：「始终显示在全屏应用上层」。打开时把 `autoHideFullscreen` 写成 false，桌宠 / 气泡 / 面板的窗口层级从 `.floating` 提到 `.statusBar`。老版本忽略这个键（但 `autoHideFullscreen` 已经被改成 false，降级后全屏时不再自动隐藏，可以在设置里再打开）。
+- **云端清理（设置 → 存储）只删回执**：删除的只有 `/pairs/{code}/messages/` 下 `kind: "remind"` 且带非空 `ackOf` 的子节点（「TA 喝啦」「TA 说等会儿」「终于做到了」这类提醒回执），并且要同时满足：`ts` 早于 30 天前；`read/lulu` 和 `read/lumei` 两个共享已读游标**都存在**且都 ≥ 这条的 `ts`。只按服务器返回的 key 删（`PATCH` 置 null），从不删别的路径。文字、表情、爱心、串门、提醒本身、不认识的 kind 一律不删。本机 `history.jsonl` 不受影响；网页版 / 新装的电脑从云端拉记录时会少掉这些回执行。这是第 2 节第 5 条（「不删远端数据」只针对迁移）之外唯一一处删除远端消息的地方，必须由用户点按钮并确认。
+- **本地清理（设置 → 存储）**：「清理 90 天前记录」会**重写** `history.jsonl`（第 2 节第 4 条「只追加」的唯一例外，用户确认后才做），被删的 id 记进同目录的 `pruned.json`（`{"ids": [...]}`，0600），之后从云端回填时跳过这些 id，所以不会再回来。坏文件 = 空。老版本不看这个文件（降级后回填会把云端还有的那部分补回来，不丢数据）。

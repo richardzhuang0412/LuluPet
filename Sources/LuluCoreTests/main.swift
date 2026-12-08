@@ -4048,6 +4048,103 @@ do {   // v0.21.3 PlayGate: a one-shot waiting for its decode is not lost to a r
     check(g.claim(e) && g.token == e, "play gate: claiming does not take a new token (a rest change after the start is not blocked)")
 }
 
+// MARK: PR #3 inline reply: optional replyTo / replyPreview on a text message
+do {
+    let r = Message.reply("好呀", to: "-OaBcDeFgHiJkLmNoP01", preview: "想你啦", from: .lulu, ts: 1_790_999_940_000)
+    check(r.kind == .text && r.text == "好呀" && r.replyTo == "-OaBcDeFgHiJkLmNoP01" && r.replyPreview == "想你啦", "reply: a text message with both fields")
+    let wire = try JSONSerialization.jsonObject(with: r.firebasePayload()) as! [String: Any]
+    check(wire["kind"] as? String == "text" && wire["replyTo"] as? String == "-OaBcDeFgHiJkLmNoP01" && wire["replyPreview"] as? String == "想你啦",
+          "reply: both fields on the wire, kind stays text")
+    let back = Message.decode(firebaseKey: "-k1", value: wire, now: 1_790_999_940_000)!
+    check(back.replyTo == r.replyTo && back.replyPreview == r.replyPreview && back.text == "好呀" && back.extra.isEmpty, "reply: round trip (typed, not in extra)")
+    let line = try JSONEncoder().encode(back)
+    check((try? JSONDecoder().decode(Message.self, from: line))?.replyTo == r.replyTo, "reply: history line round trip")
+
+    let plain = Message.decode(firebaseKey: "-k2", value: ["from": "lumei", "kind": "text", "text": "hi", "ts": 1] as [String: Any])!
+    check(plain.replyTo == nil && plain.replyPreview == nil, "reply: absent fields read nil")
+    let plainWire = try JSONSerialization.jsonObject(with: plain.firebasePayload()) as! [String: Any]
+    check(plainWire["replyTo"] == nil && plainWire["replyPreview"] == nil, "reply: absent fields are not written")
+
+    let long = String(repeating: "x", count: 65)
+    let over = Message.decode(firebaseKey: "-k3", value: ["from": "lumei", "kind": "text", "text": "hi", "ts": 1,
+                                                          "replyTo": long, "replyPreview": long] as [String: Any])!
+    check(over.replyTo == nil && over.replyPreview == nil && over.text == "hi", "reply: over-long values dropped on receive, message kept")
+    let at64 = Message.decode(firebaseKey: "-k4", value: ["from": "lumei", "kind": "text", "text": "hi", "ts": 1,
+                                                          "replyTo": String(long.dropLast()), "replyPreview": 7] as [String: Any])!
+    check(at64.replyTo?.utf16.count == 64 && at64.replyPreview == nil, "reply: 64 kept, non-string preview reads nil")
+    check(Message.reply("a", to: long, preview: long, from: .lulu).replyTo == nil, "reply: an over-long id is dropped on send (never cut)")
+    check(Message.reply("a", to: "k", preview: long, from: .lulu).replyPreview?.utf16.count == 64, "reply: preview cut to 64 on send")
+
+    // A client from before PR #3 (0.21.3 and older; the web core today) does not know the two keys: they land in
+    // its `extra` and are written back verbatim. Emulate its decode: everything outside its known keys is extra.
+    let oldKnown: Set<String> = ["id", "from", "kind", "text", "stickerId", "ts", "v", "outfit", "trip", "localId", "remind", "ackOf", "answer", "late", "character"]
+    let raw = try JSONDecoder().decode([String: JSONValue].self, from: r.firebasePayload())
+    let oldExtra = raw.filter { !oldKnown.contains($0.key) }
+    check(Set(oldExtra.keys) == ["replyTo", "replyPreview"], "reply: an old client keeps exactly the two new keys in extra")
+    // Its re-encode = its typed fields + `extra` verbatim (the generic rule tested in "unknown fields preserved").
+    let oldTyped = raw.filter { oldKnown.contains($0.key) }
+    let oldOut = oldTyped.merging(oldExtra) { a, _ in a }
+    check(oldOut == raw, "reply: an old client's re-encode is the same payload")
+    let oldWire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(oldOut)) as! [String: Any]
+    let again = Message.decode(firebaseKey: "-k5", value: oldWire, now: r.ts)!
+    check(again.replyTo == r.replyTo && again.replyPreview == r.replyPreview, "reply: what an old client writes back still reads as the reply")
+}
+
+// MARK: PR #3 review: local history prune sticks; cloud cleanup removes reminder receipts only
+do {
+    let dir = tmp.appendingPathComponent("prune-\(UUID().uuidString)")
+    let a = HistoryStore(directory: dir), b = HistoryStore(directory: dir)   // two stores (≈ two processes) on one dir
+    let old = Message(id: "-old", from: .lumei, kind: .text, text: "旧", ts: 1_000)
+    let new = Message(id: "-new", from: .lulu, kind: .text, text: "新", ts: 5_000)
+    a.merge([old, new])
+    check(b.count == 2, "prune: second store sees both before")
+    check(a.prunedBefore == 0, "prune: no cut-off yet")
+    check(a.prune(olderThan: 2_000) == 1 && a.all().map(\.id) == ["-new"], "prune: removes only messages older than the cut-off")
+    check(a.prunedBefore == 2_000, "prune: cut-off recorded")
+    check(b.all().map(\.id) == ["-new"], "prune: another store on the same dir re-reads the rewritten file")
+    check(a.merge([old]) == 0 && !a.contains(id: "-old"), "prune: a backfill never brings a pruned message back")
+    check(b.merge([old, Message(id: "-old2", from: .lumei, kind: .poke, ts: 1_500)]) == 0, "prune: ... nor older ones it never had")
+    check(b.append(Message(id: "-n2", from: .lumei, kind: .text, text: "x", ts: 6_000)) && a.contains(id: "-n2"),
+          "prune: appends after a prune land in the new file and are seen by both")
+    check(a.prune(olderThan: 1_000) == 0 && a.prunedBefore == 2_000, "prune: the cut-off never moves back")
+    check(HistoryStore(directory: dir).all().map(\.id) == ["-new", "-n2"], "prune: reload from disk")
+    let attrs = try FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("history.jsonl").path)
+    check((attrs[.posixPermissions] as? Int) == 0o600, "prune: rewritten file stays 0600")
+
+    // Receipt selection (FirebaseClient.receiptKeysToPrune).
+    let day: Int64 = 86_400_000, cutoff: Int64 = 100 * day
+    func m(_ kind: String, ts: Int64, ackOf: Any? = nil, extra: [String: Any] = [:]) -> [String: Any] {
+        var d: [String: Any] = ["from": "lulu", "kind": kind, "ts": ts, "v": 1]
+        if let ackOf { d["ackOf"] = ackOf }
+        return d.merging(extra) { a, _ in a }
+    }
+    let snap: [String: Any] = [
+        "r-now": m("remind", ts: 10 * day, ackOf: "-x", extra: ["remind": "water", "answer": "now"]),
+        "r-later": m("remind", ts: 11 * day, ackOf: "-x", extra: ["remind": "water.later", "answer": "later"]),
+        "r-fresh": m("remind", ts: cutoff + 1, ackOf: "-x", extra: ["remind": "water"]),
+        "r-unread": m("remind", ts: 60 * day, ackOf: "-x", extra: ["remind": "stand"]),
+        "remind": m("remind", ts: 10 * day, extra: ["remind": "water"]),            // the reminder itself: content
+        "r-empty": m("remind", ts: 10 * day, ackOf: ""),
+        "r-num": m("remind", ts: 10 * day, ackOf: 5),
+        "text": m("text", ts: 10 * day, extra: ["text": "hi"]),
+        "sticker": m("sticker", ts: 10 * day, extra: ["stickerId": "hug"]),
+        "poke": m("poke", ts: 10 * day), "visit": m("visit", ts: 10 * day),
+        "future": m("voice", ts: 10 * day, ackOf: "-x"),                            // unknown kind with ackOf: kept
+        "text-ack": m("text", ts: 10 * day, ackOf: "-x"),
+        "r/bad": m("remind", ts: 10 * day, ackOf: "-x"),
+        "r-boolts": ["from": "lulu", "kind": "remind", "ts": true, "ackOf": "-x"] as [String: Any],
+        "junk": "not an object",
+    ]
+    let keys = FirebaseClient.receiptKeysToPrune(snap, cutoffMs: cutoff, luluRead: 50 * day, lumeiRead: 70 * day)
+    check(keys == ["r-later", "r-now"], "receipts: only old, both-read remind receipts → \(keys)")
+    check(FirebaseClient.receiptKeysToPrune(snap, cutoffMs: cutoff, luluRead: nil, lumeiRead: 70 * day).isEmpty
+          && FirebaseClient.receiptKeysToPrune(snap, cutoffMs: cutoff, luluRead: 70 * day, lumeiRead: nil).isEmpty,
+          "receipts: a missing read cursor → nothing")
+    check(FirebaseClient.receiptKeysToPrune(snap, cutoffMs: cutoff, luluRead: 10 * day, lumeiRead: 70 * day) == ["r-now"],
+          "receipts: both cursors must be past the entry")
+    check(!FirebaseClient.isPrunableReceipt(["kind": "poke", "from": "lulu", "ts": 1]), "receipts: a heart is content")
+}
+
 runWebVectors()   // web/tests/vectors/wire.json (WebVectors.swift)
 try? FileManager.default.removeItem(at: tmp)
 // UserDefaults suites leave their plist behind even after removePersistentDomain; delete test ones.

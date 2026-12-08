@@ -1,0 +1,236 @@
+/* LuluPet Windows 透明桌宠样式层：彻底移除网页版壁纸/底色伪装，实现真正逐像素透明无边框桌面宠物 */
+
+html:not(:has(body.panel-window)),
+body:not(.panel-window) {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+body.panel-window {
+  background: var(--paper, #fbf3ea) !important;
+}
+
+/* ---- 桌宠模式：全透明画布，禁用系统 app-region 以便精准控制鼠标穿透与拖拽 ---- */
+body.pet-mode {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  -webkit-app-region: no-drag !important;
+  app-region: no-drag !important;
+}
+
+body.pet-mode .world-frame,
+body.pet-mode .lw-world,
+body.pet-mode .lw-stage {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+body.pet-mode .lw-sky,
+body.pet-mode .lw-ground {
+  display: none !important;
+}
+
+/* 桌宠模式下隐藏浏览器专用的 PiP 置顶小窗按钮（Windows 原生窗口本身已全局置顶） */
+body.pet-mode #pin-btn {
+  display: none !important;
+}
+
+/* 仅当鼠标悬停在宠物附近或工具栏自身时展示右上角小按钮，避免透明区误触发 */
+body.pet-mode .world-tools {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+body.pet-mode.win-pet-hover .world-tools,
+body.pet-mode .world-tools:hover,
+body.pet-mode .world-tools:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+/* 增强透明桌面上的阴影可读性，让宠物脚底阴影和聊天气泡在深浅壁纸上都清晰自然 */
+body.pet-mode .lw-bubble {
+  box-shadow: 0 6px 20px rgba(40, 22, 8, 0.22), 0 1px 4px rgba(40, 22, 8, 0.12);
+}
+
+body.pet-mode .lw-toast {
+  box-shadow: 0 4px 14px rgba(40, 22, 8, 0.2);
+}
+
+/* ---- 首次连接设置卡片：透明窗内渲染圆角暖色原生卡片 + 顶部可拖拽标题栏 ---- */
+body.first-run {
+  background: transparent !important;
+  padding: 10px !important;
+  box-sizing: border-box;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+body.first-run .titlebar {
+  display: none !important;
+}
+
+.win-card-bar {
+  display: none;
+}
+
+body.first-run .win-card-bar,
+body.win-minimal .win-card-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: #f8e4cf;
+  border: 1px solid rgba(120, 66, 22, 0.14);
+  border-bottom: 1px solid rgba(120, 66, 22, 0.1);
+  border-radius: 18px 18px 0 0;
+  -webkit-app-region: drag;
+  user-select: none;
+  flex: none;
+}
+
+.win-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 13.5px;
+  color: #3b2a1f;
+}
+
+.win-card-actions {
+  display: flex;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.win-card-btn {
+  appearance: none;
+  border: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.65);
+  color: #5c4232;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.win-card-btn:hover {
+  background: #fff;
+  color: #2b1d14;
+}
+
+.win-card-btn.close:hover {
+  background: #e5534b;
+  color: #fff;
+}
+
+body.first-run #setup-view {
+  background: #fbeee0;
+  border: 1px solid rgba(120, 66, 22, 0.14);
+  border-top: 0;
+  border-radius: 0 0 18px 18px;
+  box-shadow: 0 14px 36px rgba(40, 20, 6, 0.24);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 18px;
+}
+
+body.win-minimal {
+  padding: 8px !important;
+  box-sizing: border-box;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+body.win-minimal #minimal-view {
+  flex: 1;
+  min-height: 0;
+  background: #fbeee0;
+  border: 1px solid rgba(120, 66, 22, 0.14);
+  border-top: 0;
+  border-radius: 0 0 18px 18px;
+  box-shadow: 0 12px 30px rgba(40, 20, 6, 0.22);
+  overflow: hidden;
+}
+
+/* ---- 配对码生成工具行 & Windows 城市选择卡片 ---- */
+.win-code-tools {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.win-guide-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(238, 132, 41, 0.1);
+  border: 1px dashed rgba(238, 132, 41, 0.42);
+  font-size: 12px;
+  color: #6b4c37;
+}
+
+.win-profile-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #f7eadc;
+  margin-top: 4px;
+}
+
+.win-city-row {
+  display: flex;
+  gap: 6px;
+}
+
+.win-city-row input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid rgba(120, 66, 22, 0.2);
+  border-radius: 8px;
+  padding: 5px 9px;
+  background: #fffdfb;
+  font-size: 12.5px;
+}
+
+.win-city-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.win-city-item {
+  appearance: none;
+  border: 1px solid rgba(120, 66, 22, 0.12);
+  background: #fffdfb;
+  border-radius: 8px;
+  padding: 6px 9px;
+  text-align: left;
+  font-size: 12px;
+  color: #3b2a1f;
+  cursor: pointer;
+}
+
+.win-city-item:hover {
+  border-color: #ee8429;
+  background: #fff6ec;
+}

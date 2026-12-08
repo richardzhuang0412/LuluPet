@@ -662,6 +662,18 @@ public final class PairChannel {
         Task { try? await client.heartbeat(role, dnd: dnd, focus: focus, identity: identity, app: app, place: place, look: look) }
     }
 
+    /// Reads this pair's Firebase Realtime Database footprint on demand (avoids burning quota on polling).
+    public func fetchCloudStorageStats() async throws -> FirebaseClient.CloudStorageStats {
+        try await client.fetchStorageStats()
+    }
+
+    /// Removes reminder receipts (and nothing else) older than `days` that both seats have read
+    /// (`FirebaseClient.pruneReceipts`). Local history is untouched.
+    public func pruneCloudReceipts(olderThanDays days: Int) async throws -> FirebaseClient.ReceiptPruneResult {
+        let cutoff = nowMs() - Int64(max(1, days)) * 86_400_000
+        return try await client.pruneReceipts(olderThan: cutoff)
+    }
+
     private func report(online: Bool) {
         guard online != partnerOnline else { return }
         partnerOnline = online

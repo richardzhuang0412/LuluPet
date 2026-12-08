@@ -10,14 +10,25 @@ enum Offscreen {
     static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
 }
 
+/// Global overlay level for the pet and its floating bubbles / panels.
+/// When `alwaysOnTopFullscreen` is enabled, elevates `.floating` windows to `.statusBar` so they stay
+/// visible above fullscreen apps and video overlays without breaking `--offscreen`.
+@MainActor
+enum LuluWindowLevel {
+    static var alwaysOnTopFullscreen = false
+    /// Window level used for pet / bubble / compose / notice windows.
+    static var overlay: NSWindow.Level { alwaysOnTopFullscreen ? .statusBar : .floating }
+}
+
 extension NSWindow {
     /// `level = normal`, or below the desktop picture with `--offscreen`.
+    @MainActor
     func setLuluLevel(_ normal: NSWindow.Level) {
         if Offscreen.enabled {
             level = Offscreen.level
             ignoresMouseEvents = true
         } else {
-            level = normal
+            level = (normal == .floating) ? LuluWindowLevel.overlay : normal
         }
     }
 }

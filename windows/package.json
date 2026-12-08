@@ -1,0 +1,13 @@
+{
+  "name": "lulupet-windows",
+  "version": "0.21.3",
+  "description": "LuluPet Windows 原生透明桌面宠物（基于官方 LuluPet 协议与素材，仅供个人非商业使用）",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "electron": "45.6.1"
+  }
+}

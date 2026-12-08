@@ -12,6 +12,7 @@ Supported:
          &limitToFirst=K / &limitToLast=K only the K children with the smallest / largest ts (ties by key)
          + Accept: text/event-stream      SSE: initial `put` of the matching children, then one
                                           `put` per new child, `keep-alive` every 15 s
+  GET    <path>.json?shallow=true         only the keys: object children read as `true`
   PUT    <path>.json                      store body, echo it
   PATCH  <path>.json                      merge the body's children into the node, echo the body (a stream on
                                           that node gets a `patch` event with path "/")
@@ -202,6 +203,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         with cond:
             node = filtered(get_node(parts), q)
+        if "shallow=true" in query.split("&"):
+            # Real Firebase: object children become `true`, primitive values are returned as they are.
+            node = {k: (True if isinstance(v, dict) else v) for k, v in node.items()} if isinstance(node, dict) else node
         self.send_json(200, node)
 
     def do_PUT(self):

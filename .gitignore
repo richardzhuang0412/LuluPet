@@ -21,3 +21,7 @@ tools/pixoo-bridge/cache/
 tools/pixoo-bridge/out/
 tools/pixoo-bridge/state/
 tools/pixoo-bridge/config.json
+
+# Windows transparent desktop pet (windows/)
+windows/node_modules/
+windows/dist/

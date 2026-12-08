@@ -74,6 +74,94 @@ public final class FirebaseClient: Sendable {
         return FirebaseDecode.messages(fromSnapshot: try await data(for: req))
     }
 
+    /// 设置 → 存储: a rough idea of this pair's cloud footprint against the Spark plan's 1 GB. Only the message
+    /// count is measured (a `?shallow=true` read of `messages`: keys only, no message bodies are downloaded); the
+    /// bytes are an estimate (count × `bytesPerMessageEstimate`) and the UI labels them 估算.
+    public struct CloudStorageStats: Sendable, Equatable {
+        public static let sparkQuotaBytes: Int64 = 1_073_741_824   // 1 GiB
+        /// A typical message child (key + `{character, from, kind, outfit, text, trip, ts, v}`) is 150–250 bytes.
+        public static let bytesPerMessageEstimate: Int64 = 200
+        public let messageCount: Int
+        public let quotaBytes: Int64
+
+        public var estimatedBytes: Int64 { Int64(messageCount) * Self.bytesPerMessageEstimate }
+        public var usedFraction: Double { quotaBytes > 0 ? min(1, Double(estimatedBytes) / Double(quotaBytes)) : 0 }
+
+        public init(messageCount: Int, quotaBytes: Int64 = Self.sparkQuotaBytes) {
+            self.messageCount = messageCount
+            self.quotaBytes = quotaBytes
+        }
+    }
+
+    /// `GET /pairs/<code>/messages.json?shallow=true` → number of message children.
+    public func fetchStorageStats() async throws -> CloudStorageStats {
+        var req = URLRequest(url: try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "messages", query: "shallow=true"))
+        req.timeoutInterval = Self.sendTimeout
+        let body = try await data(for: req)
+        let keys = (try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])) as? [String: Any]
+        return CloudStorageStats(messageCount: keys?.count ?? 0)
+    }
+
+    /// Receipt cleanup (设置 → 存储, owner's decision on PR #3: 「云端清理改成只清回执」).
+    public struct ReceiptPruneResult: Sendable, Equatable {
+        /// Children removed from `messages`.
+        public var deleted: Int
+        /// A seat has no shared read cursor (`read/<seat>`, e.g. one side has never run ≥ 0.17): nothing was removed.
+        public var cursorMissing: Bool
+    }
+
+    /// The only messages the cleanup may remove: reminder receipts — `kind: "remind"` with a non-empty string
+    /// `ackOf` (「TA 喝啦」/「TA 说等会儿」/「终于做到了」, RemindReply). Everything else (text, sticker, poke,
+    /// visit, the reminders themselves, kinds this version does not know) is content and is never touched.
+    public static func isPrunableReceipt(_ value: Any) -> Bool {
+        guard let d = value as? [String: Any], d["kind"] as? String == "remind",
+              let ack = d["ackOf"] as? String, !ack.isEmpty else { return false }
+        return true
+    }
+
+    /// Keys of `snapshot` (a GET of `messages`, keys as the server sent them) that are receipts older than `cutoffMs`
+    /// AND that both seats' shared read cursors have passed. A missing cursor = nothing. Keys that are not plain
+    /// Firebase keys are skipped (the PATCH must only ever address direct children of `messages`).
+    public static func receiptKeysToPrune(_ snapshot: [String: Any], cutoffMs: Int64, luluRead: Int64?, lumeiRead: Int64?) -> [String] {
+        guard let luluRead, let lumeiRead else { return [] }
+        let forbidden = CharacterSet(charactersIn: "/.#$[]")
+        return snapshot.compactMap { key, value in
+            guard !key.isEmpty, key.count <= 768, key.rangeOfCharacter(from: forbidden) == nil,
+                  isPrunableReceipt(value), let d = value as? [String: Any],
+                  let n = d["ts"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+            let ts = n.int64Value
+            guard ts < cutoffMs, luluRead >= ts, lumeiRead >= ts else { return nil }
+            return key
+        }.sorted()
+    }
+
+    /// Removes reminder receipts older than `cutoffMs` that both seats have read (`receiptKeysToPrune`). Reads only
+    /// the messages older than the cut-off (`orderBy="ts"&endAt=`), then PATCHes those keys to null in batches of 200.
+    public func pruneReceipts(olderThan cutoffMs: Int64) async throws -> ReceiptPruneResult {
+        let lulu = try await readCursor(.lulu)?.ts
+        let lumei = try await readCursor(.lumei)?.ts
+        guard lulu != nil, lumei != nil else { return ReceiptPruneResult(deleted: 0, cursorMissing: true) }
+        var req = URLRequest(url: try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "messages",
+                                               query: "orderBy=%22ts%22&endAt=\(cutoffMs - 1)"))
+        req.timeoutInterval = Self.sendTimeout
+        let body = try await data(for: req)
+        let snapshot = ((try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])) as? [String: Any]) ?? [:]
+        let keys = Self.receiptKeysToPrune(snapshot, cutoffMs: cutoffMs, luluRead: lulu, lumeiRead: lumei)
+        let url = try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "messages")
+        var done = 0
+        for start in stride(from: 0, to: keys.count, by: 200) {
+            let chunk = keys[start..<min(start + 200, keys.count)]
+            var patch = URLRequest(url: url)
+            patch.httpMethod = "PATCH"
+            patch.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            patch.timeoutInterval = Self.sendTimeout
+            patch.httpBody = try JSONSerialization.data(withJSONObject: Dictionary(uniqueKeysWithValues: chunk.map { ($0, NSNull()) }))
+            _ = try await data(for: patch)
+            done += chunk.count
+        }
+        return ReceiptPruneResult(deleted: done, cursorMissing: false)
+    }
+
     /// v0.8: `{"lastSeen": ms, "dnd": {"mood", "until"}}` (`dnd` only while 勿扰 is on; old clients read
     /// only `presence/<role>/lastSeen`).
     /// v0.10: plus `"focus": {"phase", "until"}` while a pomodoro focus round runs (older clients ignore it).

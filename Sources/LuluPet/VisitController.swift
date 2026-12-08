@@ -349,8 +349,20 @@ final class VisitController {
         meet()
     }
 
-    /// Call after a bubble was clicked away: the visitor may leave once all are read.
+    /// Updates the visitor window level when `alwaysOnTopFullscreen` changes.
+    func refreshWindowLevel() {
+        visitor?.setLuluLevel(.floating)
+    }
+
+    /// Call after a bubble was clicked away (or inline reply editing ended): the visitor may leave once all are read.
     func bubbleDismissed() { checkLeave() }
+
+    /// Extends the visitor's stay clock while the user starts typing an inline reply so the visitor waits patiently.
+    func holdVisitorForReply() {
+        guard visitorState == .staying else { return }
+        stayClock.restart(now: now)
+        scheduleLimitTimer()
+    }
 
     /// The visitor window, dressed (when it isn't on screen) in `requested` (the message's outfit) if
     /// this app has it, else the partner character's preferred outfit.
@@ -539,6 +551,11 @@ final class VisitController {
 
     private func checkLeave() {
         guard visitorState == .staying, location.collision == nil else { return }
+        if bubble.isReplying {
+            stayClock.restart(now: now)
+            scheduleLimitTimer()
+            return
+        }
         switch Visits.stayDecision(now: now, stayUntil: stayUntil, bubblesWaiting: bubble.isShowingSomething, clock: stayClock) {
         case .wait:
             // Leaves after the last bubble is acknowledged (bubbleDismissed) or when its time is up (limitTimer).

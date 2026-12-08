@@ -30,7 +30,12 @@ private func wvMessage(_ m: Message) -> [String: Any] {
     if let x = m.answer { d["answer"] = x }
     if let x = m.late { d["late"] = x }
     if let x = m.character { d["character"] = x.rawValue }
-    if !m.extra.isEmpty { d["extra"] = m.extra.mapValues(wvAny) }
+    var extra = m.extra.mapValues(wvAny)
+    // PR #3 reply fields: LuluCore types them, the web core does not (yet) — it is an "old client" for them and
+    // keeps them in `extra`, re-encoded verbatim. In the JS shape they therefore live under `extra`.
+    if let x = m.replyTo { extra["replyTo"] = x }
+    if let x = m.replyPreview { extra["replyPreview"] = x }
+    if !extra.isEmpty { d["extra"] = extra }
     return d
 }
 

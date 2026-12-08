@@ -1,0 +1,5 @@
+{
+  "/js/ui/world/sound.js": "desktop-sound.js",
+  "/js/ui/menu.js": "desktop-menu.js",
+  "/js/core/seat.js": "desktop-seat.js"
+}

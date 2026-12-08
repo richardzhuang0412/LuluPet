@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import LuluCore
+import LuluSync
 import SwiftUI
 
 /// Onboarding / settings: who am I, shared pair code, Firebase database URL.
@@ -16,11 +17,13 @@ final class SettingsWindow: NSWindow {
         /// v0.7: toggle / compose / quit.
         var shortcuts: ShortcutSet
         var autoHideFullscreen: Bool
+        var alwaysOnTopFullscreen: Bool = false
         /// Registers the shortcut; returns an error to show (e.g. taken by another app) or nil.
         var setShortcut: (HotkeyCenter.Action, Shortcut) -> String?
         /// Recording started (true: release the global hotkeys) / ended (false: register them again).
         var recording: (Bool) -> Void
         var setAutoHide: (Bool) -> Void
+        var setAlwaysOnTopFullscreen: (Bool) -> Void = { _ in }
         // v0.6.3: keep the Dock icon
         var showInDock: Bool = false
         var setShowInDock: (Bool) -> Void = { _ in }
@@ -42,6 +45,25 @@ final class SettingsWindow: NSWindow {
         var city: CityAccess? = nil
         /// v0.15.2 「表情」 page (快捷栏); nil hides the page.
         var stickers: StickerSettingsAccess? = nil
+        /// Cloud storage usage & local/cloud cache cleanup page; nil hides the page.
+        var storage: StorageAccess? = nil
+    }
+
+    struct LocalCacheStats: Sendable {
+        var logBytes: Int64
+        var logFileCount: Int
+        var historyBytes: Int64
+        var historyCount: Int
+    }
+
+    struct StorageAccess {
+        var isPaired: () -> Bool
+        var localStats: () -> LocalCacheStats
+        var clearLogs: () -> Int64
+        var pruneLocalHistory: (_ olderThanDays: Int) -> Int
+        var fetchCloudStats: () async throws -> FirebaseClient.CloudStorageStats
+        /// Removes only reminder receipts (`FirebaseClient.pruneReceipts`).
+        var pruneCloudReceipts: (_ olderThanDays: Int) async throws -> FirebaseClient.ReceiptPruneResult
     }
 
     /// Hidden `--demo-settings-stickers`: open on the 表情 page (snapshots).
@@ -69,6 +91,7 @@ final class SettingsWindow: NSWindow {
             prefs: model,
             tools: prefs.tools.map { ToolsPrefsModel($0) },
             stickers: prefs.stickers,
+            storage: prefs.storage,
             applyMode: prefs.applyMode,
             confirmSeatMove: prefs.confirmSeatMove,
             city: prefs.city,
@@ -125,6 +148,8 @@ private struct SettingsView: View {
     let tools: ToolsPrefsModel?
     /// v0.15.2 表情 page; nil = no such page.
     let stickers: StickerSettingsAccess?
+    /// Storage & cache cleanup page; nil = no such page.
+    let storage: SettingsWindow.StorageAccess?
     /// v0.11: mode / character picker changed.
     let applyMode: (AppConfig) -> Void
     /// v0.11 couple: changing 我的角色 moves the seat; false = cancelled.
@@ -138,7 +163,7 @@ private struct SettingsView: View {
     @State private var revertingCharacter = false
     @State private var page: Page = SettingsWindow.demoStickersPage ? .stickers : SettingsWindow.demoToolsPage ? .tools : .general
 
-    private enum Page { case general, tools, stickers }
+    private enum Page { case general, tools, stickers, storage }
 
     private static let accent = Color(red: 0.91, green: 0.54, blue: 0.29)
 
@@ -147,12 +172,13 @@ private struct SettingsView: View {
     private var petName: String { draft.character.displayName }
 
     var body: some View {
-        if tools != nil || stickers != nil {
+        if tools != nil || stickers != nil || storage != nil {
             VStack(alignment: .leading, spacing: 12) {
                 Picker("", selection: $page) {
                     Text("通用").tag(Page.general)
                     if tools != nil { Text("小工具").tag(Page.tools) }
                     if stickers != nil { Text("表情").tag(Page.stickers) }
+                    if storage != nil { Text("存储").tag(Page.storage) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -162,6 +188,8 @@ private struct SettingsView: View {
                     ToolsPage(model: tools)
                 } else if page == .stickers, let stickers {
                     StickersPage(model: stickers.model, choices: stickers.choices)
+                } else if page == .storage, let storage {
+                    StoragePage(access: storage)
                 } else {
                     generalScrolling
                 }
@@ -274,6 +302,14 @@ private struct SettingsView: View {
                 }
                 .toggleStyle(.checkbox)
                 .padding(.top, 2)
+                .disabled(prefs.alwaysOnTopFullscreen)
+                Toggle(isOn: Binding(get: { prefs.alwaysOnTopFullscreen }, set: { prefs.setAlwaysOnTopFullscreen($0) })) {
+                    Text("始终显示在全屏应用上层（关闭全屏自动隐藏并提高窗口层级）")
+                        .font(.system(size: 12, design: .rounded))
+                }
+                .toggleStyle(.checkbox)
+                hint("注意：打开后，演示 PPT、共享屏幕时，别人也会看到桌宠和气泡。", ok: false)
+                    .padding(.leading, 20)
                 Toggle(isOn: Binding(get: { prefs.showInDock }, set: { prefs.setShowInDock($0) })) {
                     Text("在程序坞中显示图标（平时只在右上角菜单栏显示 🍊）")
                         .font(.system(size: 12, design: .rounded))
@@ -569,6 +605,7 @@ private struct ToolsPage: View {
 final class ShortcutPrefsModel: ObservableObject {
     @Published private(set) var shortcuts: ShortcutSet
     @Published private(set) var autoHide: Bool
+    @Published private(set) var alwaysOnTopFullscreen: Bool
     @Published private(set) var showInDock: Bool
     @Published private(set) var recording: HotkeyCenter.Action?
     @Published private(set) var error: String?
@@ -584,6 +621,7 @@ final class ShortcutPrefsModel: ObservableObject {
         self.prefs = prefs
         shortcuts = prefs.shortcuts
         autoHide = prefs.autoHideFullscreen
+        alwaysOnTopFullscreen = prefs.alwaysOnTopFullscreen
         showInDock = prefs.showInDock
         soundEnabled = prefs.soundEnabled
         soundVolume = prefs.soundVolume
@@ -624,6 +662,15 @@ final class ShortcutPrefsModel: ObservableObject {
     func setAutoHide(_ on: Bool) {
         autoHide = on
         prefs.setAutoHide(on)
+    }
+
+    func setAlwaysOnTopFullscreen(_ on: Bool) {
+        alwaysOnTopFullscreen = on
+        if on && autoHide {
+            autoHide = false
+            prefs.setAutoHide(false)
+        }
+        prefs.setAlwaysOnTopFullscreen(on)
     }
 
     func setShowInDock(_ on: Bool) {
@@ -722,5 +769,208 @@ private struct LaunchAtLoginRow: View {
         }
         .padding(.top, 2)
         .onAppear { state = LoginItem.state }
+    }
+}
+
+/// 设置 → 存储 (PR #3): the cloud message count against the Spark plan's 1 GB (estimated), the cloud receipt cleanup,
+/// and this Mac's log / history cleanup. Every cleanup asks first and says exactly what goes.
+private struct StoragePage: View {
+    let access: SettingsWindow.StorageAccess
+
+    @State private var localStats: SettingsWindow.LocalCacheStats
+    @State private var cloudStats: FirebaseClient.CloudStorageStats?
+    @State private var cloudLoading = false
+    @State private var cloudPruning = false
+    @State private var cloudNote: String?
+    @State private var cloudError: String?
+    @State private var localNote: String?
+
+    private static let accent = Color(red: 0.91, green: 0.54, blue: 0.29)
+    static let receiptDays = 30
+    static let localDays = 90
+
+    init(access: SettingsWindow.StorageAccess) {
+        self.access = access
+        _localStats = State(initialValue: access.localStats())
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                Text("🗄️").font(.system(size: 26))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("存储与缓存").font(.system(size: 17, weight: .bold, design: .rounded))
+                    Text("看看云端大概用了多少，按需清理提醒回执和本机的日志、旧记录")
+                        .font(.system(size: 12, design: .rounded)).foregroundStyle(.secondary)
+                }
+            }
+
+            section("☁️ 云端（Firebase 免费版 1 GB）") {
+                if !access.isPaired() {
+                    hint("当前没有配对（或是一个人模式），不用云端数据库。")
+                } else {
+                    if let s = cloudStats {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ProgressView(value: s.usedFraction)
+                                .tint(s.usedFraction > 0.8 ? .red : Self.accent)
+                            Text("云端消息 \(s.messageCount) 条，估算约 \(Self.fmt(s.estimatedBytes))（按每条约 \(FirebaseClient.CloudStorageStats.bytesPerMessageEstimate) 字节估算，占 1 GB 的 \(Self.percent(s.usedFraction))）")
+                                .font(.system(size: 12, design: .rounded))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.04)))
+                    } else {
+                        hint("点「看看云端用量」只数一下消息条数（不下载消息内容）。")
+                    }
+
+                    HStack(spacing: 8) {
+                        Button(cloudLoading ? "读取中…" : "看看云端用量") { refreshCloud() }
+                            .controlSize(.small)
+                            .disabled(cloudLoading || cloudPruning)
+                        Button(cloudPruning ? "清理中…" : "清理 \(Self.receiptDays) 天前的提醒回执") { pruneCloud() }
+                            .controlSize(.small)
+                            .disabled(cloudLoading || cloudPruning)
+                    }
+                    if let cloudNote {
+                        Text(cloudNote).font(.system(size: 11, design: .rounded)).foregroundStyle(Color(red: 0.2, green: 0.55, blue: 0.25))
+                    }
+                    if let cloudError {
+                        Text("⚠︎ \(cloudError)").font(.system(size: 11, design: .rounded)).foregroundStyle(.red)
+                    }
+                    hint("只删云端的提醒回执（「TA 喝啦」「TA 说等会儿」这类），而且要超过 \(Self.receiptDays) 天、两边都已经读过。文字、表情、爱心、串门、提醒本身都不删；两台电脑上的本地记录不变。")
+                }
+            }
+
+            Divider().padding(.vertical, -4)
+
+            section("💻 这台电脑") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("运行日志").font(.system(size: 12, weight: .semibold, design: .rounded))
+                            Text("\(localStats.logFileCount) 个文件，共 \(Self.fmt(localStats.logBytes))")
+                                .font(.system(size: 11, design: .rounded)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("清理日志") { clearLogs() }
+                            .controlSize(.small)
+                    }
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("本地聊天记录（history.jsonl）").font(.system(size: 12, weight: .semibold, design: .rounded))
+                            Text("\(localStats.historyCount) 条消息，共 \(Self.fmt(localStats.historyBytes))")
+                                .font(.system(size: 11, design: .rounded)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("清理 \(Self.localDays) 天前记录") { pruneLocal() }
+                            .controlSize(.small)
+                    }
+                }
+                if let localNote {
+                    Text(localNote).font(.system(size: 11, design: .rounded)).foregroundStyle(Color(red: 0.2, green: 0.55, blue: 0.25))
+                }
+            }
+        }
+        .padding(22)
+        .onAppear { localStats = access.localStats() }
+    }
+
+    /// A modal question before anything is deleted; true = the user chose `action`.
+    private static func confirm(_ title: String, _ body: String, action: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = body
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: "取消")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func clearLogs() {
+        guard Self.confirm("清理运行日志？",
+                           "会清空这台电脑上噜噜桌宠的运行日志（\(Self.fmt(localStats.logBytes))）。日志只用来排查问题，清掉后从现在开始重新记。聊天记录和设置不受影响。",
+                           action: "清理日志") else { return }
+        let freed = access.clearLogs()
+        localStats = access.localStats()
+        localNote = freed > 0 ? "已清理日志，释放 \(Self.fmt(freed))" : "日志已经是空的"
+    }
+
+    private func pruneLocal() {
+        guard Self.confirm("删除 \(Self.localDays) 天前的本地聊天记录？",
+                           "会从这台电脑的「记录」里永久删除 \(Self.localDays) 天前的所有消息（文字、表情、提醒…），删了找不回来，以后也不会再从云端补回来。TA 电脑上的记录和云端的消息不受影响。",
+                           action: "删除") else { return }
+        let removed = access.pruneLocalHistory(Self.localDays)
+        localStats = access.localStats()
+        localNote = removed > 0 ? "已从这台电脑删除 \(removed) 条 \(Self.localDays) 天前的记录" : "没有 \(Self.localDays) 天前的本地记录"
+    }
+
+    private func refreshCloud() {
+        cloudLoading = true
+        cloudError = nil
+        cloudNote = nil
+        Task {
+            do {
+                let s = try await access.fetchCloudStats()
+                await MainActor.run {
+                    cloudStats = s
+                    cloudLoading = false
+                }
+            } catch {
+                await MainActor.run {
+                    cloudError = "读取失败：\(error.localizedDescription)"
+                    cloudLoading = false
+                }
+            }
+        }
+    }
+
+    private func pruneCloud() {
+        guard Self.confirm("清理云端的提醒回执？",
+                           "只删除云端「消息」里 \(Self.receiptDays) 天前、两边都已读的提醒回执（「TA 喝啦」「TA 说等会儿」「终于做到了」），别的消息一条都不删。\n两台电脑上的本地记录不变；网页版和以后新装的电脑从云端拉记录时，看不到这些回执。删了不能恢复。",
+                           action: "清理回执") else { return }
+        cloudPruning = true
+        cloudError = nil
+        cloudNote = nil
+        Task {
+            do {
+                let res = try await access.pruneCloudReceipts(Self.receiptDays)
+                let updated = try? await access.fetchCloudStats()
+                await MainActor.run {
+                    if let updated { cloudStats = updated }
+                    cloudNote = res.cursorMissing ? "有一边还没有已读记录（可能 TA 的版本较旧），这次没有删除任何东西"
+                        : res.deleted > 0 ? "已删除 \(res.deleted) 条云端提醒回执"
+                        : "没有符合条件的提醒回执（\(Self.receiptDays) 天前且两边都已读）"
+                    cloudPruning = false
+                }
+            } catch {
+                await MainActor.run {
+                    cloudError = "清理失败：\(error.localizedDescription)"
+                    cloudPruning = false
+                }
+            }
+        }
+    }
+
+    private static func fmt(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .file)
+    }
+
+    private static func percent(_ f: Double) -> String {
+        f < 0.001 ? "不到 0.1%" : String(format: "%.1f%%", f * 100)
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(Self.accent)
+            content()
+        }
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, design: .rounded))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

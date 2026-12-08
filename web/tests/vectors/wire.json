@@ -640,6 +640,33 @@
      "note": "噜噜噜噜噜噜噜噜噜噜"
     }
    }
+  },
+  {
+   "name": "PR #3 reply fields (web: unknown → extra)",
+   "key": "-OaBcDeFgHiJkLmNoP40",
+   "value": {
+    "v": 1,
+    "ts": 1790999940000,
+    "from": "lumei",
+    "kind": "text",
+    "text": "好呀，晚上见",
+    "trip": "local",
+    "replyTo": "-OaBcDeFgHiJkLmNoP01",
+    "replyPreview": "想你啦"
+   },
+   "expect": {
+    "id": "-OaBcDeFgHiJkLmNoP40",
+    "from": "lumei",
+    "kind": "text",
+    "ts": 1790999940000,
+    "text": "好呀，晚上见",
+    "trip": "local",
+    "v": 1,
+    "extra": {
+     "replyTo": "-OaBcDeFgHiJkLmNoP01",
+     "replyPreview": "想你啦"
+    }
+   }
   }
  ],
  "encode": [
@@ -803,6 +830,30 @@
     "from": "lumei",
     "kind": "text",
     "text": "啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊啊",
+    "ts": 1790999940000,
+    "v": 1
+   }
+  },
+  {
+   "name": "PR #3 reply fields round trip",
+   "key": "-OaBcDeFgHiJkLmNoP40",
+   "value": {
+    "v": 1,
+    "ts": 1790999940000,
+    "from": "lumei",
+    "kind": "text",
+    "text": "好呀，晚上见",
+    "trip": "local",
+    "replyTo": "-OaBcDeFgHiJkLmNoP01",
+    "replyPreview": "想你啦"
+   },
+   "expect": {
+    "from": "lumei",
+    "kind": "text",
+    "replyPreview": "想你啦",
+    "replyTo": "-OaBcDeFgHiJkLmNoP01",
+    "text": "好呀，晚上见",
+    "trip": "local",
     "ts": 1790999940000,
     "v": 1
    }
