@@ -11,6 +11,10 @@ final class SettingsWindow: NSWindow {
     var onSave: ((AppConfig) -> Void)?
     private var prefsModel: ShortcutPrefsModel?
     private var draft: PairingDraft?
+    /// Hidden test hook: what 复制 next to the pair code does.
+    func demoCopyCode() { draft?.copyCode() }
+    /// `--demo-settings-edit-code S`: 「改配对码…」 (the full code field with 生成 / 粘贴 / 复制).
+    func demoEditCode() { draft?.editingCode = true }
 
     /// v0.4 preferences and how to apply them.
     struct Prefs {
@@ -47,6 +51,9 @@ final class SettingsWindow: NSWindow {
         var stickers: StickerSettingsAccess? = nil
         /// Cloud storage usage & local/cloud cache cleanup page; nil hides the page.
         var storage: StorageAccess? = nil
+        /// 噜噜中转: 「删除我们在中转上的数据…」 (asks first, then deletes and goes back to the welcome window); nil = the
+        /// saved config is not on the relay (no button).
+        var deleteHostedData: (() -> Void)? = nil
     }
 
     struct LocalCacheStats: Sendable {
@@ -57,6 +64,8 @@ final class SettingsWindow: NSWindow {
     }
 
     struct StorageAccess {
+        /// 噜噜中转: the cloud section shows the relay's limits instead of Firebase's 1 GB.
+        var isHosted: () -> Bool = { false }
         var isPaired: () -> Bool
         var localStats: () -> LocalCacheStats
         var clearLogs: () -> Int64
@@ -71,6 +80,8 @@ final class SettingsWindow: NSWindow {
 
     /// Hidden `--demo-settings-tools`: open on the 小工具 page (snapshots).
     nonisolated(unsafe) static var demoToolsPage = false
+    /// Hidden `--demo-settings-storage`: open on the 存储 page (snapshots).
+    nonisolated(unsafe) static var demoStoragePage = false
 
     /// `warning` (e.g. why the connection failed) is shown as a soft banner at the top.
     init(initial: AppConfig?, defaultRole: Role, warning: String? = nil, prefs: Prefs) {
@@ -95,6 +106,7 @@ final class SettingsWindow: NSWindow {
             applyMode: prefs.applyMode,
             confirmSeatMove: prefs.confirmSeatMove,
             city: prefs.city,
+            deleteHostedData: prefs.deleteHostedData,
             onPageChange: { [weak self] in self?.fitToContent() },
             onSave: { [weak self] config in
                 self?.onSave?(config)
@@ -156,12 +168,14 @@ private struct SettingsView: View {
     let confirmSeatMove: (PetCharacter) -> Bool
     /// v0.12 「我的城市」; nil = no such row.
     let city: CityAccess?
+    /// 噜噜中转: 「删除我们在中转上的数据…」; nil = no button.
+    let deleteHostedData: (() -> Void)?
     /// The page changed: the window fits itself to the new page.
     var onPageChange: () -> Void = {}
     let onSave: (AppConfig) -> Void
 
     @State private var revertingCharacter = false
-    @State private var page: Page = SettingsWindow.demoStickersPage ? .stickers : SettingsWindow.demoToolsPage ? .tools : .general
+    @State private var page: Page = SettingsWindow.demoStickersPage ? .stickers : SettingsWindow.demoToolsPage ? .tools : SettingsWindow.demoStoragePage ? .storage : .general
 
     private enum Page { case general, tools, stickers, storage }
 
@@ -246,10 +260,12 @@ private struct SettingsView: View {
             }
 
             if let warning {
-                banner("⚠︎", "连接失败：\(warning)\n请检查配对码和数据库地址，两个人要填得一模一样哦",
+                banner("⚠︎", draft.isHosted ? "连接失败：\(warning)\n请检查配对码，两个人要填得一模一样哦"
+                                            : "连接失败：\(warning)\n请检查配对码和数据库地址，两个人要填得一模一样哦",
                        tint: Self.accent)
             } else if firstLaunch {
-                banner("👋", "第一次使用：选你是谁，填上和TA一样的配对码和数据库地址就能连上啦（还没有数据库？见页面最下面的图文步骤）",
+                banner("👋", draft.isHosted ? "第一次使用：选你是谁，一个人生成配对码、另一个人粘贴，就能连上啦"
+                                            : "第一次使用：选你是谁，填上和TA一样的配对码和数据库地址就能连上啦（还没有数据库？见「自己的 Firebase」下面的图文步骤）",
                        tint: Color(red: 0.36, green: 0.62, blue: 0.38))
             }
 
@@ -281,7 +297,14 @@ private struct SettingsView: View {
             }
 
             if draft.mode.isPaired {
-                PairingFields(draft: draft)
+                PairingFields(draft: draft, masked: true)
+            }
+
+            if let deleteHostedData {
+                section("噜噜中转上的数据") {
+                    Button("删除我们在中转上的数据…") { deleteHostedData() }
+                    hint("立刻删掉中转上你们这对的所有消息和状态，这台电脑回到欢迎页面（要重新配对）。聊天记录默认留在电脑上。", ok: false)
+                }
             }
 
             Divider().padding(.vertical, -4)
@@ -344,10 +367,6 @@ private struct SettingsView: View {
                 }
                 .toggleStyle(.checkbox)
                 .disabled(!prefs.soundEnabled)
-            }
-
-            if draft.mode.isPaired {
-                FirebaseGuideNote()
             }
 
         }
@@ -789,6 +808,16 @@ private struct StoragePage: View {
     static let receiptDays = 30
     static let localDays = 90
 
+    /// One line under the bar: Firebase = estimated bytes of 1 GB; 噜噜中转 = messages of the relay's 20,000 (and the
+    /// estimated bytes of its 10 MB), plus what happens when it is full.
+    static func cloudLine(_ s: FirebaseClient.CloudStorageStats) -> String {
+        if s.hosted {
+            let max = FirebaseClient.CloudStorageStats.relayMaxMessages.formatted(.number.grouping(.automatic))
+            return "中转上有 \(s.messageCount) 条消息（上限 \(max) 条），估算约 \(fmt(s.estimatedBytes))（上限 10 MB），用了 \(percent(s.usedFraction))。满了就发不出新消息；两边都读过、超过一年的消息中转会自己删掉。"
+        }
+        return "云端消息 \(s.messageCount) 条，估算约 \(fmt(s.estimatedBytes))（按每条约 \(s.bytesPerMessage) 字节估算，占 1 GB 的 \(percent(s.usedFraction))）"
+    }
+
     init(access: SettingsWindow.StorageAccess) {
         self.access = access
         _localStats = State(initialValue: access.localStats())
@@ -805,7 +834,7 @@ private struct StoragePage: View {
                 }
             }
 
-            section("☁️ 云端（Firebase 免费版 1 GB）") {
+            section(access.isHosted() ? "☁️ 噜噜中转（每对最多 20,000 条消息 / 10 MB）" : "☁️ 云端（Firebase 免费版 1 GB）") {
                 if !access.isPaired() {
                     hint("当前没有配对（或是一个人模式），不用云端数据库。")
                 } else {
@@ -813,7 +842,7 @@ private struct StoragePage: View {
                         VStack(alignment: .leading, spacing: 6) {
                             ProgressView(value: s.usedFraction)
                                 .tint(s.usedFraction > 0.8 ? .red : Self.accent)
-                            Text("云端消息 \(s.messageCount) 条，估算约 \(Self.fmt(s.estimatedBytes))（按每条约 \(FirebaseClient.CloudStorageStats.bytesPerMessageEstimate) 字节估算，占 1 GB 的 \(Self.percent(s.usedFraction))）")
+                            Text(Self.cloudLine(s))
                                 .font(.system(size: 12, design: .rounded))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -827,6 +856,7 @@ private struct StoragePage: View {
                         Button(cloudLoading ? "读取中…" : "看看云端用量") { refreshCloud() }
                             .controlSize(.small)
                             .disabled(cloudLoading || cloudPruning)
+                            .onAppear { if SettingsWindow.demoStoragePage, cloudStats == nil { refreshCloud() } }   // snapshots
                         Button(cloudPruning ? "清理中…" : "清理 \(Self.receiptDays) 天前的提醒回执") { pruneCloud() }
                             .controlSize(.small)
                             .disabled(cloudLoading || cloudPruning)

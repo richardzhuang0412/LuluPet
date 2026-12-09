@@ -7,13 +7,19 @@ import { store, deviceId } from "./store.js";
 import { toggle } from "./tools-tab.js";
 import { segmented } from "./settings-tab.js";
 import { createPush } from "../net/push.js";
+import { PUBLIC_SITE } from "../site.js";
 
 let push = null;
 let busy = false;
+let publicSiteNote = false;
 
 /** Once per page: needs the pair config (paired modes only). */
 export function initPush(config) {
   if (push || !config?.pairCode || (config.seat !== "lulu" && config.seat !== "lumei")) return;
+  if (config.server === "hosted") return;   // 噜噜中转 does not send pushes yet (DESIGN §2.4, P2): no section
+  // The public copy (site.js): a self-hosted pair's pushes come from its own Cloud Functions with its own VAPID key,
+  // which cannot sign for subscriptions made here — explain instead of offering a switch that would never ring.
+  if (PUBLIC_SITE) { publicSiteNote = true; return; }
   try {
     push = createPush({ config, deviceId: deviceId(), store });
     if (push.support() === "ok") push.refresh().then((r) => { if (r === "lost") toast("手机 / 后台提醒断开了，到 设置 里重新打开", 6000); });
@@ -23,6 +29,8 @@ export function initPush(config) {
   }
 }
 
+export const PUBLIC_SITE_NOTE = "这个公共网页版收不到手机 / 后台推送：自己的 Firebase 的推送要用你们自己部署的网页版和 Cloud Functions（见 GitHub 上的「网页版」说明）。页面开着时的提醒照常。";
+
 const NOTES = {
   "no-key": "推送服务还没开通。",
   "ios-install": "iPhone / iPad：先在 Safari 里点 分享 → 「添加到主屏幕」，再从主屏幕打开噜噜，回到这里打开（需要 iOS 16.4 以上）。",
@@ -30,7 +38,9 @@ const NOTES = {
 };
 
 export function pushSection(rerender) {
-  if (!push) return null;
+  if (!push) {
+    return publicSiteNote ? h("section.set-section", h("h3.set-title", "手机 / 后台提醒"), h("div.set-note", PUBLIC_SITE_NOTE)) : null;
+  }
   const sup = push.support();
   const st = push.status();
   const run = async (fn, ok) => {

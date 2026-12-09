@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("luluDesktop", {
   isDesktop: true,
   profile: meta.profile || "default",
   demoConfig: meta.demoConfig || null,
+  petHidden: !!meta.petHidden,   // 托盘把桌宠藏起来时页面重新加载：保持「看不见」
   version: meta.version || "0.21.3",
 
   // 上报窗口内可交互元素的 DIP 区域给主进程（由主进程用原生 screen.getCursorScreenPoint 做零 DPI 偏差穿透判定）

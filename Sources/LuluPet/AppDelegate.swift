@@ -125,6 +125,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var update = UpdateOptions()       // --update-feed URL / --update-auto-confirm / --update-allow-dir DIR
         var demoUpdateCheck: TimeInterval?  // --demo-update-check S: a manual 检查更新 at S s (card / 已经是最新版)
         var demoPingUpgrade: TimeInterval?  // --demo-ping-upgrade S: press 「📣 叫 TA 升级」 at S s (the 更新日志 button when open)
+        /// 噜噜中转 (tests): `--demo-delete-hosted S keep|wipe`: 「删除我们在中转上的数据」 at S s, answered without the dialog.
+        var demoDeleteHosted: (after: TimeInterval, wipeHistory: Bool)?
+        /// v0.23 UI tests: `--demo-welcome-steps "server:hosted@1,generate@2,copy@3,start@5"` presses the welcome window's
+        /// pairing buttons (WelcomeWindow.demoAction); `--demo-settings-copy S` presses 复制 in Settings;
+        /// `--demo-settings-edit-code S` presses 改配对码… there (the masked code opens into the full field);
+        /// `--demo-delete-dialog S delete|wipe|cancel` shows the 「删除我们在中转上的数据？」 dialog (non-modal, so it stays
+        /// below the desktop with --offscreen), snapshots it into <snapshot>/delete-dialog, then answers it;
+        /// `--test-pasteboard NAME` makes 复制 / 粘贴 use a named pasteboard instead of the user's clipboard.
+        var demoWelcomeSteps: [(action: String, at: TimeInterval)] = []
+        var demoSettingsCopy: TimeInterval?
+        var demoSettingsEditCode: TimeInterval?
+        var demoDeleteDialog: (after: TimeInterval, answer: String)?
         var demoUpdateNow: TimeInterval?    // --demo-update-now S: 「一键更新」 at S s (check, confirm, install, restart)
 
         init(_ args: [String]) {
@@ -238,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "--demo-menu-tools": demoMenuTools = it.next()
                 case "--demo-snooze-delay": demoSnoozeDelay = it.next().flatMap(TimeInterval.init)
                 case "--demo-settings-tools": SettingsWindow.demoToolsPage = true
+                case "--demo-settings-storage": SettingsWindow.demoStoragePage = true
                 case "--demo-settings-stickers": SettingsWindow.demoStickersPage = true
                 case "--demo-solo-compose": demoSoloCompose = true
                 case "--demo-compose-tab": demoComposeTab = it.next()
@@ -274,9 +287,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "--update-allow-dir": update.allowDir = it.next()
                 case "--demo-update-check": demoUpdateCheck = it.next().flatMap(TimeInterval.init) ?? 1.5
                 case "--demo-ping-upgrade": demoPingUpgrade = it.next().flatMap(TimeInterval.init) ?? 3
+                case "--demo-delete-hosted":
+                    let after = it.next().flatMap(TimeInterval.init) ?? 3
+                    demoDeleteHosted = (after, it.next() == "wipe")
                 case "--demo-update-now": demoUpdateNow = it.next().flatMap(TimeInterval.init) ?? 1.5
                 case "--demo-whatsnew-help": demoWhatsNewHelp = true; demoWhatsNew = .todos
                 case "--demo-welcome": demoWelcome = it.next().flatMap(Int.init) ?? 1
+                case "--demo-welcome-steps":
+                    demoWelcomeSteps = (it.next() ?? "").split(separator: ",").compactMap { part in
+                        guard let at = part.lastIndex(of: "@"), let t = TimeInterval(part[part.index(after: at)...]) else { return nil }
+                        return (String(part[..<at]), t)
+                    }
+                case "--demo-settings-copy": demoSettingsCopy = it.next().flatMap(TimeInterval.init)
+                case "--demo-settings-edit-code": demoSettingsEditCode = it.next().flatMap(TimeInterval.init)
+                case "--demo-delete-dialog":
+                    let after = it.next().flatMap(TimeInterval.init) ?? 3
+                    demoDeleteDialog = (after, it.next() ?? "cancel")
+                case "--test-pasteboard":
+                    if let name = it.next(), !name.isEmpty { PairingDraft.pasteboard = NSPasteboard(name: .init("lulupet.test." + name)) }
                 case "--mode": demoMode = it.next().flatMap(PairMode.init(rawValue:))
                 case "--character": demoCharacter = it.next().flatMap(PetCharacter.init(rawValue:))
                 case "--demo-outfit":
@@ -345,6 +373,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                          enabled: store.soundEnabled, volume: store.soundVolume, bgmEnabled: store.bgmEnabled)
     /// `--demo` without a saved config: the database is a placeholder, so nothing real is sent.
     private var usingDummyConfig = false
+    /// 噜噜中转: the partner version the 「TA 需要升级」 notice was shown for (this launch).
+    private var hostedUpgradeNoticeShown: String?
 
     private var config: AppConfig?
     private var channel: PairChannel?
@@ -631,6 +661,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let w = self.whatsNewWindow, w.isVisible { w.model.sendPing() } else { self.pingPartnerToUpgrade() }
             }
         }
+        for s in options.demoWelcomeSteps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + s.at) { [weak self] in self?.welcome?.demoAction(s.action) }
+        }
+        if let t = options.demoSettingsCopy {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                self?.settings?.demoCopyCode()
+                NSLog("[lulu] demo: settings 复制 → %@", PairingDraft.pasteboard.string(forType: .string).map { String($0.prefix(3)) + "…" } ?? "(nothing)")
+            }
+        }
+        if let t = options.demoSettingsEditCode {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                self?.settings?.demoEditCode()
+                NSLog("[lulu] demo: settings 改配对码…")
+            }
+        }
+        if let d = options.demoDeleteDialog {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d.after) { [weak self] in self?.demoDeleteDialog(answer: d.answer) }
+        }
+        if let d = options.demoDeleteHosted {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d.after) { [weak self] in
+                NSLog("[lulu] demo: deleting our data on the relay (%@ local history)", d.wipeHistory ? "wipe" : "keep")
+                self?.deleteHostedData(confirmed: d.wipeHistory)
+            }
+        }
         if let t = options.demoUpdateNow {
             DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.updater.updateTapped() }
         }
@@ -850,6 +904,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let ch = PairChannel(config: cfg, store: store, history: history)
+        if ch.isHosted { NSLog("[lulu] server: 噜噜中转 (%@), %@", HostedRelay.url(config: cfg, defaults: store.defaults), Redact.config(cfg)) }
         // --- v0.11: heartbeats carry who I am (character / mode / device); a second machine on my seat is noticed
         ch.setIdentity(character: cfg.myCharacter, mode: cfg.effectiveMode, device: store.deviceId)
         // v0.19: heartbeats also keep `devices/<seat>/<deviceId>` = {kind, activeAt, at} fresh (HID idle, honours --fake-idle)
@@ -862,6 +917,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ch.setAppVersion(AppVersionSource.current)   // v0.11.2: nil outside a bundle = not published
         ch.onPartnerPresence = { [weak self, weak ch] _ in
             guard let self, let ch, self.channel === ch else { return }   // prelaunch-A
+            if let p = ch.partnerPresence {   // v0.23: one line per change (hosted interop checks read it)
+                let line = "place \(p.place?.name ?? "-"), outfit \(p.outfit ?? "-"), dnd \(p.dnd?.mood ?? "-"), app \(p.app ?? "-")"
+                if line != self.lastPartnerPresenceLog { self.lastPartnerPresenceLog = line; NSLog("[lulu] partner presence: %@", line) }
+            }
             self.evaluateUpgradeNudge()
             self.partnerPlaceMaybeChanged()   // v0.12
             self.refreshComposeWeatherCard()  // v0.15.1 TA's status tag
@@ -1211,6 +1270,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let mine = AppVersionSource.current
+        // 噜噜中转: TA's (decrypted) presence reports a version older than the relay needs.
+        if config.isHosted, HostedRelay.partnerTooOld(app: channel.partnerPresence?.app), let v = channel.partnerPresence?.app {
+            hostedUpgradeNotice(partnerVersion: v, mine: mine)
+            return
+        }
         let nudge = UpgradeNudge.evaluate(mine: mine, partner: channel.partnerPresence?.app, lastNudged: store.upgradeNudgedFor)
         switch nudge {
         case .none:
@@ -1235,6 +1299,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                 BubbleButton(title: "知道啦", action: {})],
                                       onShown: { [weak self] in self?.store.upgradeNudgedFor = v }))
         }
+    }
+
+    /// 噜噜中转: TA's app is older than `HostedRelay.minimumAppVersion`: the menu line says so (clickable 📣 while a ping
+    /// can still go out) and a notice beside the pet, once per partner version per launch.
+    private func hostedUpgradeNotice(partnerVersion v: String, mine: String?) {
+        let pingable = UpgradePing.canPing(mine: mine, partner: v, sent: store.upgradePingSent)
+        statusMenu.setVersionLine(pingable ? "TA 需要升级才能继续用噜噜中转 · 📣 叫 TA 升级" : "TA 需要升级才能继续用噜噜中转", pingable: pingable)
+        guard hostedUpgradeNoticeShown != v, let pet, !hide.isHidden else { return }
+        hostedUpgradeNoticeShown = v
+        NSLog("[lulu] hosted: partner app v%@ is older than the relay minimum v%@", v, HostedRelay.minimumAppVersion)
+        notice.show(title: "TA 需要升级", body: "\(partnerName)还在用 v\(v)，噜噜中转需要 v\(HostedRelay.minimumAppVersion) 或更新的版本才能一直连着。叫 TA 升级一下吧～",
+                    actionTitle: pingable ? "📣 叫 TA 升级" : "知道了",
+                    action: { [weak self] in if pingable { self?.pingPartnerToUpgrade() } },
+                    beside: pet.spriteScreenRect)
+    }
+
+    // MARK: 噜噜中转: 「删除我们在中转上的数据」 (DESIGN §6.3)
+
+    /// Asks (with a 「同时删掉这台电脑上的聊天记录」 box, off by default), deletes the pair's whole node on the relay, then
+    /// resets this profile to the welcome state: the config and read cursor are removed and the app starts again (local
+    /// history is kept unless the box was ticked). `confirmed` = answered already (tests: whether to wipe history).
+    private func makeDeleteHostedAlert() -> (alert: NSAlert, wipeBox: NSButton) {
+        let alert = NSAlert()
+        alert.messageText = "删除我们在中转上的数据？"
+        alert.informativeText = "会立刻删掉噜噜中转上你们这对的所有消息和状态，这台电脑回到欢迎页面（要重新配对）。各自电脑上的聊天记录不受影响。TA 那边如果还开着，会重新出现在线状态。"
+        let box = NSButton(checkboxWithTitle: "同时删掉这台电脑上的聊天记录", target: nil, action: nil)
+        box.state = .off
+        alert.accessoryView = box
+        alert.addButton(withTitle: "删除")
+        alert.addButton(withTitle: "取消")
+        alert.buttons.first?.hasDestructiveAction = true
+        return (alert, box)
+    }
+
+    /// `--demo-delete-dialog S delete|wipe|cancel` (tests): the same dialog, shown without a modal session so that with
+    /// --offscreen it stays below the desktop; snapshotted, then answered as if the button was pressed.
+    private func demoDeleteDialog(answer: String) {
+        guard config?.isHosted == true else { NSLog("[lulu] demo: delete dialog — not a hosted pair"); return }
+        let (alert, box) = makeDeleteHostedAlert()
+        alert.layout()
+        alert.window.setLuluLevel(.modalPanel)
+        alert.window.orderFront(nil)
+        if answer == "wipe" { box.state = .on }
+        NSLog("[lulu] demo: delete dialog shown (answer %@)", answer)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            if let dir = self?.options.snapshotDir { DebugSnapshot.capture(into: URL(fileURLWithPath: dir).appendingPathComponent("delete-dialog")) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                alert.window.orderOut(nil)
+                guard answer != "cancel" else { NSLog("[lulu] demo: delete dialog cancelled"); return }
+                self?.deleteHostedData(confirmed: box.state == .on)
+            }
+        }
+    }
+
+    private func deleteHostedData(confirmed: Bool? = nil) {
+        guard let cfg = config, cfg.isHosted, let ch = channel else { return }
+        let wipe: Bool
+        if let confirmed {
+            wipe = confirmed
+        } else {
+            let (alert, box) = makeDeleteHostedAlert()
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            wipe = box.state == .on
+        }
+        settings?.close()
+        Task { @MainActor [weak self] in
+            do {
+                try await ch.deleteHostedData()
+            } catch {
+                NSLog("[lulu] hosted: delete failed (%@)", String(describing: error))
+                let a = NSAlert()
+                a.messageText = "没删成"
+                a.informativeText = "连不上噜噜中转，中转上的数据还在。请稍后再试。"
+                if confirmed == nil { a.runModal() }
+                if let self, self.channel === ch { ch.start() }
+                return
+            }
+            guard let self else { return }
+            NSLog("[lulu] hosted: deleted our data on the relay; local history %@", wipe ? "wiped" : "kept")
+            if wipe { _ = self.history.prune(olderThan: Int64.max) }
+            self.channel = nil
+            self.config = nil
+            self.store.defaults.removeObject(forKey: "config")
+            self.store.lastReadTs = 0
+            self.relaunchToWelcome()
+        }
+    }
+
+    /// Starts this app (same executable, same arguments: profile, --offscreen …) again once this process has quit; with
+    /// no config it opens the welcome window, exactly like a first launch.
+    private func relaunchToWelcome() {
+        let exe = Bundle.main.executableURL?.path ?? CommandLine.arguments[0]
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; shift; exec \"$@\"", "sh",
+                       String(ProcessInfo.processInfo.processIdentifier), exe] + Array(CommandLine.arguments.dropFirst())
+        do { try p.run() } catch { NSLog("[lulu] relaunch failed: %@", String(describing: error)) }
+        NSApp.terminate(nil)
     }
 
     // MARK: v0.15.5 叫 TA 升级
@@ -1633,6 +1796,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var weatherTrackedMine: WeatherPlace?
     private var weatherLoggedLook: WeatherLook??
     private var weatherAvatars: [String: NSImage] = [:]
+    private var lastPartnerPresenceLog = ""
 
     /// TA's city (their presence), or with `--fake-weather` and none published 上海, so paired snapshots have a second row.
     private func currentPartnerPlace() -> WeatherPlace? {
@@ -2686,7 +2850,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                              setAuto: { [weak self] in self?.setAutoLocation($0) },
                              openLocationSettings: { [weak self] in self?.openLocationSettings() }),   // v0.12 / v0.14.1
             stickers: StickerSettingsAccess(model: stickerPrefs, choices: ComposeWindow.choices(stickers, policy: contentPolicy)),   // v0.15.2
-            storage: makeStorageAccess())
+            storage: makeStorageAccess(),
+            deleteHostedData: (config ?? store.load())?.isHosted == true && config?.effectiveMode != .solo
+                ? { [weak self] in self?.deleteHostedData() } : nil)
         let w = SettingsWindow(initial: config ?? store.load(), defaultRole: options.role ?? .lulu, warning: warning, prefs: prefs)
         w.onSave = { [weak self] cfg in
             guard let self else { return }
@@ -2896,6 +3062,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let logFiles = [logFile, logFile.appendingPathExtension("1")]
         func size(_ u: URL) -> Int64? { (try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? Int64 }
         return SettingsWindow.StorageAccess(
+            isHosted: { [weak self] in self?.config?.isHosted == true },
             isPaired: { [weak self] in
                 guard let self else { return false }
                 return !self.isSolo && self.channel != nil

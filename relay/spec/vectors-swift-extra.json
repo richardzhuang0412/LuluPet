@@ -1,0 +1,117 @@
+{
+  "cases" : [
+    {
+      "envelope" : {
+        "c" : "3zwL9C2wnbUxHhmSlMY5zWL2H3xp0K6UBlE7RpBvMhOFOsmpBmfpqtxZVqxBqWQi9TMpQfFjt34I6UKx5JsNEKFYwphnYqGw719ddmZReY2kqMx3VEhYZJPGbCvq6yedfA6rZbz0Q6cl9cYoa4bcAakWgW_fwSh3NMyddzsPFP1yQSUR0MPlDn70nS2HEtE1",
+        "from" : "lumei",
+        "kind" : "sealed",
+        "n" : "ERERERERERERERER",
+        "p" : "r",
+        "ts" : 1765000000010,
+        "v" : 2
+      },
+      "inner" : {
+        "character" : "lumei",
+        "from" : "lumei",
+        "kind" : "remind",
+        "remind" : "water",
+        "ts" : 1765000000010,
+        "v" : 1
+      },
+      "path" : "messages/-OdQ7AbCdEfGhIjKlMn1"
+    },
+    {
+      "envelope" : {
+        "c" : "dZKd5OqTG35ebxRyyS6I-1P0dNflM780sV3gXVgCvW_TzgB9P-R0nE_sft6zbRqWqCDeEy7brBirN4C7u-DF3CJQED--wKMNU0Zw6WMG584VXSJhpsIOAS8I9V6Lk6u4WXN3a23jobzLLfe-ElSF_QO6QHmgBFfM06tiZaDUpI7W2csCPXqKdtq3Nq8qzNIm",
+        "from" : "lulu",
+        "kind" : "sealed",
+        "n" : "EhISEhISEhISEhIS",
+        "p" : "a",
+        "ts" : 1765000000020,
+        "v" : 2
+      },
+      "inner" : {
+        "ackOf" : "-OdQ7AbCdEfGhIjKlMn1",
+        "answer" : "now",
+        "from" : "lulu",
+        "kind" : "remind",
+        "remind" : "water",
+        "ts" : 1765000000020,
+        "v" : 1
+      },
+      "path" : "messages/-OdQ7AbCdEfGhIjKlMn2"
+    },
+    {
+      "envelope" : {
+        "c" : "Nujhi6h0Gg8DdyKfAHy43kfeUp-8FrYrulkgE5aaG4_fRMOfL-pO___C7uO5odtZqpb3fBWr9Hes5oA4QMh45b3gCg085qecMx7MQ1NnzdJgcPIomq8h9Ku-TnR2yyn9UffKliNmgyiEpO51T2funyDhnr_V0DJnnEWRyFjISRbeeAV9jnsogm-cRKWAqdCb",
+        "from" : "lulu",
+        "kind" : "sealed",
+        "n" : "ExMTExMTExMTExMT",
+        "p" : "m",
+        "ts" : 1765000000030,
+        "v" : 2
+      },
+      "inner" : {
+        "from" : "lulu",
+        "kind" : "poke",
+        "ts" : 1765000000030,
+        "v" : 1
+      },
+      "path" : "messages/-OdQ7AbCdEfGhIjKlMn3"
+    },
+    {
+      "envelope" : {
+        "c" : "Jek4_cCy6mFa5HL-gynRoTfL-ZawNMpqoNt3avkd3xdN0TJV4E6hBOy_8I00Z-h0kYfEFasXg0_fDfgibdaoNQuoRmtlMaoKldIu6_mR17MNEzaDf8cPPf6cMsiIQDEXj7EBIH0DTO5D8dfmFNVzmIF_dYWDhXCA1SJT5kbewajPwR5xybDYX-0jLsmft7u3",
+        "from" : "lumei",
+        "kind" : "sealed",
+        "n" : "FBQUFBQUFBQUFBQU",
+        "p" : "m",
+        "ts" : 1765000000040,
+        "v" : 2
+      },
+      "inner" : {
+        "from" : "lumei",
+        "kind" : "sticker",
+        "stickerId" : "hug",
+        "ts" : 1765000000040,
+        "v" : 1
+      },
+      "path" : "messages/-OdQ7AbCdEfGhIjKlMn4"
+    },
+    {
+      "envelope" : {
+        "c" : "yb6noPLuTHre5l5KrquycHY1PZvbF4Y2CfyB4m6iAwRhR_u2YRlIEzrWtHLASfoMxTS4o5-Lx9S_R9nwKz739nbTyPmV1Pg5qHetvn1x7r1hqtTPQkbfiGXo3WQrh5c4SGu5gAtWdd78mwMdWTW5GQY9z9hdPs_fiLrr81uk2rgWRhFo65Iicy4GACAjuDiQ",
+        "device" : "1E2D3C4B-5A69-4788-9900-AABBCCDDEEFF",
+        "lastSeen" : 1765000000050,
+        "n" : "ISEhISEhISEhISEh",
+        "q" : 1765003600000
+      },
+      "inner" : {
+        "app" : "0.23.0",
+        "character" : "lulu",
+        "dnd" : {
+          "mood" : "busy",
+          "until" : 1765003600000
+        },
+        "mode" : "couple",
+        "outfit" : "classic",
+        "pose" : "idle"
+      },
+      "path" : "presence/lulu"
+    },
+    {
+      "envelope" : {
+        "c" : "2V7-eYALSam4FNx3s9qfj7rnabuv8EYDM6pr3TxjV26jZlTthAsy1KPOv8bzMFhIgxGdBWbrZtkwoxVJOdgZqxuPL5OOPUdQt6Rtkrw8u2iPdlb3VE8EuVdqG8u96wYnUUNLBL0dMRuEhs-fXxlXHmPxcjBV6KHesctj5jYmVcasj0Oo48x9YkewGstdMEh6",
+        "n" : "MTExMTExMTExMTEx"
+      },
+      "inner" : {
+        "device" : "1E2D3C4B-5A69-4788-9900-AABBCCDDEEFF",
+        "done" : 1765000000060
+      },
+      "path" : "tools/lulu/eyedrops/days/2026-12-08/0800"
+    }
+  ],
+  "code" : "R1-TESTVE-CTQRST-UVWXYZ-234567",
+  "note" : "Envelopes sealed by LuluCore (CryptoKit, Sources/LuluCore/Hosted.swift) with fixed nonces, same code / key as e2e-vectors.json. Checked by LuluCoreTests (reproduced byte for byte) and by node with relay/spec/e2e.mjs open() (each opens to `inner`). Regenerate: LULU_WRITE_SWIFT_VECTORS=1 swift run LuluCoreTests.",
+  "routingId" : "cmifuijbvnkq5o6tr2rjrefmcotjgaa5"
+}

@@ -218,8 +218,8 @@ test("shared read cursor: start = max(local, read/{seat}); writes throttled to o
   ch.onPageHide({ persisted: false });
   await waitFor(() => readPuts().length === 3, { what: "pagehide flush" });
   assert.equal(readPuts().at(-1).keepalive, true);
-  shared = await r.get("read/lulu");
-  assert.equal(shared.ts, 5004);
+  // readPuts() counts a PUT when it is issued; wait for the server to have applied it (racy under load otherwise)
+  await waitFor(async () => (await r.get("read/lulu"))?.ts === 5004, { what: "flushed cursor on the server" });
   await sleep(800);
   assert.equal(readPuts().length, 3, "nothing new to write");
 });

@@ -88,3 +88,37 @@ public enum FirebaseDecode {
         ev.event == "cancel" || ev.event == "auth_revoked"
     }
 }
+
+/// Hosted relay (DESIGN §3.2): the presence stream (`GET presence.json`, `Accept: text/event-stream`) keeps a local copy
+/// of the `presence` node. `put` replaces the value at the event's path, `patch` merges children into it, `null`
+/// deletes (Firebase semantics). Other events (keep-alive, cancel) leave the tree alone.
+public enum SSETree {
+    /// Applies one event to `root` (nil = empty); returns false when the event was not a data event or unreadable.
+    @discardableResult
+    public static func apply(_ ev: SSEEvent, to root: inout [String: Any]) -> Bool {
+        guard ev.event == "put" || ev.event == "patch",
+              let obj = try? JSONSerialization.jsonObject(with: Data(ev.data.utf8), options: [.fragmentsAllowed]) as? [String: Any],
+              let path = obj["path"] as? String else { return false }
+        let parts = path.split(separator: "/").map(String.init)
+        let data = obj["data"] ?? NSNull()
+        if ev.event == "put" {
+            root = set(root, parts[...], data) as? [String: Any] ?? [:]
+        } else {
+            guard let children = data as? [String: Any] else { return false }
+            for (k, v) in children { root = set(root, (parts + [k])[...], v) as? [String: Any] ?? [:] }
+        }
+        return true
+    }
+
+    /// `tree` with `value` at `path` (NSNull / an empty object = removed, empty parents pruned).
+    private static func set(_ tree: Any?, _ path: ArraySlice<String>, _ value: Any) -> Any? {
+        guard let key = path.first else {
+            if value is NSNull { return nil }
+            if let d = value as? [String: Any], d.isEmpty { return nil }
+            return value
+        }
+        var d = tree as? [String: Any] ?? [:]
+        d[key] = set(d[key], path.dropFirst(), value)
+        return d.isEmpty ? nil : d
+    }
+}

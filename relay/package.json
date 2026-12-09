@@ -1,0 +1,22 @@
+{
+  "name": "lulupet-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "噜噜中转: a Firebase-compatible relay for LuluPet pairs (Node + SQLite, or Cloudflare Workers + Durable Objects).",
+  "type": "module",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning node/server.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.mjs\"",
+    "test:clients": "cd .. && LULU_BACKEND=relay node --disable-warning=ExperimentalWarning --test web/tests/net.channel.test.mjs web/tests/net.firebase.test.mjs web/tests/net.v2.test.mjs web/tests/windows-overrides.test.mjs",
+    "test:worker": "node --test worker/test/*.test.mjs",
+    "vectors": "node scripts/make-vectors.mjs",
+    "check:swift": "swift spec/check_vectors.swift spec/e2e-vectors.json"
+  },
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  }
+}

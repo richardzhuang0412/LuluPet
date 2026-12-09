@@ -94,6 +94,20 @@ public final class PairChannel {
     nonisolated static let streamIdleTimeout: TimeInterval = 90
 
     private let client: FirebaseClient
+    /// Hosted relay: the pair's room on 噜噜中转 (every write sealed, every read opened; presence via its stream).
+    public var isHosted: Bool { client.isHosted }
+    /// Hosted relay: envelopes that did not open and were dropped (never delivered, never crash).
+    public var droppedEnvelopes: Int { client.droppedEnvelopes.total }
+    /// Hosted relay (DESIGN §3.2): the presence stream replaces the two presence polls while it is up.
+    private var presenceStreamTask: Task<Void, Never>?
+    private var presenceTree: [String: Any] = [:]
+    /// A snapshot of `presence` arrived on the current stream connection (else the loop polls as before).
+    public private(set) var presenceStreamLive = false
+    private var lastPresenceActivity = Date()
+    /// Hosted relay (DESIGN §1.4): device activity is only written while my seat has a push subscription.
+    private var hostedPushSeen: Bool?
+    private var hostedPushCheckedAt: TimeInterval?
+    static let hostedPushCheckInterval: TimeInterval = 600
     private var lastPartnerCharacter: PetCharacter?
     private var lastPartnerCharacterTs: Int64 = 0
     private var lastReportedIdentity: PartnerIdentity?
@@ -131,7 +145,7 @@ public final class PairChannel {
 
     public convenience init(config: AppConfig, store: ConfigStore, history: HistoryStore? = nil) {
         self.init(config: config, store: store,
-                  client: FirebaseClient(databaseURL: config.databaseURL, pairCode: config.pairCode),
+                  client: FirebaseClient.forConfig(config, defaults: store.defaults),   // hosted relay or own Firebase
                   history: history)
     }
 
@@ -242,6 +256,7 @@ public final class PairChannel {
         seatMonitor = SeatClashMonitor(interval: seatCheckInterval)
         readThrottle = SharedReadThrottle(interval: readWriteInterval)
         tasks = [Task { [weak self] in await self?.streamLoop() }]
+        if isHosted { presenceStreamTask = Task { [weak self] in await self?.presenceStreamLoop() } }
         presenceTask = Task { [weak self] in await self?.presenceLoop() }
         flush()
     }
@@ -255,6 +270,10 @@ public final class PairChannel {
         tasks = []
         presenceTask?.cancel()
         presenceTask = nil
+        presenceStreamTask?.cancel()
+        presenceStreamTask = nil
+        presenceStreamLive = false
+        presenceTree = [:]
         cursorWriteTask?.cancel()
         cursorWriteTask = nil
         flushTask?.cancel()
@@ -502,7 +521,10 @@ public final class PairChannel {
             // iterations that send a heartbeat: just before my PUT the seat still holds whoever wrote last since my
             // previous PUT (the other machine, if there is one), while between two of my PUTs it would be my own write.
             if signedOff { return }   // prelaunch-A
-            if identity != nil, due.heartbeat, seatMonitor.isDue(now: now()) {
+            if identity != nil, due.heartbeat, seatMonitor.isDue(now: now()), presenceStreamLive {
+                // Hosted: the stream's copy of my seat is whatever was written to it last (same as a read just before my PUT).
+                applyMySeat(streamPresence(role), at: now())
+            } else if identity != nil, due.heartbeat, seatMonitor.isDue(now: now()) {
                 do {
                     let mine = try await client.presence(role)   // nil = never written: a (negative) read, not a failure
                     if !Task.isCancelled { applyMySeat(mine, at: now()) }
@@ -513,10 +535,13 @@ public final class PairChannel {
             async let beat: Void = Self.heartbeat(client, role: role, dnd: dnd, focus: focus, identity: identity, app: app, place: place, look: look, if: due.heartbeat)
             // v0.19: the activity record rides on the heartbeat (no timer of its own); best effort, a failure is retried
             // at the next heartbeat because the throttle only remembers successful writes.
-            let device = due.heartbeat ? activityDevice : nil
+            let device = due.heartbeat ? await activityDeviceAllowed(now: now()) : nil
             let activity = device == nil ? nil : idleSeconds.flatMap { deviceThrottle.due(nowMs: nowMs(), idleSeconds: $0()) }
             async let wrote: Bool = Self.putActivity(client, role: role, device: device, record: activity)
-            if due.poll {
+            if due.poll, presenceStreamLive {
+                // Hosted: no GET; the stream keeps TA's node current, this only re-checks the 75 s online window.
+                apply(streamPresence(role.partner))
+            } else if due.poll {
                 do {
                     // v0.8: the whole presence object (lastSeen + the partner's 勿扰); nil = never seen → offline.
                     let info = try await client.presence(role.partner)
@@ -530,6 +555,76 @@ public final class PairChannel {
             let wait = schedule.delay(now: now())
             try? await Task.sleep(for: .seconds(wait), tolerance: .seconds(Presence.tolerance(for: wait)))
         }
+    }
+
+    /// `activityDevice`, plus (hosted relay) only while my seat has a push subscription, checked every 10 minutes.
+    private func activityDeviceAllowed(now: TimeInterval) async -> String? {
+        guard let device = activityDevice else { return nil }
+        guard isHosted else { return device }
+        if hostedPushCheckedAt.map({ now - $0 >= Self.hostedPushCheckInterval }) ?? true {
+            hostedPushCheckedAt = now
+            if let has = try? await client.hasPushSubscriptions(config.role) { hostedPushSeen = has }
+        }
+        return hostedPushSeen == true ? device : nil
+    }
+
+    // MARK: Presence stream (hosted relay, DESIGN §3.2)
+
+    /// One seat's presence as the stream last showed it (opened).
+    private func streamPresence(_ seat: Role) -> PresenceInfo? {
+        presenceTree[seat.rawValue].flatMap { client.presenceInfo(seat, value: $0) }
+    }
+
+    private func presenceStreamLoop() async {
+        var backoff: TimeInterval = 1
+        while !Task.isCancelled {
+            let began = Date()
+            await presenceStreamOnce()
+            if Task.isCancelled { return }
+            presenceStreamLive = false   // the presence loop polls again until the next snapshot
+            backoff = StreamBackoff.afterConnection(current: backoff, livedFor: Date().timeIntervalSince(began))
+            try? await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
+            backoff = min(backoff * 2, Self.maxBackoff)
+        }
+    }
+
+    private func presenceStreamOnce() async {
+        let stream = client.presenceStream()
+        lastPresenceActivity = Date()
+        try? await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for try await ev in stream { await self.handlePresence(ev) }
+                throw StreamEnd.closed
+            }
+            group.addTask {
+                while let wait = StreamWatchdog.sleep(idle: await self.presenceIdleSeconds(), timeout: Self.streamIdleTimeout) {
+                    try await Task.sleep(for: .seconds(wait), tolerance: .seconds(Presence.tolerance(for: wait)))
+                }
+                throw StreamEnd.idle
+            }
+            defer { group.cancelAll() }
+            try await group.next()
+        }
+    }
+
+    private func presenceIdleSeconds() -> TimeInterval { Date().timeIntervalSince(lastPresenceActivity) }
+
+    private func handlePresence(_ ev: SSEEvent) {
+        guard !stopped else { return }
+        lastPresenceActivity = Date()
+        guard SSETree.apply(ev, to: &presenceTree) else { return }
+        presenceStreamLive = true
+        apply(streamPresence(config.role.partner))
+        if identity != nil { mySeatPresence = streamPresence(config.role) }
+    }
+
+    /// Hosted relay: 「删除我们在中转上的数据」. Stops this channel first (no heartbeat may recreate the room), then
+    /// deletes the pair's whole node on the relay. Throws when the relay could not be reached (nothing changed there).
+    public func deleteHostedData() async throws {
+        guard isHosted else { return }
+        signedOff = true
+        stop()
+        try await client.deletePair()
     }
 
     private nonisolated static func putActivity(_ client: FirebaseClient, role: Role, device: String?, record: DeviceActivityRecord?) async -> Bool {
@@ -621,7 +716,7 @@ public final class PairChannel {
         let signOffLook = look.map { PresenceLook(outfit: $0.outfit) }   // the pose is not on TA's desk any more
         let cursor: Int64? = readThrottle.needsWrite(local: store.lastReadTs) ? store.lastReadTs : nil
         // v0.19: a final activity record (`at` = now, `activeAt` = the real last input, not bumped).
-        let device = activityDevice
+        let device = isHosted && hostedPushSeen != true ? nil : activityDevice
         let activity = device == nil ? nil : deviceThrottle.signOff(nowMs: nowMs(), idleSeconds: idleSeconds?())
         if let activity { deviceThrottle.written(activity) }
         signedOff = true   // prelaunch-A: nothing may heartbeat over the sign-off

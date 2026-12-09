@@ -20,6 +20,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const updateCheck = require("./update-check");
 
 // ---- 命令行参数解析（同时支持 --key=value 与 --key value，兼容 Electron/Chromium 参数规范） ----
 function parseArgs(argv) {
@@ -39,6 +40,7 @@ function parseArgs(argv) {
     else if (key === "--demo-mode") { out.demoMode = readVal(i, eqVal) || null; consumeNext(); }
     else if (key === "--offset-x") { out.posOffsetX = Number(readVal(i, eqVal)) || 0; consumeNext(); }
     else if (key === "--lulu-debug") { out.debug = true; }
+    else if (key === "--update-check-url") { out.updateCheckUrl = readVal(i, eqVal) || null; consumeNext(); }
   }
   return out;
 }
@@ -53,6 +55,10 @@ const RENDERER_DIR = path.join(__dirname, "renderer");
 const OVERRIDES = JSON.parse(fs.readFileSync(path.join(__dirname, "overrides.json"), "utf8"));
 const ICON_PATH = path.join(WEB_DIR, "icons", "icon-192.png");
 const TRAY_ICON_PATH = path.join(WEB_DIR, "icons", "favicon-32.png");
+
+// 原生对话框（网页的 confirm / alert）的标题用 app 名：不设就是 package.json 的 "lulupet-windows"。
+// userData 下面明确用 setPath 指定，不跟着名字走，所以改名不会搬走数据。
+app.setName("噜噜桌宠");
 
 // 按 profile 隔离 userData，保证双宠本地测试时 localStorage / IndexedDB 互不干扰
 if (cli.profile && cli.profile !== "default") {
@@ -105,6 +111,7 @@ function saveDesktopPrefs(next) {
 }
 
 let desktopPrefs = loadDesktopPrefs();
+let newerVersion = null;   // GitHub 上比本机新的版本（update-check.js），托盘菜单里显示「有新版本」
 let mainWin = null;
 let panelWin = null;
 let tray = null;
@@ -392,11 +399,18 @@ function applyAutoLaunch(enabled) {
     if (process.platform === "win32") {
       const args = app.isPackaged ? [] : [path.resolve(__dirname)];
       if (cli.profile && cli.profile !== "default") args.push(`--profile=${cli.profile}`);
-      app.setLoginItemSettings({
-        openAtLogin: !!enabled,
-        path: process.execPath,
-        args,
-      });
+      // 注册表 Run 里的名字：默认是 AppUserModelID，所以显式给出，每个 profile 一条（不再互相覆盖）。
+      const name = cli.profile && cli.profile !== "default"
+        ? `${APP_USER_MODEL_ID}.${cli.profile.replace(/[^a-zA-Z0-9_-]/g, "_")}`
+        : APP_USER_MODEL_ID;
+      app.setLoginItemSettings({ openAtLogin: !!enabled, path: process.execPath, args, name });
+      // 旧版本没设 AppUserModelID，写的是 Electron 的默认名 "electron.app.Electron"（所有 profile 共用一条）；
+      // 不清掉的话，在这里关了自启也照样开机启动。只删指向本程序 electron.exe 的那条。
+      const LEGACY = "electron.app.Electron";
+      const items = app.getLoginItemSettings({ path: process.execPath }).launchItems || [];
+      if (items.some((it) => it.name === LEGACY)) {
+        app.setLoginItemSettings({ openAtLogin: false, path: process.execPath, name: LEGACY });
+      }
     }
   } catch (err) {
     console.warn("[autoLaunch] 设置失败:", err);
@@ -418,14 +432,20 @@ function fromApp(event) {
   return isAppURL(url) || url === "about:blank" || url === "";
 }
 
+// 通知；「在不在电脑前」（IdleDetector，只在本机算，喝水 / 站立 / 眼药水提醒用）。不给的话网页显示
+// 「被拒绝了。地址栏左边的图标…」，可 Electron 没有地址栏，用户没地方改。
+const ALLOWED_PERMISSIONS = new Set(["notifications", "idle-detection"]);
+
 function hardenSession(ses) {
-  // 只给通知权限，而且只给本应用的页面
+  // 只给上面这几种权限，而且只给本应用的页面
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const from = (details && details.requestingUrl) || (wc && wc.getURL()) || "";
-    callback(permission === "notifications" && isAppURL(from));
+    callback(ALLOWED_PERMISSIONS.has(permission) && isAppURL(from));
   });
+  // requestingOrigin 带结尾的「/」（"http://127.0.0.1:18760/"），按 origin 比较；原来用 === appOrigin() 永远不相等，
+  // Notification.permission 一直是 "denied"，系统通知从来弹不出来（Windows 虚拟机实测）。
   ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
-    permission === "notifications" && requestingOrigin === appOrigin()
+    ALLOWED_PERMISSIONS.has(permission) && isAppURL(requestingOrigin)
   );
 }
 
@@ -580,6 +600,7 @@ function togglePetVisible() {
     mainWin.showInactive();
     applyAlwaysOnTop();
   }
+  sendToRenderer("petVisibility", { hidden: isPetHiddenByTray });
   rebuildTrayMenu();
 }
 
@@ -667,6 +688,7 @@ function rebuildTrayMenu() {
       label: "📖 双人 Firebase 配置教程",
       click: () => openFirebaseGuide(),
     },
+    ...(newerVersion ? [{ label: `⬆️ 有新版本 v${newerVersion} · 去下载`, click: () => shell.openExternal(updateCheck.RELEASE_PAGE) }] : []),
     { type: "separator" },
     {
       label: "退出噜噜桌宠 (Ctrl+Alt+Q)",
@@ -723,24 +745,52 @@ function registerShortcuts() {
   }
 }
 
-// ---- IPC 处理 ----
-ipcMain.on("desktop:getMetaSync", (event) => {
-  let version = "0.21.3";
-  try { version = fs.readFileSync(path.join(ROOT_DIR, "VERSION"), "utf8").trim() || version; } catch {}
-  event.returnValue = {
-    profile: cli.profile,
-    version,
-    demoConfig:
-      cli.demoDb && cli.demoCode && cli.demoSeat
-        ? {
-            databaseURL: cli.demoDb,
-            pairCode: cli.demoCode,
-            seat: cli.demoSeat,
-            mode: cli.demoMode || "couple",
-            posOffsetX: cli.posOffsetX || 0,
-          }
-        : null,
+// ---- 演示配对（--demo-db / --demo-code / --demo-seat，「本地双宠体验.bat」用） ----
+// 和 web/js/core/config.js、paircode.js、e2e.js（parseHostedCode）、hosted.js（validRelayURL）同样的规则。不合格的参数不写进去：
+// 网页会认为「还没设置」，而且每次重新加载都被同一份坏配置盖掉，用户在「连接」页填的东西就永远存不下来（Windows 虚拟机实测）。
+// --demo-code 以 R1 开头 = 噜噜中转配对：--demo-db 是中转地址（本地 relay/node/server.mjs --mode hosted，或别的 https 源），
+// 网页里写成托管配置 + 开发用中转地址（desktop-early.js）；否则是自己的 Firebase，24 位配对码。
+const PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const PAIR_CODE_RE = new RegExp(`^[${PAIR_ALPHABET}]{24}$`);
+const DB_URL_RE = /^(https:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.firebaseio\.com|https:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.firebasedatabase\.app|http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5})$/;
+const RELAY_URL_RE = /^(http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}|https:\/\/[a-z0-9.-]+(?::\d{1,5})?)$/;
+
+function demoConfigFromArgs() {
+  if (!(cli.demoDb && cli.demoCode && cli.demoSeat)) return { config: null, problems: [] };
+  const databaseURL = String(cli.demoDb).trim().replace(/\/+$/, "").toLowerCase();
+  const raw = String(cli.demoCode).toUpperCase().replace(/\s+/g, "");
+  const hosted = raw.replace(/-/g, "").startsWith("R1");
+  const pairCode = hosted ? raw.replace(/-/g, "") : raw;
+  const problems = [];
+  if (hosted) {
+    if (!RELAY_URL_RE.test(databaseURL)) problems.push(`--demo-db 不是可用的中转地址（http://127.0.0.1:<端口> 或 https://…）：${cli.demoDb}`);
+    if (!PAIR_CODE_RE.test(pairCode.slice(2))) problems.push(`--demo-code 不是噜噜中转配对码（R1- 开头，后面 24 位字母和数字，不含 0 / O / 1 / I）：${cli.demoCode}`);
+  } else {
+    if (!DB_URL_RE.test(databaseURL)) problems.push(`--demo-db 不是可用的数据库地址：${cli.demoDb}`);
+    if (!PAIR_CODE_RE.test(pairCode)) problems.push(`--demo-code 不是 24 位配对码（只能用字母和数字，不含 0 / O / 1 / I）：${cli.demoCode}`);
+  }
+  if (cli.demoSeat !== "lulu" && cli.demoSeat !== "lumei") problems.push(`--demo-seat 只能是 lulu 或 lumei：${cli.demoSeat}`);
+  if (problems.length) return { config: null, problems };
+  return {
+    config: { databaseURL, pairCode, seat: cli.demoSeat, mode: cli.demoMode || "couple", posOffsetX: cli.posOffsetX || 0 },
+    problems,
   };
+}
+
+const demo = demoConfigFromArgs();
+// 只交给本次启动的第一次页面加载：网页保存设置后会 location.reload()，那之后要用用户自己存的，不能再被启动参数盖回去。
+let pendingDemoConfig = demo.config;
+
+// ---- IPC 处理 ----
+function appVersion() {
+  try { return fs.readFileSync(path.join(ROOT_DIR, "VERSION"), "utf8").trim() || "0.21.3"; } catch { return "0.21.3"; }
+}
+
+ipcMain.on("desktop:getMetaSync", (event) => {
+  const version = appVersion();
+  const demoConfig = pendingDemoConfig;
+  pendingDemoConfig = null;
+  event.returnValue = { profile: cli.profile, version, demoConfig, petHidden: isPetHiddenByTray };
 });
 
 ipcMain.on("desktop:getPrefsSync", (event) => {
@@ -965,6 +1015,32 @@ ipcMain.on("desktop:openExternal", (event, url) => {
 
 ipcMain.on("desktop:openFirebaseGuide", () => openFirebaseGuide());
 
+// ---- Windows 系统通知需要的「开始」菜单快捷方式 ----
+// Windows 只给「开始」菜单里有快捷方式、且快捷方式带同一个 AppUserModelID 的桌面程序弹通知（toast）；
+// 没有它，网页里的 new Notification() 报告「已显示」，屏幕上和通知中心里却什么都没有（Windows 11 虚拟机实测）。
+// 快捷方式同时就是「开始」菜单里的「噜噜桌宠」入口（启动默认配置，和「启动噜噜桌宠.vbs」一样）。
+const APP_USER_MODEL_ID = "LuluPet.Windows";
+function ensureNotificationShortcut() {
+  if (process.platform !== "win32") return;
+  app.setAppUserModelId(APP_USER_MODEL_ID);
+  try {
+    const lnk = path.join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", "噜噜桌宠.lnk");
+    const want = {
+      target: process.execPath,
+      args: app.isPackaged ? "" : `"${path.resolve(__dirname)}"`,
+      cwd: app.isPackaged ? path.dirname(process.execPath) : path.resolve(__dirname),
+      description: "噜噜桌宠",
+      appUserModelId: APP_USER_MODEL_ID,
+    };
+    let have = null;
+    try { have = shell.readShortcutLink(lnk); } catch {}
+    const same = have && have.target === want.target && (have.args || "") === want.args && have.appUserModelId === want.appUserModelId;
+    if (!same && !shell.writeShortcutLink(lnk, "create", want)) console.warn("[notify] 无法创建开始菜单快捷方式:", lnk);
+  } catch (err) {
+    console.warn("[notify] 开始菜单快捷方式:", err);
+  }
+}
+
 // ---- 应用生命周期 ----
 app.on("second-instance", () => {
   if (mainWin && !mainWin.isDestroyed()) {
@@ -972,11 +1048,14 @@ app.on("second-instance", () => {
     mainWin.show();
     mainWin.focus();
     applyAlwaysOnTop();
+    sendToRenderer("petVisibility", { hidden: false });
+    rebuildTrayMenu();
   }
 });
 
 app.whenReady().then(async () => {
   hardenSession(session.defaultSession);
+  ensureNotificationShortcut();
   try {
     await startStaticServer();
   } catch (err) {
@@ -990,10 +1069,22 @@ app.whenReady().then(async () => {
     app.exit(1);
     return;
   }
+  if (demo.problems.length) {
+    console.error("[demo] 启动参数有误，忽略演示配对：\n" + demo.problems.join("\n"));
+    dialog.showErrorBox("噜噜桌宠：演示配对参数有误", demo.problems.join("\n") + "\n\n这次不使用这些参数，请在「连接」页自己填写。");
+  }
   createMainWindow();
   createTray();
   registerShortcuts();
   startCursorHitPoller();
+  updateCheck.startUpdateCheck({
+    currentVersion: appVersion(),
+    overrideUrl: cli.updateCheckUrl,
+    onUpdate: (v) => { newerVersion = v; rebuildTrayMenu(); },
+    wasNotified: (v) => desktopPrefs.updateNotified === v,
+    markNotified: (v) => { desktopPrefs.updateNotified = v; saveDesktopPrefs(desktopPrefs); },
+    openPage: () => shell.openExternal(updateCheck.RELEASE_PAGE),
+  });
 });
 
 app.on("will-quit", () => {

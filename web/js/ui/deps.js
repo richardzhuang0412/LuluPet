@@ -7,6 +7,8 @@ import * as presence from "../core/presence.js";
 import * as weather from "../core/weather.js";
 import * as paircode from "../core/paircode.js";
 import * as config from "../core/config.js";
+import * as hosted from "../core/hosted.js";
+import * as e2e from "../core/e2e.js";
 import * as away from "../core/away.js";
 import * as policy from "../core/policy.js";
 import * as reminder from "../core/reminder.js";
@@ -119,11 +121,27 @@ export function checkDatabaseURL(s) {
   const v = config.validateDatabaseURL(s);
   return v.ok ? { url: v.url } : { reason: v.reason };
 }
-/** Stored config object → normalized {databaseURL, pairCode, seat} or null. */
+/** The relay address (噜噜中转): hosted.RELAY_URL, or the dev override in localStorage `lulupet.devRelayURL`. */
+export const relayURL = () => hosted.relayURLFrom(globalThis.localStorage);
+
+/** Stored config object → normalized {databaseURL, pairCode, seat} (hosted: + server "hosted", relay URL) or null. */
 export function parseConfig(obj) {
-  const v = config.validateConfig(obj);
+  const v = config.validateConfig(obj, { relayURL });
   return v.ok ? v.config : null;
 }
+
+/** 噜噜中转: R1 codes (parse / generate / display), the stored config shape, the partner version gate. */
+export const hostedCode = {
+  parse: (s) => e2e.parseHostedCode(s),
+  generate: () => e2e.generateHostedCode(),
+  format: (secret) => e2e.formatHostedCode(secret),
+  stored: (secret) => e2e.storedHostedCode(secret),
+};
+export const storedConfig = (c) => config.storedConfig(c);
+export const partnerTooOldForRelay = (presence) => hosted.partnerTooOld(presence);
+/** The relay address is still the placeholder (no domain yet): the setup says it is not open. */
+export const relayNotOpen = () => hosted.relayIsPlaceholder(relayURL());
+export { createPairDb } from "../net/pair-db.js";
 export const makeDeviceId = () => config.makeDeviceId(crypto.randomUUID());
 
 /** Away card: parts like ["💬 3", "🧸 2", "💧 叫你喝水"] (stale pokes / replies left out). */

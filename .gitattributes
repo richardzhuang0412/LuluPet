@@ -1,0 +1,4 @@
+# Windows launchers: cmd.exe misparses LF-only batch files with multi-byte (UTF-8) text, so keep their CRLF bytes as committed.
+windows/*.bat -text
+windows/*.vbs -text
+windows/*.ps1 -text

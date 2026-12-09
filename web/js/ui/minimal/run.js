@@ -19,7 +19,7 @@ import { createOutfits } from "../outfits.js";
 import { createHistoryTab } from "../history-tab.js";
 import { createToolsTab } from "../tools-tab.js";
 import { createSettingsTab } from "../settings-tab.js";
-import { createSetup } from "../setup.js";
+import { createSetup, noteHostedPartner } from "../setup.js";
 import { openMenu } from "../menu.js";
 import { openSheet, openTodos, openChangelog, setupTodos, whatsNew, isStandalone } from "../sheets.js";
 import * as notify from "../notify.js";
@@ -71,7 +71,7 @@ export async function runMinimal(config, { version }) {
   const channel = createChannel({ config, store: createStore(), deviceId: deviceId(),
     defaultOutfits: { lulu: outfitOf("lulu"), lumei: outfitOf("lumei") } });
   // which device I'm using → push routing (same hook as the full app in app.js)
-  if (DEV !== "fake" && DEV !== "pip") import("../../net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);
+  if (DEV !== "fake" && DEV !== "pip" && config.server !== "hosted") import("../../net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);
   const log = (line) => console.log("[lulu]", line);
 
   // ---- chime (my own reminders only) ----
@@ -396,6 +396,7 @@ export async function runMinimal(config, { version }) {
   on("partner", ({ presence, online }) => {
     state.partnerKnown = true;
     state.partner = presence || null;
+    noteHostedPartner(config, presence);   // 噜噜中转: TA's Mac too old for the hosted protocol → one toast
     state.online = !!online;
     renderPartner();
   });

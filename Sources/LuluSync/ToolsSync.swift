@@ -5,6 +5,8 @@ import LuluCore
 /// `/pairs/{code}/tools/{seat}/eyedrops`. Only this seat's devices read or write it (TA's app never does). Plain REST,
 /// no stream: settings are read at launch / every 10 min / when the 小工具 tab opens, today's check-ins right before a
 /// reminder is shown. Every call throws on failure; the caller queues the write in `eyedropsPending`.
+/// Hosted relay (DESIGN §2.3): every leaf object (`settings`, `days/{day}/{HHmm}`) is a sealed `{n, c}` bound to its path;
+/// a leaf that does not open reads as absent. Self-hosted: unchanged.
 public final class ToolsSync: Sendable {
     public let client: FirebaseClient
     public let pair: String
@@ -20,6 +22,22 @@ public final class ToolsSync: Sendable {
         self.pair = pair ?? client.pairCode
         self.seat = seat
         self.session = session
+    }
+
+    private var sealer: Sealer? { client.sealer }
+    private func leafPath(_ sub: String) -> String { "tools/\(seat.rawValue)/eyedrops/\(sub)" }
+
+    /// Hosted: the leaf at `sub` sealed; self-hosted: as is.
+    private func sealed(_ sub: String, _ value: Any) throws -> Any {
+        guard let sealer else { return value }
+        return try sealer.sealLeaf(path: leafPath(sub), value: value)
+    }
+
+    /// Hosted: the leaf at `sub` opened (nil when it does not open); self-hosted: as is.
+    private func opened(_ sub: String, _ value: Any?) -> Any? {
+        guard let sealer, let value, !(value is NSNull) else { return value }
+        guard let v = sealer.openLeaf(path: leafPath(sub), value: value) else { client.droppedEnvelopes.add("tools"); return nil }
+        return v
     }
 
     private func url(_ sub: String) throws -> URL {
@@ -43,22 +61,26 @@ public final class ToolsSync: Sendable {
 
     /// nil = never written (or unreadable: decoding is tolerant, a bad node reads as nothing).
     public func getSettings() async throws -> EyeDropsSettings? {
-        EyeDropsSettings(json: Self.json(try await send("GET", "settings")))
+        EyeDropsSettings(json: opened("settings", Self.json(try await send("GET", "settings"))))
     }
 
     /// The whole settings object (last writer wins by `at`, decided by the caller).
     public func putSettings(_ s: EyeDropsSettings) async throws {
-        _ = try await send("PUT", "settings", body: s.json)
+        _ = try await send("PUT", "settings", body: try sealed("settings", s.json))
     }
 
     /// Check-ins of one local day (`yyyy-MM-dd`): `HHmm` → done.
     public func getDay(_ day: String) async throws -> [String: EyeDropsMark] {
-        EyeDrops.decodeDays(json: [day: Self.json(try await send("GET", "days/\(day)", timeout: Self.dayTimeout)) ?? NSNull()])[day] ?? [:]
+        var raw = Self.json(try await send("GET", "days/\(day)", timeout: Self.dayTimeout))
+        if sealer != nil, let slots = raw as? [String: Any] {
+            raw = slots.reduce(into: [String: Any]()) { out, kv in out[kv.key] = opened("days/\(day)/\(kv.key)", kv.value) }
+        }
+        return EyeDrops.decodeDays(json: [day: raw ?? NSNull()])[day] ?? [:]
     }
 
     /// One leaf `days/{day}/{HHmm}` = `{"done", "device"}` (idempotent).
     public func putDone(day: String, slot: String, device: String, done: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) async throws {
-        _ = try await send("PUT", "days/\(day)/\(slot)", body: ["done": done, "device": device] as [String: Any])
+        _ = try await send("PUT", "days/\(day)/\(slot)", body: try sealed("days/\(day)/\(slot)", ["done": done, "device": device] as [String: Any]))
     }
 
     /// Undo: removes the leaf (the caller only deletes check-ins this device wrote).

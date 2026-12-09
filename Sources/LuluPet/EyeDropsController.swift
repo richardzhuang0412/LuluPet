@@ -403,11 +403,11 @@ final class EyeDropsController: NSObject {
             syncState = .solo
             return
         }
-        let key = "\(cfg.normalizedDatabaseURL)|\(cfg.pairCode)|\(cfg.role.rawValue)"
+        let key = "\(cfg.effectiveServer.rawValue)|\(cfg.normalizedDatabaseURL)|\(cfg.pairCode)|\(cfg.role.rawValue)"
         guard key != syncKey else { return }
         let rebuilding = syncKey != nil
         syncKey = key
-        sync = ToolsSync(client: FirebaseClient(databaseURL: cfg.normalizedDatabaseURL, pairCode: cfg.pairCode), seat: cfg.role)
+        sync = ToolsSync(client: FirebaseClient.forConfig(cfg, defaults: store.defaults), seat: cfg.role)   // hosted: sealed leaves
         syncState = .unknown
         nextSettingsFetch = 0
         if rebuilding {   // another pair / seat: the local mirror is rebuilt from that remote (settings: newer `at` wins)

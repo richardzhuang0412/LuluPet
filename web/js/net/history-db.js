@@ -16,7 +16,7 @@
 // "Fetched" counts only what backfill pages covered, so messages put() from the stream never hide a gap.
 
 import { decodeChild, encodePayload } from "../core/message.js";
-import { createFirebase } from "./firebase.js";
+import { createPairDb } from "./pair-db.js";
 
 export const DB_NAME = "lulupet";
 export const DB_VERSION = 1;
@@ -33,8 +33,8 @@ export const backfillQuery = {
 };
 
 /** A fetcher for backfill(): (query) → the raw `messages` children (`{key: value}` or null). */
-export function messagesFetcher({ databaseURL, pairCode }, { fetch, timeoutMs = 20_000 } = {}) {
-  const fb = createFirebase({ databaseURL, pairCode, fetch });
+export function messagesFetcher(config, { fetch, timeoutMs = 20_000 } = {}) {
+  const fb = createPairDb(config, { fetch });   // hosted: pages come back opened (undecryptable ones dropped)
   return (query) => fb.get("messages", { query, timeoutMs });
 }
 

@@ -3,7 +3,17 @@
 
 import { normalize as normalizePairCode, isValid as isValidPairCode } from "./paircode.js";
 
+import { parseHostedCode, storedHostedCode } from "./e2e.js";
+import { RELAY_URL } from "./hosted.js";
+
 export { normalizePairCode, isValidPairCode };
+
+/** What goes into localStorage `lulupet.config` for a normalized config (hosted: no relay address). */
+export function storedConfig(config) {
+  return config?.server === "hosted"
+    ? { server: "hosted", pairCode: config.pairCode, seat: config.seat }
+    : { databaseURL: config.databaseURL, pairCode: config.pairCode, seat: config.seat };
+}
 
 export const STORAGE_PREFIX = "lulupet.";
 /** localStorage keys (without the prefix), §3. */
@@ -39,10 +49,19 @@ export function validateDatabaseURL(s) {
 }
 
 /**
- * Whole config check → {ok: true, config: {databaseURL, pairCode, seat}} (normalized) | {ok: false, reason}.
+ * Whole config check → {ok: true, config} (normalized) | {ok: false, reason}.
+ *   self-hosted: {databaseURL, pairCode, seat}  (stored and returned exactly as before)
+ *   噜噜中转:    stored {server: "hosted", pairCode: "R1…", seat} → {server: "hosted", databaseURL: <relay>, pairCode:
+ *                "R1" + 24 chars, seat}. The relay address is never stored (hosted.js RELAY_URL / dev override).
  */
-export function validateConfig(cfg) {
+export function validateConfig(cfg, { relayURL: relay = () => RELAY_URL } = {}) {
   if (cfg === null || typeof cfg !== "object") return { ok: false, reason: "还没有设置" };
+  if (cfg.server === "hosted") {
+    const secret = parseHostedCode(cfg.pairCode ?? "");
+    if (!secret) return { ok: false, reason: "噜噜中转的配对码应为 R1- 开头，后面 24 位（字母和数字，不含 0 / O / 1 / I）" };
+    if (!SEATS.includes(cfg.seat)) return { ok: false, reason: "请选择座位" };
+    return { ok: true, config: { server: "hosted", databaseURL: relay(), pairCode: storedHostedCode(secret), seat: cfg.seat } };
+  }
   const db = validateDatabaseURL(cfg.databaseURL);
   if (!db.ok) return db;
   const pairCode = normalizePairCode(cfg.pairCode ?? "");

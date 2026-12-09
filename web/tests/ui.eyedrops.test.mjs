@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
-globalThis.document ??= { hidden: false };
+// A whole stub (not just `hidden`): with --test-isolation=none other files share this global, and push.js listens
+// for visibilitychange when it sees a document.
+globalThis.document ??= { hidden: false, visibilityState: "visible", addEventListener() {}, removeEventListener() {} };
 globalThis.location ??= { search: "" };
 
 const { createEyedrops } = await import("../js/ui/eyedrops.js");

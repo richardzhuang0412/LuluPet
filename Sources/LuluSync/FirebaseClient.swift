@@ -10,16 +10,38 @@ public enum FirebaseError: Error, Equatable {
 
 /// Thin wrapper over the Firebase Realtime Database REST API for one pair.
 /// Paths: `/pairs/<code>/messages/<pushId>` and `/pairs/<code>/presence/<role>`.
+///
+/// Hosted relay (design/hosted/DESIGN.md): the same protocol against 噜噜中转, with `databaseURL` = the relay and
+/// `pairCode` = the routing id derived from the `R1-` code. Then `sealer` is set and every message / presence write is
+/// sealed and every read opened (an envelope that does not open is dropped and counted in `droppedEnvelopes`). Read
+/// cursors and device activity stay plain. Without a sealer (self-hosted Firebase) nothing below changes on the wire.
 public final class FirebaseClient: Sendable {
     public let databaseURL: String
     public let pairCode: String
+    /// Hosted relay only (nil = self-hosted Firebase, wire format unchanged).
+    public let sealer: Sealer?
+    /// Hosted relay: envelopes that did not open (tampered, another pair's, a plaintext child, junk), dropped.
+    public let droppedEnvelopes = DropCounter()
     private let session: URLSession
 
-    public init(databaseURL: String, pairCode: String, session: URLSession = .shared) {
+    public init(databaseURL: String, pairCode: String, session: URLSession = .shared, sealer: Sealer? = nil) {
         self.databaseURL = databaseURL
         self.pairCode = pairCode
         self.session = session
+        self.sealer = sealer
     }
+
+    /// The client for a config: its own Firebase (self-hosted), or the hosted relay (`HostedRelay.url`: `--relay-url`,
+    /// the profile's `relayURL` key, the config's, the built-in one) with the routing id and sealer of its `R1-` code.
+    public static func forConfig(_ config: AppConfig, defaults: UserDefaults?, session: URLSession = .shared) -> FirebaseClient {
+        if config.isHosted, let keys = PairKeys(code: config.pairCode) {
+            return FirebaseClient(databaseURL: HostedRelay.url(config: config, defaults: defaults), pairCode: keys.routingId,
+                                  session: session, sealer: Sealer(keys: keys))
+        }
+        return FirebaseClient(databaseURL: config.databaseURL, pairCode: config.pairCode, session: session)
+    }
+
+    public var isHosted: Bool { sealer != nil }
 
     // MARK: URL building
 
@@ -35,6 +57,13 @@ public final class FirebaseClient: Sendable {
         return url
     }
 
+    /// Hosted relay: the pair's whole node, `<relay>/pairs/<routing id>.json` (「删除我们的数据」).
+    public static func pairURL(databaseURL: String, pairCode: String) throws -> URL {
+        let u = try url(databaseURL: databaseURL, pairCode: pairCode, path: "x")
+        guard let root = URL(string: String(u.absoluteString.dropLast("/x.json".count)) + ".json") else { throw FirebaseError.badURL }
+        return root
+    }
+
     /// Streaming URL for messages newer than `ts`: `orderBy="ts"&startAt=<ts+1>` (numbers are unquoted).
     public static func messageStreamURL(databaseURL: String, pairCode: String, since ts: Int64) throws -> URL {
         try url(databaseURL: databaseURL, pairCode: pairCode, path: "messages",
@@ -46,6 +75,13 @@ public final class FirebaseClient: Sendable {
     /// Appends the message; returns the push id the server assigned (`{"name": "-N..."}`), if any.
     @discardableResult
     public func post(_ m: Message) async throws -> String? {
+        if sealer != nil {
+            // Hosted: the envelope is bound to its key, so the client picks the key (an idempotent PUT).
+            var keyed = m
+            if !PushKey.isValid(keyed.id) { keyed.id = PushKey.generate(at: m.ts) }
+            try await put(keyed)
+            return keyed.id
+        }
         var req = URLRequest(url: try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "messages"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -64,32 +100,56 @@ public final class FirebaseClient: Sendable {
         req.httpMethod = "PUT"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = Self.sendTimeout
-        req.httpBody = m.firebasePayload()
+        req.httpBody = try sealer?.sealMessage(m) ?? m.firebasePayload()
         _ = try await data(for: req)
     }
 
     /// Full message history of the pair (plain JSON GET, not a stream), sorted by ts.
     public func allMessages() async throws -> [Message] {
         let req = URLRequest(url: try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "messages"))
-        return FirebaseDecode.messages(fromSnapshot: try await data(for: req))
+        return FirebaseDecode.messages(fromSnapshot: openedMessages(try await data(for: req)))
     }
 
     /// 设置 → 存储: a rough idea of this pair's cloud footprint against the Spark plan's 1 GB. Only the message
     /// count is measured (a `?shallow=true` read of `messages`: keys only, no message bodies are downloaded); the
     /// bytes are an estimate (count × `bytesPerMessageEstimate`) and the UI labels them 估算.
+    /// 噜噜中转 (`hosted`): the relay's own per-pair limits instead (relay/core/limits.js `maxMessages` / `maxPairBytes`).
     public struct CloudStorageStats: Sendable, Equatable {
         public static let sparkQuotaBytes: Int64 = 1_073_741_824   // 1 GiB
         /// A typical message child (key + `{character, from, kind, outfit, text, trip, ts, v}`) is 150–250 bytes.
         public static let bytesPerMessageEstimate: Int64 = 200
+        /// 噜噜中转: 20,000 messages and 10 MB per pair (relay/core/limits.js).
+        public static let relayMaxMessages = 20_000
+        public static let relayMaxBytes: Int64 = 10 * 1024 * 1024
+        /// A sealed envelope (`{from, ts, kind, v, p, n, c}`, ≥ 128 padded bytes as base64) is ~300–400 bytes.
+        public static let hostedBytesPerMessageEstimate: Int64 = 350
         public let messageCount: Int
         public let quotaBytes: Int64
+        public let hosted: Bool
 
-        public var estimatedBytes: Int64 { Int64(messageCount) * Self.bytesPerMessageEstimate }
-        public var usedFraction: Double { quotaBytes > 0 ? min(1, Double(estimatedBytes) / Double(quotaBytes)) : 0 }
+        public var bytesPerMessage: Int64 { hosted ? Self.hostedBytesPerMessageEstimate : Self.bytesPerMessageEstimate }
+        public var estimatedBytes: Int64 { Int64(messageCount) * bytesPerMessage }
+        /// Firebase: estimated bytes of 1 GB. 噜噜中转: whichever of the two relay limits is closer.
+        public var usedFraction: Double {
+            let bytes = quotaBytes > 0 ? Double(estimatedBytes) / Double(quotaBytes) : 0
+            let count = hosted ? Double(messageCount) / Double(Self.relayMaxMessages) : 0
+            return min(1, max(bytes, count))
+        }
 
         public init(messageCount: Int, quotaBytes: Int64 = Self.sparkQuotaBytes) {
             self.messageCount = messageCount
             self.quotaBytes = quotaBytes
+            self.hosted = false
+        }
+
+        public static func hosted(messageCount: Int) -> CloudStorageStats {
+            CloudStorageStats(messageCount: messageCount, quotaBytes: relayMaxBytes, hosted: true)
+        }
+
+        private init(messageCount: Int, quotaBytes: Int64, hosted: Bool) {
+            self.messageCount = messageCount
+            self.quotaBytes = quotaBytes
+            self.hosted = hosted
         }
     }
 
@@ -99,7 +159,8 @@ public final class FirebaseClient: Sendable {
         req.timeoutInterval = Self.sendTimeout
         let body = try await data(for: req)
         let keys = (try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])) as? [String: Any]
-        return CloudStorageStats(messageCount: keys?.count ?? 0)
+        let n = keys?.count ?? 0
+        return sealer == nil ? CloudStorageStats(messageCount: n) : .hosted(messageCount: n)
     }
 
     /// Receipt cleanup (设置 → 存储, owner's decision on PR #3: 「云端清理改成只清回执」).
@@ -144,7 +205,7 @@ public final class FirebaseClient: Sendable {
         var req = URLRequest(url: try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "messages",
                                                query: "orderBy=%22ts%22&endAt=\(cutoffMs - 1)"))
         req.timeoutInterval = Self.sendTimeout
-        let body = try await data(for: req)
+        let body = openedMessages(try await data(for: req))
         let snapshot = ((try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])) as? [String: Any]) ?? [:]
         let keys = Self.receiptKeysToPrune(snapshot, cutoffMs: cutoffMs, luluRead: lulu, lumeiRead: lumei)
         let url = try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "messages")
@@ -174,8 +235,8 @@ public final class FirebaseClient: Sendable {
         req.httpMethod = "PUT"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = Self.presenceTimeout
-        req.httpBody = try JSONSerialization.data(withJSONObject: PresenceInfo.payload(lastSeen: nowMs(), dnd: dnd, focus: focus,
-                                                                                 character: identity?.character, mode: identity?.mode, device: identity?.device, app: app, place: place, look: look))
+        req.httpBody = try presenceBody(role, PresenceInfo.payload(lastSeen: nowMs(), dnd: dnd, focus: focus,
+                                                                   character: identity?.character, mode: identity?.mode, device: identity?.device, app: app, place: place, look: look))
         _ = try await data(for: req)
     }
 
@@ -185,7 +246,7 @@ public final class FirebaseClient: Sendable {
         req.httpMethod = "PUT"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 2
-        req.httpBody = try JSONSerialization.data(withJSONObject: PresenceInfo.payload(lastSeen: 0, dnd: dnd, character: identity?.character, mode: identity?.mode, device: identity?.device, app: app, place: place, look: look))
+        req.httpBody = try presenceBody(role, PresenceInfo.payload(lastSeen: 0, dnd: dnd, character: identity?.character, mode: identity?.mode, device: identity?.device, app: app, place: place, look: look))
         _ = try await data(for: req)
     }
 
@@ -200,7 +261,31 @@ public final class FirebaseClient: Sendable {
     public func presence(_ role: Role) async throws -> PresenceInfo? {
         var req = URLRequest(url: try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "presence/\(role.rawValue)"))
         req.timeoutInterval = Self.presenceTimeout
-        return PresenceInfo.decode(try await data(for: req))
+        let body = try await data(for: req)
+        guard sealer != nil else { return PresenceInfo.decode(body) }
+        return presenceInfo(role, value: (try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])) ?? NSNull())
+    }
+
+    /// The presence PUT body: the plain payload (self-hosted), or `{lastSeen, device, q, n, c}` (hosted).
+    private func presenceBody(_ role: Role, _ payload: [String: Any]) throws -> Data {
+        if let sealer { return try sealer.sealPresence(seat: role, payload: payload, nowMs: nowMs()) }
+        return try JSONSerialization.data(withJSONObject: payload)
+    }
+
+    /// One seat's presence value as read (a GET body or a node of the presence stream); hosted: opened first (an
+    /// envelope that does not open reads as its plain `lastSeen` only and is counted).
+    public func presenceInfo(_ role: Role, value: Any) -> PresenceInfo? {
+        guard !(value is NSNull) else { return nil }
+        var v = value
+        if let sealer {
+            guard let r = sealer.openPresence(seat: role, value: value) else { droppedEnvelopes.add("presence"); return nil }
+            if !r.opened { droppedEnvelopes.add("presence") }
+            v = r.object
+        }
+        guard JSONSerialization.isValidJSONObject(v), let d = try? JSONSerialization.data(withJSONObject: v) else {
+            return (v as? NSNumber).map { PresenceInfo(lastSeen: $0.int64Value) }
+        }
+        return PresenceInfo.decode(d)
     }
 
     /// v0.17: the read cursor shared by my seat's devices (`read/<role>`); nil = never written / unreadable.
@@ -240,13 +325,91 @@ public final class FirebaseClient: Sendable {
     /// backlog; later `put`s are single children. Keep-alive events are yielded too, so callers can
     /// detect a silent connection. Ends with `.cancelled` on `cancel` / `auth_revoked`.
     public func messageStream(since ts: Int64) -> AsyncThrowingStream<SSEEvent, Error> {
+        let databaseURL = databaseURL, pairCode = pairCode
+        var open: (@Sendable (SSEEvent) -> SSEEvent)?
+        if sealer != nil { open = { [self] (ev: SSEEvent) -> SSEEvent in self.openedMessageEvent(ev) } }
+        return eventStream(open: open) {
+            try Self.messageStreamURL(databaseURL: databaseURL, pairCode: pairCode, since: ts)
+        }
+    }
+
+    /// Hosted relay (DESIGN §3.2): one stream of the whole `presence` node (both seats) instead of polling it. Events
+    /// are raw (envelopes); `presenceInfo(_:value:)` opens a seat's node.
+    public func presenceStream() -> AsyncThrowingStream<SSEEvent, Error> {
+        let databaseURL = databaseURL, pairCode = pairCode
+        return eventStream(open: nil) { try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "presence") }
+    }
+
+    /// Hosted relay: 「删除我们在中转上的数据」 = `DELETE /pairs/<routing id>.json` (messages, presence, read cursors,
+    /// devices, push subscriptions, tools: everything of the pair; the relay closes its streams).
+    public func deletePair() async throws {
+        var req = URLRequest(url: try Self.pairURL(databaseURL: databaseURL, pairCode: pairCode))
+        req.httpMethod = "DELETE"
+        req.timeoutInterval = Self.sendTimeout
+        _ = try await data(for: req)
+    }
+
+    /// Hosted relay: whether my seat has any web-push subscription (`push/<seat>`, keys only). Device activity is only
+    /// written when it does (DESIGN §1.4).
+    public func hasPushSubscriptions(_ role: Role) async throws -> Bool {
+        var req = URLRequest(url: try Self.url(databaseURL: databaseURL, pairCode: pairCode, path: "push/\(role.rawValue)", query: "shallow=true"))
+        req.timeoutInterval = Self.presenceTimeout
+        let body = try await data(for: req)
+        return !(((try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])) as? [String: Any]) ?? [:]).isEmpty
+    }
+
+    /// Hosted: a `GET messages` body with every child opened (children that do not open are left out and counted).
+    /// Self-hosted: the body unchanged.
+    func openedMessages(_ body: Data) -> Data {
+        guard sealer != nil,
+              let children = (try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])) as? [String: Any],
+              let out = try? JSONSerialization.data(withJSONObject: openChildren(children)) else { return body }
+        return out
+    }
+
+    private func openChildren(_ children: [String: Any]) -> [String: Any] {
+        guard let sealer else { return children }
+        var out: [String: Any] = [:]
+        for (key, value) in children {
+            if let inner = sealer.openMessage(key: key, value: value) { out[key] = inner } else { droppedEnvelopes.add("message") }
+        }
+        return out
+    }
+
+    /// Hosted: a message-stream event with its envelopes opened (`put` / `patch` at "/" or "/<key>"); a lone child that
+    /// does not open becomes a keep-alive (the connection is alive, nothing to deliver).
+    private func openedMessageEvent(_ ev: SSEEvent) -> SSEEvent {
+        guard ev.event == "put" || ev.event == "patch",
+              let obj = (try? JSONSerialization.jsonObject(with: Data(ev.data.utf8))) as? [String: Any],
+              let path = obj["path"] as? String else { return ev }
+        let parts = path.split(separator: "/").map(String.init)
+        let data = obj["data"] ?? NSNull()
+        let opened: Any
+        switch (parts.count, data) {
+        case (0, let d as [String: Any]):
+            opened = openChildren(d)
+        case (1, let d as [String: Any]):
+            guard let inner = sealer?.openMessage(key: parts[0], value: d) else {
+                droppedEnvelopes.add("message")
+                return SSEEvent(event: "keep-alive", data: "null")
+            }
+            opened = inner
+        case (_, is NSNull):
+            return ev
+        default:
+            droppedEnvelopes.add("message")   // a nested field write: never ours
+            return SSEEvent(event: "keep-alive", data: "null")
+        }
+        guard let out = try? JSONSerialization.data(withJSONObject: ["path": path, "data": opened]) else { return ev }
+        return SSEEvent(event: ev.event, data: String(decoding: out, as: UTF8.self))
+    }
+
+    private func eventStream(open: (@Sendable (SSEEvent) -> SSEEvent)?, url makeURL: @escaping @Sendable () throws -> URL) -> AsyncThrowingStream<SSEEvent, Error> {
         let session = session
-        let databaseURL = databaseURL
-        let pairCode = pairCode
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var req = URLRequest(url: try Self.messageStreamURL(databaseURL: databaseURL, pairCode: pairCode, since: ts))
+                    var req = URLRequest(url: try makeURL())
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     req.timeoutInterval = 120
                     let (bytes, response) = try await session.bytes(for: req)
@@ -256,7 +419,7 @@ public final class FirebaseClient: Sendable {
                     for try await byte in bytes {
                         guard let line = splitter.feed(byte), let ev = parser.feed(line: line) else { continue }
                         if FirebaseDecode.isAuthRevoked(ev) { throw FirebaseError.cancelled }
-                        continuation.yield(ev)
+                        continuation.yield(open?(ev) ?? ev)
                     }
                     continuation.finish()
                 } catch {
@@ -285,4 +448,24 @@ public final class FirebaseClient: Sendable {
         guard let http = response as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else { throw FirebaseError.http(http.statusCode) }
     }
+}
+
+/// Hosted relay: how many envelopes were dropped because they did not open (thread-safe; logged without content).
+public final class DropCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+
+    public init() {}
+
+    public func add(_ what: String) {
+        lock.lock()
+        counts[what, default: 0] += 1
+        let n = counts[what]!
+        lock.unlock()
+        // Only the kind and a count: never the path, key, routing id or envelope.
+        if n <= 3 || n.isMultiple(of: 100) { NSLog("[lulu] hosted: dropped a %@ envelope that does not open (%ld so far)", what, n) }
+    }
+
+    public func count(_ what: String) -> Int { lock.lock(); defer { lock.unlock() }; return counts[what] ?? 0 }
+    public var total: Int { lock.lock(); defer { lock.unlock() }; return counts.values.reduce(0, +) }
 }

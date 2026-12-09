@@ -8,29 +8,47 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var mode: PairMode?
     /// v0.11: which character I draw; nil = the one named like my seat (`role`).
     public var character: PetCharacter?
+    /// Hosted relay: which server (`hosted` / `firebase`); nil = decided by the code (an `R1-` code is hosted, anything
+    /// else is the pair's own Firebase, as in every config written before the relay existed). Not written when nil.
+    public var server: ServerKind?
+    /// Hosted relay: a relay of one's own running in hosted mode (nil = the built-in `HostedRelay.defaultURL`).
+    public var relayURL: String?
 
-    public init(role: Role, pairCode: String, databaseURL: String, mode: PairMode? = nil, character: PetCharacter? = nil) {
+    public init(role: Role, pairCode: String, databaseURL: String, mode: PairMode? = nil, character: PetCharacter? = nil,
+                server: ServerKind? = nil, relayURL: String? = nil) {
         self.role = role
         self.pairCode = pairCode
         self.databaseURL = databaseURL
         self.mode = mode
         self.character = character
+        self.server = server
+        self.relayURL = relayURL
     }
+
+    /// Hosted relay: the server this config talks to.
+    public var effectiveServer: ServerKind {
+        server ?? (HostedCode.looksHosted(pairCode) ? .hosted : .firebase)
+    }
+
+    public var isHosted: Bool { effectiveServer == .hosted }
 
     public var effectiveMode: PairMode { mode ?? .couple }
     public var myCharacter: PetCharacter { character ?? PetCharacter(role) }
 
     // Tolerant decoding: a `mode` / `character` this version doesn't know (written by a newer one) reads as
     // nil instead of making the whole config unreadable. nil values are not written.
-    private enum CodingKeys: String, CodingKey { case role, pairCode, databaseURL, mode, character }
+    // Hosted relay: `databaseURL` may be absent / empty in a hosted config; `server` / `relayURL` are optional new keys.
+    private enum CodingKeys: String, CodingKey { case role, pairCode, databaseURL, mode, character, server, relayURL }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         role = try c.decode(Role.self, forKey: .role)
         pairCode = try c.decode(String.self, forKey: .pairCode)
-        databaseURL = try c.decode(String.self, forKey: .databaseURL)
+        databaseURL = (try? c.decodeIfPresent(String.self, forKey: .databaseURL)) ?? ""
         mode = (try? c.decodeIfPresent(PairMode.self, forKey: .mode)) ?? nil
         character = (try? c.decodeIfPresent(PetCharacter.self, forKey: .character)) ?? nil
+        server = (try? c.decodeIfPresent(ServerKind.self, forKey: .server)) ?? nil
+        relayURL = (try? c.decodeIfPresent(String.self, forKey: .relayURL)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -40,6 +58,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         try c.encode(databaseURL, forKey: .databaseURL)
         try c.encodeIfPresent(mode, forKey: .mode)
         try c.encodeIfPresent(character, forKey: .character)
+        try c.encodeIfPresent(server, forKey: .server)
+        try c.encodeIfPresent(relayURL, forKey: .relayURL)
     }
 
     public var normalizedDatabaseURL: String {
@@ -50,6 +70,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
 
     public var isComplete: Bool {
         if effectiveMode == .solo { return true }   // v0.11: solo needs no code / URL (they are kept for switching back)
+        if isHosted { return HostedCode.isValid(pairCode) }   // hosted relay: the code is all (the relay URL is built in)
         guard PairCode.isValid(pairCode) else { return false }
         let url = normalizedDatabaseURL
         if url.hasPrefix("https://") { return true }

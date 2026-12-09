@@ -2,7 +2,9 @@
 // 通知和活跃检测 · 离线素材 · 待设置 / 更新日志 · 版本. Rendered when shown (cheap; it's text and a few controls).
 
 import { h, setChildren, toast, nameOf } from "./dom.js";
-import { stickerRules } from "./deps.js";
+import { stickerRules, hostedCode } from "./deps.js";
+import { deleteRelayData } from "./setup.js";
+import { seatRowText } from "../core/seat.js";   // Windows swaps seat.js: no Mac on the seat → just 「噜噜座」
 import { stickerList, thumbEl } from "./assets.js";
 import { quickBar } from "./compose.js";
 import { toggle } from "./tools-tab.js";
@@ -20,7 +22,7 @@ export function segmented(label, options, value, onPick) {
     h("button.seg", { type: "button", role: "radio", "aria-checked": String(o.value === value), onclick: () => onPick(o.value) }, o.label)));
 }
 
-export function createSettingsTab({ config, me, seatInfo, editConnection, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, onPrefs, downloadAll, intimate,
+export function createSettingsTab({ config, me, seatInfo, editConnection, leaveRelay = () => {}, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, onPrefs, downloadAll, intimate,
   backdrop, layout, canChooseLayout, setLayout, canChooseBackdrop = () => false, modeSection = () => null, minimal = false }) {
   const el = h("div.settings");
   let visible = false;
@@ -31,11 +33,27 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, placeW
   initPush(config);
 
   function connection() {
+    if (config.server === "hosted") {
+      const secret = hostedCode.parse(config.pairCode);
+      const shown = hostedCode.format(secret);
+      const copy = async () => {
+        try { await navigator.clipboard.writeText(shown); toast("配对码复制好啦"); } catch { toast("没复制上，稍后再试"); }
+      };
+      return section("连接",
+        row("服务器", "噜噜中转（加密）"),
+        row("配对码", h("span.mono", shown.slice(0, 7) + " •••• " + shown.slice(-4))),
+        row("座位", `${nameOf(me)}座`),
+        note("消息在这台设备上就加密了，作者的服务器读不到内容；它只知道你们什么时候在线、什么时候发了消息。"),
+        h("div.set-actions",
+          h("button.pill-btn", { type: "button", onclick: editConnection }, "改连接设置…"),
+          h("button.pill-btn", { type: "button", onclick: copy }, "复制配对码"),
+          h("button.pill-btn", { type: "button", onclick: async () => { if (await deleteRelayData(config)) leaveRelay(); } }, "删除我们在中转上的数据")));
+    }
     const host = (() => { try { return new URL(config.databaseURL).host; } catch { return config.databaseURL; } })();
     return section("连接",
       row("数据库", h("span.mono", host)),
       row("配对码", h("span.mono", config.pairCode.slice(0, 4) + " •••• " + config.pairCode.slice(-4))),
-      row("座位", `${nameOf(me)}座（我的 Mac 坐的那边）`),
+      row("座位", seatRowText(nameOf(me))),
       h("div.set-actions", h("button.pill-btn", { type: "button", onclick: editConnection }, "改连接设置…")));
   }
 

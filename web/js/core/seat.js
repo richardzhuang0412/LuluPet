@@ -35,6 +35,16 @@ export function adoptIdentity(presence, seat, defaultOutfits = {}) {
   };
 }
 
+/** The weather card's hint when my seat has no city yet: on the web my city always comes from the seat's Mac. */
+export function cityHint() {
+  return "我的城市跟着家里 Mac 的设置走（🍊 → 设置 → 通用）";
+}
+
+/** Settings → 连接 → 座位 (self-hosted Firebase): on the web my seat is always my Mac's. */
+export function seatRowText(name) {
+  return `${name}座（我的 Mac 坐的那边）`;
+}
+
 /** The web's sign-off is only written when the last writer read on the seat was this browser itself. */
 export function maySignOff(lastReadDevice, myDevice) {
   return lastReadDevice === myDevice;

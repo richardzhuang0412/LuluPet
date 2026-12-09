@@ -5,6 +5,7 @@
 import { h, setChildren } from "./dom.js";
 import { fetchWeather, weatherText } from "./deps.js";
 import { store } from "./store.js";
+import { cityHint } from "../core/seat.js";   // Windows swaps seat.js: no Mac on the seat → 「设置 → 我」
 
 const REFRESH_MS = 30 * 60_000;
 const MAX_CACHE = 4;
@@ -83,7 +84,7 @@ export function createWeatherCard({ onChange } = {}) {
     const list = [];
     if (rows.ta) list.push(row("TA", rows.ta, rows.ta.avatar));
     list.push(row("我", rows.me, rows.me?.avatar ?? "🙂"));
-    if (!validPlace(rows.me?.place)) list.push(h("div.wx-hint", "我的城市跟着家里 Mac 的设置走（🍊 → 设置 → 通用）"));
+    if (!validPlace(rows.me?.place)) list.push(h("div.wx-hint", cityHint()));
     setChildren(el, list);
     onChange?.();
   }

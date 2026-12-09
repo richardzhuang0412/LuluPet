@@ -9,10 +9,12 @@
 #
 # The project id is NOT in the repo (it is part of the database host name): it is read from
 # ~/.config/lulupet/firebase_project (override: $LULUPET_FIREBASE_PROJECT_FILE). `firebase login` is done once by the
-# user. The site is built in a scratch dir: web/ minus tests/, web/version.json = VERSION, and a generated firebase.json
-# with real response headers (CSP, noindex, caching).
+# user. The site is built in a scratch dir (scripts/lib/web_build.sh, shared with deploy_web_public.sh): web/ minus
+# tests / dev files, web/version.json = VERSION, and a generated firebase.json with real response headers (CSP,
+# noindex, caching).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib/web_build.sh
 
 DRY=0; PREVIEW=""
 while [[ $# -gt 0 ]]; do
@@ -31,42 +33,29 @@ PROJECT="$(tr -d '[:space:]' < "$PROJECT_FILE")"
 [[ "$PROJECT" =~ ^[a-z0-9-]{4,40}$ ]] || die "project id in $PROJECT_FILE looks wrong"
 VER="$(tr -d '[:space:]' < VERSION)"
 
-if [[ -d web/tests ]] && command -v node >/dev/null; then
-  echo "==> node --test web/tests"
-  node --test "web/tests/**/*.test.mjs" >/dev/null || die "web tests failed (run: node --test "web/tests/**/*.test.mjs")"
-fi
+web_run_tests || exit 1
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/lulupet-web.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
-mkdir -p "$STAGE/public"
-rsync -a --exclude tests/ --exclude '.DS_Store' --exclude 'js/ui/dev/' web/ "$STAGE/public/"
-printf '{"version": "%s"}\n' "$VER" > "$STAGE/public/version.json"
+web_stage "$STAGE/public" "$VER"
 
-# Same CSP as the <meta> in index.html (the header also covers sw.js / workers).
-CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; worker-src 'self'; connect-src 'self' https://*.firebaseio.com https://*.firebasedatabase.app https://api.open-meteo.com https://geocoding-api.open-meteo.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-python3 - "$STAGE/firebase.json" "$CSP" <<'PY'
+python3 - "$STAGE/firebase.json" "$WEB_CACHE_DEFAULT" "$WEB_CACHE_HASHED" "${WEB_HEADERS[@]}" <<'PY'
 import json, sys
-path, csp = sys.argv[1:]
-common = [
-    {"key": "Content-Security-Policy", "value": csp},
-    {"key": "X-Robots-Tag", "value": "noindex, nofollow"},
-    {"key": "Referrer-Policy", "value": "no-referrer"},
-    {"key": "X-Content-Type-Options", "value": "nosniff"},
-    {"key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=()"},
-]
+path, cache_default, cache_hashed, *kv = sys.argv[1:]
+common = [{"key": k, "value": v} for k, v in zip(kv[::2], kv[1::2])]
 cfg = {"hosting": {
     "public": "public",
     "cleanUrls": False,
     "headers": [
-        {"source": "**", "headers": common + [{"key": "Cache-Control", "value": "no-cache"}]},
-        {"source": "/assets/**", "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}]},
-        {"source": "/assets/manifest.json", "headers": [{"key": "Cache-Control", "value": "no-cache"}]},
+        {"source": "**", "headers": common + [{"key": "Cache-Control", "value": cache_default}]},
+        {"source": "/assets/**", "headers": [{"key": "Cache-Control", "value": cache_hashed}]},
+        {"source": "/assets/manifest.json", "headers": [{"key": "Cache-Control", "value": cache_default}]},
     ],
 }}
 json.dump(cfg, open(path, "w"), indent=1)
 PY
 
-echo "==> 网页版 v$VER：$(find "$STAGE/public" -type f | wc -l | tr -d ' ') 个文件，$(du -sh "$STAGE/public" | cut -f1)"
+web_summary "$STAGE/public" "$VER"
 if (( DRY )); then echo "==> dry run：不部署 / not deploying"; exit 0; fi
 if [[ -n "$PREVIEW" ]]; then
   ( cd "$STAGE" && npx --yes firebase-tools@latest hosting:channel:deploy "$PREVIEW" --expires 30d --project "$PROJECT" --non-interactive 2>&1 | grep -v "npm warn" ) \

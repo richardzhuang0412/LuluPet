@@ -163,6 +163,9 @@
 
 ## 第 9 部分（可选）：部署网页版
 
+不部署也行：作者放的 <https://app.richzlulupet.com> 选「高级：自己的 Firebase」、填你们的数据库地址就能用，只是没有手机 / 后台推送
+（推送的订阅跟着网址走，要配第 8 部分的云函数和你们自己部署的网页版）。想要自己的一份：
+
 网页版（`web/`）放在你们自己的 Firebase 项目的 **Hosting** 上，网址是 `https://<项目 ID>.web.app`，免费方案就能用。管理员在 Mac 上做一次：
 
 1. 把项目 ID 写进本机文件（不会进仓库）：`mkdir -p ~/.config/lulupet && echo <项目 ID> > ~/.config/lulupet/firebase_project`

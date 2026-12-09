@@ -1,0 +1,37 @@
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages/-OdQ7AbCdEfGhIjKlMz1.json
+  {"from":"lulu","kind":"text","text":"今晚吃火锅吗？🍲","ts":1765000000000,"v":1}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages/-OdQ7AbCdEfGhIjKlMz2.json
+  {"character":"lulu","from":"lulu","kind":"text","outfit":"classic","text":"带角色","trip":"deliver","ts":1765000000050,"v":1}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages/-OdQ7AbCdEfGhIjKlMz3.json
+  {"from":"lulu","kind":"sticker","stickerId":"hug","ts":1765000000100,"v":1}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages/-OdQ7AbCdEfGhIjKlMz4.json
+  {"from":"lulu","kind":"poke","ts":1765000000200,"v":1}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages/-OdQ7AbCdEfGhIjKlMz5.json
+  {"from":"lulu","kind":"visit","ts":1765000000300,"v":1}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages/-OdQ7AbCdEfGhIjKlMz6.json
+  {"from":"lulu","kind":"remind","remind":"water","ts":1765000000400,"v":1}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages/-OdQ7AbCdEfGhIjKlMz7.json
+  {"ackOf":"-R","answer":"later","from":"lulu","kind":"remind","remind":"stand.later","ts":1765000000500,"v":1}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages/-OdQ7AbCdEfGhIjKlMz8.json
+  {"from":"lulu","future":"x","kind":"voice","ts":1765000000600,"v":1}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages/-OdQ7AbCdEfGhIjKlMz9.json
+  {"from":"lulu","kind":"text","replyPreview":"在吗","replyTo":"-Q","text":"回你","ts":1765000000900,"v":1}
+POST https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages.json
+  {"from":"lulu","kind":"text","text":"老路径","ts":1765000001000,"v":1}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/presence/lulu.json
+  {"lastSeen":"<now>"}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/presence/lulu.json
+  {"app":"0.22.1","character":"lulu","device":"1E2D3C4B-5A69-4788-9900-AABBCCDDEEFF","dnd":{"mood":"busy","until":0},"focus":{"phase":"focus","until":1765000100000},"lastSeen":"<now>","mode":"couple","outfit":"classic","place":{"country":"中国","latitude":31.23,"longitude":121.47,"name":"上海","timezone":"Asia\/Shanghai"},"pose":"idle"}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/presence/lulu.json
+  {"app":"0.22.1","character":"lulu","device":"D","lastSeen":0,"mode":"couple","outfit":"classic","place":{"country":"中国","latitude":31.23,"longitude":121.47,"name":"上海","timezone":"Asia\/Shanghai"}}
+GET https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/read/lulu.json
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/read/lulu.json
+  {"at":"<now>","device":"D","ts":1765000000700}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/devices/lulu/1E2D3C4B-5A69-4788-9900-AABBCCDDEEFF.json
+  {"activeAt":1765000000800,"at":"<now>","kind":"mac"}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/tools/lulu/eyedrops/settings.json
+  {"at":"<now>","device":"","enabled":false,"notify":false,"times":["08:00","20:00"]}
+PUT https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/tools/lulu/eyedrops/days/2026-12-08/0800.json
+  {"device":"D","done":1765000000000}
+GET https://stub.firebaseio.com/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/messages.json?orderBy=%22ts%22&startAt=1765000000001 [text/event-stream]
+stream events: keep-alive null

@@ -1,0 +1,30 @@
+# 噜噜中转 on Cloudflare Workers + Durable Objects. Copy to wrangler.toml and fill in the placeholders.
+# Never commit the filled-in copy (relay/.gitignore ignores it).
+#
+#   cp wrangler.toml.template wrangler.toml
+#   npx wrangler dev --local          # local only (Miniflare), no account needed
+#   npx wrangler deploy               # needs your own Cloudflare account (Workers Paid for production use)
+
+name = "lulupet-relay"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+# workers.dev is polluted in mainland China: serve only on your own domain.
+workers_dev = false
+# routes = [{ pattern = "<RELAY_HOSTNAME e.g. relay.your-domain.example>", custom_domain = true }]
+
+[vars]
+# hosted = 噜噜中转 (routing ids, sealed envelopes only); compat = today's plaintext clients and pair codes
+RELAY_MODE = "hosted"
+
+[[durable_objects.bindings]]
+name = "PAIRS"
+class_name = "PairRelay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PairRelay"]
+
+[observability]
+enabled = true
+head_sampling_rate = 0.01   # request logs carry the URL, i.e. the routing id: keep sampling low, retention short

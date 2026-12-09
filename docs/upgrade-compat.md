@@ -303,3 +303,41 @@
 - **本地新键 `alwaysOnTopFullscreen`**（Bool，缺省 = 关）：「始终显示在全屏应用上层」。打开时把 `autoHideFullscreen` 写成 false，桌宠 / 气泡 / 面板的窗口层级从 `.floating` 提到 `.statusBar`。老版本忽略这个键（但 `autoHideFullscreen` 已经被改成 false，降级后全屏时不再自动隐藏，可以在设置里再打开）。
 - **云端清理（设置 → 存储）只删回执**：删除的只有 `/pairs/{code}/messages/` 下 `kind: "remind"` 且带非空 `ackOf` 的子节点（「TA 喝啦」「TA 说等会儿」「终于做到了」这类提醒回执），并且要同时满足：`ts` 早于 30 天前；`read/lulu` 和 `read/lumei` 两个共享已读游标**都存在**且都 ≥ 这条的 `ts`。只按服务器返回的 key 删（`PATCH` 置 null），从不删别的路径。文字、表情、爱心、串门、提醒本身、不认识的 kind 一律不删。本机 `history.jsonl` 不受影响；网页版 / 新装的电脑从云端拉记录时会少掉这些回执行。这是第 2 节第 5 条（「不删远端数据」只针对迁移）之外唯一一处删除远端消息的地方，必须由用户点按钮并确认。
 - **本地清理（设置 → 存储）**：「清理 90 天前记录」会**重写** `history.jsonl`（第 2 节第 4 条「只追加」的唯一例外，用户确认后才做），被删的 id 记进同目录的 `pruned.json`（`{"ids": [...]}`，0600），之后从云端回填时跳过这些 id，所以不会再回来。坏文件 = 空。老版本不看这个文件（降级后回填会把云端还有的那部分补回来，不丢数据）。
+
+## 23. 噜噜中转 + 端到端加密（v0.23，design/hosted/DESIGN.md）
+
+托管配对是**新配对**，不改任何已有配对：自己的 Firebase 上的线上格式一个字节不变（Mac：`Sources/LuluCoreTests/SelfHostedWire.golden` 是在加中转之前的提交 2dd6d0e 上录下来的全部写请求，`LuluCoreTests` 每次比对；网页：`web/tests/net.selfhosted-wire.test.mjs` 逐个请求比对，另外用 v0.22.1 的 `web/` 跑同一段固定时钟的会话，35 个请求逐字节相同）。现有用户不迁移、不弹窗。
+
+### 两端共同的约定
+
+- **中转地址**：`https://relay.richzlulupet.com`（作者在 Cloudflare 上的中转，只跑 hosted 模式）。Mac = `HostedRelay.defaultURL`，网页 / Windows = `web/js/core/hosted.js` 的 `RELAY_URL`（要换的话改这一处 + `web/index.html` 和 `scripts/lib/web_build.sh` 里的 CSP，后者给 deploy_web.sh 和 deploy_web_public.sh 共用）。
+- **冻结的东西（改了就和已经配好的人对不上）**：前缀 `R1`、字符表、salt `lulupet-hosted-v1`、info `lulupet/route/v1` / `lulupet/e2e/v1`、AAD 格式 `"lulupet/e2e/v1\n" + 路由 id + "\n" + 路径 + "\n" + canonical(外层)`、补齐桶 128 / 256 / 512 / 1024 / 2048 / 4096、信封外层 `{from, ts, kind: "sealed", v: 2, p, n, c}`。要改只能出 `R2-` / `v: 3` 并保留读老格式。向量：`relay/spec/e2e-vectors.json`（WebCrypto 生成）、`relay/spec/vectors-swift-extra.json`（CryptoKit 生成：提醒 / 回话 / 爱心 / 带 `q` 和 Mac 设备 id 的 presence / 眼药水打卡叶子）、`relay/spec/vectors-web-extra.json`（网页生成：`p` = `r` / `a` / `0`、presence `q` 和拆分、tools 叶子）。三份在 Mac（`LuluCoreTests`）、网页（`node --test`）和中转（`relay/spec/e2e.mjs`）都要逐字节通过。
+- **线上格式**（路径 `/pairs/<路由 id>/…`）：
+  - `messages/<key>` = `{from, ts, kind: "sealed", v: 2, p, n, c}`。内层就是自托管时的那个消息 JSON，解开后交给原来的解码器，第 2 节的规则（未知字段进 `extra` 等）照旧。
+  - `p`（推送提示）**两端总是写**，算法同 `functions/src/rules.js` 的 `messagePush`：文字（非空）/ 表情 / 戳 / 串门 = `m`，新提醒（没有 `ackOf`）= `r`，对提醒的回话（`decodeReply` / `RemindReply.decode` 认得）= `a`，其余 = `0`。
+  - `presence/<座位>` = `{lastSeen, device?, q?, n, c}`。内层 = 心跳对象去掉 `lastSeen` / `device`（内层不重复这两个）。`q`：明文 presence 里有 `dnd` → 它的 `until`（0 = 直到手动关）；有 `focus` → 它的 `until`；两个都有取较晚的，有 0 就是 0；都没有就不写 `q`。`q` 只是给中转的提示（P2 推送静音用），一个已经过去的时间和没有 `q` 一样（Mac 不写已经过期的勿扰 / 专注，网页照抄 body，两种都对）。
+  - `tools/<座位>/…` 每个写入的叶子 = `{n, c}`，绑定到自己的路径。
+  - `read/<座位>`、`devices/<座位>/<id>`、`push/<座位>` 明文、格式不变。
+  - 读：解不开的信封一律丢掉并计数（日志只写种类和个数），不推进已读、不抛给界面；presence 解不开 = 只有 `lastSeen` / `device`。
+- **presence 流**：托管配对每台设备多开一条 SSE `GET presence.json`，流连着的时候不再轮询自己和 TA 的座位（断了就回到轮询）；心跳 PUT 照旧 20 秒。所以一台设备在中转上同时开 **2 条流**（消息 + presence），中转 `maxStreams` = 20 / 配对。
+- **推送**：中转还**不发**推送（DESIGN §2.4，P2）。托管配对里网页不显示推送设置、不写 `push/{座位}` 和 `devices/{座位}`；Mac 只有在这个座位有推送订阅（`push/<座位>` 非空，每 10 分钟查一次）时才写设备活跃记录，所以现在实际上不写。
+- **版本门槛**：`HOSTED_MIN_APP` / `HostedRelay.minimumAppVersion` = `"0.23.0"`（第一个支持中转的版本）。TA 解开的 presence 里 `app` 比它旧 → 提示「TA 需要升级…才能继续用噜噜中转」。网页 / Windows 自己不写 `app`，所以不会被判成太旧。
+- **「删除我们在中转上的数据」**：`DELETE /pairs/<路由 id>.json`（整个房间）。这是第 2 节第 5 条、第 22 节之外删除远端数据的地方，必须用户点按钮并确认。
+
+### Mac
+
+- **配置（`config` JSON）新可选键**：`server`（`"hosted"` / `"firebase"`；缺省 = 配对码以 `R1` 开头就是中转，否则是 Firebase——所以老配置原样就是 Firebase，保存时也不会多出这个键）、`relayURL`（自己跑 hosted 模式中转的人用；缺省 = 内置地址）。托管配置的 `databaseURL` 是 `""`（为了降级时老版本还能解码，照样写出来）；解码时 `databaseURL` 缺失 = `""`，不认识的 `server` = 缺省。
+- **降级**：老版本读托管配置 → `R1-` 码不是 24 位合法码 → 配置不完整 → 打开设置 / 欢迎窗；聊天记录不受影响。老版本拿到 `R1-` 码也填不进去（含 `1` 和 `-`）。
+- **隐藏的本地开关**：启动参数 `--relay-url <url>` 和这个 profile 的偏好键 `relayURL`（String）覆盖内置中转地址（只接受 https，或 `http://127.0.0.1` / `localhost`）。优先级：参数 > 偏好键 > 配置里的 `relayURL` > 内置。
+- **设备 id**：presence 的 `device` 只有是短 token（ASCII 字母数字和 `.:_-`，≤ 64）时放外层，否则留在密文里。
+- **删除数据之后**：本机删掉 `config` 和 `lastReadTs`、重新启动到欢迎窗；`history.jsonl` 默认保留，用户在确认框里勾了才清空。
+- **版本提示**：菜单和桌宠旁边，按钮就是「叫 TA 升级」。
+
+### 网页版 / Windows
+
+- **配置**：`localStorage["lulupet.config"]` 多了一种形状 `{server: "hosted", pairCode: "R1<24 位>", seat}`（不存地址）。自托管配置 `{databaseURL, pairCode, seat}` 一个字节不变；没有 `server` 键 = 自托管。老版本网页 / Windows 读到托管配置时校验不过（没有数据库地址、配对码不是 24 位）→ 当作「还没设置」，回到连接页，不会连到一半出错。
+- **开发 / 测试地址**：`localStorage["lulupet.devRelayURL"]`（只认 `http://127.0.0.1:<端口>` / `localhost` 或别的 https 源），从不读网址参数。
+- **加密层**在 `web/js/net/pair-db.js`，自托管时它就是原来的 `createFirebase()`。解不开的消息计入 `channel.undecryptable`。
+- **Windows**：`windows/renderer/desktop-seat.js` 的身份规则不变：`device` 是明文外层字段，规则 1（presence 是 Mac 写的）照样成立；读设备表走 pair-db（中转上一般没有，结果就是「还不知道」→ 先照抄）。导出接口没变，`windows/overrides.json` 不用改。`desktop-early.js`：`--demo-code=R1-…` 时写托管配置，并把 `--demo-db` 当本地中转地址写进 `lulupet.devRelayURL`。
+- **版本提示**：选座位时一行红字、连上以后提示一次。
+- **删除数据之后**：这个标签页先停掉同步（不再心跳、关页面时也不写下线），再删掉 `lulupet.config`、回到连接页（要重新配对）——否则它会马上把自己的 presence 写回刚清空的房间。本机的聊天记录（IndexedDB）不动。

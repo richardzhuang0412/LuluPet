@@ -16,7 +16,9 @@ import {
 } from "../core/presence.js";
 import { seatYield, isWebDevice, adoptIdentity } from "../core/seat.js";
 import { ReadCursor } from "../core/cursor.js";
-import { createFirebase, MessageFeed, SEND_TIMEOUT_MS, PRESENCE_TIMEOUT_MS } from "./firebase.js";
+import { MessageFeed, SEND_TIMEOUT_MS, PRESENCE_TIMEOUT_MS } from "./firebase.js";
+import { createPairDb, isHostedConfig } from "./pair-db.js";
+import { PresenceStream } from "./presence-stream.js";
 import { createScheduler } from "./scheduler.js";
 
 export const LOCK_NAME = "lulupet-channel";
@@ -49,7 +51,8 @@ export class Channel extends EventTarget {
    * @param {{databaseURL: string, pairCode: string, seat: "lulu"|"lumei"}} o.config
    * @param {{get(k), set(k, v), remove(k)}} o.store   values are JSON (see store.js)
    * @param {string} o.deviceId   "web-<uuid>"
-   * Optional (tests): fetch, EventSource, scheduler, timing {…, feed: {…}}, lock (false = no Web Lock),
+   * config.server === "hosted" (噜噜中转): pairCode = "R1…", databaseURL = the relay; reads / writes go through pair-db.js.
+   * Optional (tests): fetch, EventSource, scheduler, timing {…, feed: {…}, presence: {…}}, lock (false = no Web Lock),
    * lockName, lifecycle (false = no pagehide / visibility listeners), isHidden, now.
    * defaultOutfits {lulu?, lumei?}: the outfit published while no Mac has written my seat (§4.3).
    */
@@ -64,13 +67,16 @@ export class Channel extends EventTarget {
     this.partnerSeat = otherSeat(config.seat);
     this.t = { ...CHANNEL_TIMING, ...timing };
     this.feedTiming = timing.feed ?? {};
+    this.presenceTiming = timing.presence ?? {};
     this.useLock = lock;
     this.lockName = lockName;
     this.lifecycle = lifecycle ?? (typeof window !== "undefined" && typeof document !== "undefined");
     this.isHidden = isHidden;
     this.clock = now ?? (() => Date.now());
     this.givenScheduler = scheduler ?? null;
-    this.fb = createFirebase({ databaseURL: config.databaseURL, pairCode: config.pairCode, fetch, EventSource });
+    // 噜噜中转 pairs: same paths on the relay, sealed / opened by pair-db.js; self-hosted: plain createFirebase().
+    this.hosted = isHostedConfig(config);
+    this.fb = createPairDb(config, { fetch, EventSource });
 
     this.session = null;       // token of the running start(); async continuations of an older one are dropped
     this.active = false;       // started and owning the lock
@@ -170,6 +176,17 @@ export class Channel extends EventTarget {
     this.active = true;
     this.setState("connecting");
 
+    // Hosted (DESIGN §3.2): both seats' presence come from one stream; the GETs in the ticks are only the fallback.
+    if (this.hosted) {
+      this.presenceStream = new PresenceStream({
+        fb: this.fb, sched: this.sched, timing: this.presenceTiming,
+        onSeat: (seat, raw) => {
+          if (s === this.session && seat === this.partnerSeat) this.partnerRead(decodePresence(raw) ?? null);
+        },
+      });
+      this.presenceStream.start();
+    }
+
     // prelaunch-A: a cursor poisoned by a far-future value must not stall the stream.
     if (isFuture(this.lastReadTs, this.clock())) this.setLastRead(this.clock());
     await Promise.all([this.loadSharedCursor(s), this.seatTick(s, false)]);
@@ -197,6 +214,8 @@ export class Channel extends EventTarget {
     this.active = false;
     this.feed?.stop();
     this.feed = null;
+    this.presenceStream?.stop();
+    this.presenceStream = null;
     for (const h of this.timers) this.sched?.clearTimeout(h);
     this.timers.clear();
     this.cursorTimer = null;
@@ -275,6 +294,15 @@ export class Channel extends EventTarget {
       this.retryTimer = null;
       this.flush();
     }
+  }
+
+  /** Hosted pairs: envelopes that did not open (dropped messages; presence read as lastSeen / device only). */
+  get undecryptable() { return this.fb.stats?.dropped ?? 0; }
+
+  /** The presence of `seat`: from the hosted presence stream while it is live, else a GET. */
+  async readPresence(seat) {
+    if (this.presenceStream?.live) return this.presenceStream.get(seat);
+    return this.fb.get(`presence/${seat}`, { timeoutMs: this.t.presenceTimeoutMs });
   }
 
   get readsWork() { return this._state === "connected" || this._state === "polling"; }
@@ -450,7 +478,7 @@ export class Channel extends EventTarget {
     if (s !== this.session) return;
     let mine, ok = false;
     try {
-      mine = decodePresence(await this.fb.get(`presence/${this.seat}`, { timeoutMs: this.t.presenceTimeoutMs }));
+      mine = decodePresence(await this.readPresence(this.seat));
       ok = true;
     } catch {
       // Network trouble: not a read; keep the last decision.
@@ -567,7 +595,7 @@ export class Channel extends EventTarget {
   async partnerTick(s) {
     if (s !== this.session) return;
     try {
-      const p = decodePresence(await this.fb.get(`presence/${this.partnerSeat}`, { timeoutMs: this.t.presenceTimeoutMs })) ?? null;
+      const p = decodePresence(await this.readPresence(this.partnerSeat)) ?? null;
       if (s !== this.session) return;
       this.partnerRead(p);
     } catch {

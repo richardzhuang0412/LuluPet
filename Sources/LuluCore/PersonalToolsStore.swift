@@ -4,7 +4,7 @@ import Foundation
 /// (`ConfigStore(profile:).defaults`). Keys (docs/upgrade-compat.md): `toolsSettings`, `pomodoroState`,
 /// `waterLog`, `reminder.water`, `reminder.stand`; all JSON, bad / missing data = defaults.
 public final class PersonalToolsStore: @unchecked Sendable {
-    private let defaults: UserDefaults
+    public let defaults: UserDefaults
 
     public init(defaults: UserDefaults) { self.defaults = defaults }
 

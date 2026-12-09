@@ -14,7 +14,7 @@
 // Every call rejects with a FirebaseError (or a TypeError for a bad day / slot); the caller queues the write in
 // `eyedropsPending` and retries. Default timeout 5 s (ToolsSync); pass {timeoutMs: 3000} for the read before a nag.
 
-import { createFirebase } from "./firebase.js";
+import { createPairDb } from "./pair-db.js";
 
 export const TOOLS_TIMEOUT_MS = 5_000;
 
@@ -28,7 +28,7 @@ export function slotLeaf(slot) {
 
 export function createToolsSync({ config, deviceId, fetch, timeoutMs = TOOLS_TIMEOUT_MS, now = () => Date.now() } = {}) {
   if (config?.seat !== "lulu" && config?.seat !== "lumei") throw new Error("config.seat must be lulu or lumei");
-  const fb = createFirebase({ databaseURL: config.databaseURL, pairCode: config.pairCode, fetch });
+  const fb = createPairDb(config, { fetch });   // hosted: every leaf sealed as {n, c} (DESIGN §2.3)
   const base = `tools/${config.seat}/eyedrops`;
   const t = (opts) => ({ timeoutMs: opts?.timeoutMs ?? timeoutMs });
   const day = (d) => {

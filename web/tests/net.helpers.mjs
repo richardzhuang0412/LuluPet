@@ -19,20 +19,30 @@ export function freePort() {
   });
 }
 
-/** Starts the fake; resolves {url, port, stop(), restart()} once it listens. */
+/**
+ * Starts the fake; resolves {url, port, stop(), restart()} once it listens.
+ * `LULU_BACKEND=relay` runs the same suites against the 噜噜中转 prototype (relay/node/server.mjs --mode compat)
+ * instead of tools/fake_firebase.py (`--cors` is implied there; `--reject` is passed on).
+ */
+const RELAY = path.join(ROOT, "relay/node/server.mjs");
 export async function startFake({ port, args = ["--cors"] } = {}) {
   port ??= await freePort();
+  const relay = process.env.LULU_BACKEND === "relay";
+  const [cmd, argv, ready] = relay
+    ? ["node", ["--disable-warning=ExperimentalWarning", RELAY, "--port", String(port), "--mode", "compat", "--any-id",
+      ...args.filter((a) => a === "--reject")], "lulupet relay on"]
+    : ["python3", [FAKE, "--port", String(port), ...args], "fake firebase on"];
   let proc;
   const launch = () => new Promise((resolve, reject) => {
-    proc = spawn("python3", [FAKE, "--port", String(port), ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    proc = spawn(cmd, argv, { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     const timer = setTimeout(() => reject(new Error("fake firebase did not start: " + out)), 5000);
     proc.stdout.on("data", (d) => {
       out += d;
-      if (out.includes("fake firebase on")) { clearTimeout(timer); resolve(); }
+      if (out.includes(ready)) { clearTimeout(timer); resolve(); }
     });
     proc.stderr.on("data", (d) => { out += d; });
-    proc.once("exit", (code) => { clearTimeout(timer); if (!out.includes("fake firebase on")) reject(new Error(`fake exited ${code}: ${out}`)); });
+    proc.once("exit", (code) => { clearTimeout(timer); if (!out.includes(ready)) reject(new Error(`fake exited ${code}: ${out}`)); });
   });
   const stop = () => new Promise((resolve) => {
     if (!proc || proc.exitCode !== null) return resolve();
@@ -46,6 +56,29 @@ export async function startFake({ port, args = ["--cors"] } = {}) {
     stop,
     async restart() { await stop(); await launch(); },
   };
+}
+
+/** The Node relay (relay/node/server.mjs) in hosted mode on a SQLite file in `dir`; restart() keeps port and file. */
+export async function startRelay(dir) {
+  const port = await freePort();
+  const db = path.join(dir, "relay.sqlite");
+  let proc;
+  const launch = () => new Promise((resolve, reject) => {
+    proc = spawn("node", ["--disable-warning=ExperimentalWarning", RELAY, "--port", String(port), "--mode", "hosted", "--db", db],
+      { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    const timer = setTimeout(() => reject(new Error("relay did not start: " + out)), 5000);
+    proc.stdout.on("data", (d) => { out += d; if (out.includes("lulupet relay on")) { clearTimeout(timer); resolve(); } });
+    proc.stderr.on("data", (d) => { out += d; });
+    proc.once("exit", (code) => { clearTimeout(timer); if (!out.includes("lulupet relay on")) reject(new Error(`relay exited ${code}: ${out}`)); });
+  });
+  const stop = () => new Promise((resolve) => {
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return resolve();   // killed already
+    proc.once("exit", () => resolve());
+    proc.kill("SIGKILL");
+  });
+  await launch();
+  return { url: `http://127.0.0.1:${port}`, db, stop, async restart() { await stop(); await launch(); } };
 }
 
 export const testPairCode = () => "TESTWEB" + Math.random().toString(36).slice(2, 12).toUpperCase().padEnd(10, "X");

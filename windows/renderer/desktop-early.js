@@ -41,11 +41,13 @@
   // 若通过「本地双宠体验.bat」启动，自动写入演示配对配置并设置默认起始偏移
   if (api.demoConfig && api.demoConfig.databaseURL && api.demoConfig.pairCode && api.demoConfig.seat) {
     try {
-      const cfg = {
-        databaseURL: api.demoConfig.databaseURL,
-        pairCode: api.demoConfig.pairCode,
-        seat: api.demoConfig.seat,
-      };
+      // --demo-code=R1-… → 噜噜中转配对：--demo-db 是本地中转（relay/node/server.mjs --mode hosted），写进开发用的
+      // lulupet.devRelayURL（只认 http://127.0.0.1 / localhost），配置里不存地址。
+      const hosted = /^R1/i.test(String(api.demoConfig.pairCode).replace(/[\s-]/g, ""));
+      const cfg = hosted
+        ? { server: "hosted", pairCode: api.demoConfig.pairCode, seat: api.demoConfig.seat }
+        : { databaseURL: api.demoConfig.databaseURL, pairCode: api.demoConfig.pairCode, seat: api.demoConfig.seat };
+      if (hosted) localStorage.setItem("lulupet.devRelayURL", api.demoConfig.databaseURL);
       localStorage.setItem("lulupet.config", JSON.stringify(cfg));
       localStorage.setItem("lulupet.minimal", JSON.stringify({ on: false, discreet: false, hideBody: false }));
       if (!localStorage.getItem("lulupet.winIdentity")) {
@@ -71,6 +73,48 @@
     } catch (e) {
       console.warn("[desktop] 写入演示配置失败:", e);
     }
+  }
+
+  // ---- 托盘「隐藏桌宠」= 网页里的「页面看不见」 ----
+  // 窗口开了 backgroundThrottling: false，Chromium 就一直报告页面可见，即使窗口被 hide()。网页靠 document.hidden
+  // 判断宠物在不在屏幕上（桌宠藏起来时才弹系统通知、刷新天气等），所以把托盘隐藏的状态接到这里。
+  let petHiddenByTray = !!api.petHidden;
+  try {
+    const realHidden = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+    const realState = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState");
+    Object.defineProperty(Document.prototype, "hidden", {
+      configurable: true, enumerable: true,
+      get() { return petHiddenByTray || realHidden.get.call(this); },
+    });
+    Object.defineProperty(Document.prototype, "visibilityState", {
+      configurable: true, enumerable: true,
+      get() { return petHiddenByTray ? "hidden" : realState.get.call(this); },
+    });
+  } catch (e) {
+    console.warn("[desktop] 无法接管页面可见性:", e);
+  }
+  function setPetHiddenByTray(hidden) {
+    if (petHiddenByTray === !!hidden) return;
+    petHiddenByTray = !!hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  // ---- 系统通知 ----
+  // 网页用 Service Worker 的 registration.showNotification（带「马上 / 等会儿」按钮）；Electron 不支持 Service Worker 通知，
+  // 调用既不弹出也不返回。换成普通的 Notification（Windows 通知上没有这些按钮）；点通知把藏起来的桌宠叫出来。
+  if (window.ServiceWorkerRegistration && window.Notification) {
+    const shownByTag = new Map();
+    ServiceWorkerRegistration.prototype.showNotification = function showNotification(title, opts = {}) {
+      const tag = opts.tag || undefined;
+      const n = new Notification(title, { body: opts.body, icon: opts.icon, silent: !!opts.silent, tag });
+      if (tag) { shownByTag.get(tag)?.close(); shownByTag.set(tag, n); }
+      n.onclick = () => { if (petHiddenByTray) api.windowControl("hide"); n.close(); };
+      n.onclose = () => { if (tag && shownByTag.get(tag) === n) shownByTag.delete(tag); };
+      return Promise.resolve();
+    };
+    ServiceWorkerRegistration.prototype.getNotifications = function getNotifications(filter = {}) {
+      return Promise.resolve([...shownByTag].filter(([t]) => !filter.tag || t === filter.tag).map(([, n]) => n));
+    };
   }
 
   // ---- 1. 原子批处理 window.resizeTo + window.moveTo ----
@@ -106,7 +150,9 @@
   };
 
   // ---- 2. 主进程原生 DIP 坐标穿透区域同步（零高分屏 DPI 偏移） ----
-  let currentWinMode = "pet";
+  // null：每次页面加载都要把当前形态告诉主进程一次。主进程的模式跨页面重载保留——首次设置保存后页面重载，
+  // 若这里默认 "pet"，就不会再通知主进程，它停在 "setup"：桌宠不穿透、不置顶、出现在任务栏（直到重启）。
+  let currentWinMode = null;
   let pointerPressed = false;
   let lastHitPayloadJson = "";
 
@@ -294,15 +340,25 @@
       const h2 = box.querySelector("h2");
       if (h2) h2.insertAdjacentElement("afterend", guide);
       else box.prepend(guide);
+      // 只在选了「高级：自己的 Firebase」时显示（噜噜中转不用建数据库；没有服务器选项的旧表单照旧显示）
+      const syncGuide = () => {
+        const picked = box.querySelector('input[name="server"]:checked');
+        guide.style.display = picked && picked.value !== "firebase" ? "none" : "";
+      };
+      box.addEventListener("change", syncGuide);
+      syncGuide();
     }
 
     // 修正座位提示语
+    // 自己的 Firebase：问题和说明都提 Mac；噜噜中转：问题已经是「我坐哪一边？」，说明还是「家里有 Mac 的话…」。两种都换成同一句。
     const seatQ = root.querySelector?.(".seat-q");
-    if (seatQ && seatQ.textContent.includes("Mac")) {
-      seatQ.textContent = "你坐哪一边？（噜噜 / 噜妹）";
+    if (seatQ) {
+      if (seatQ.textContent.includes("Mac")) seatQ.textContent = "你坐哪一边？（噜噜 / 噜妹）";
       const hint = seatQ.nextElementSibling;
-      if (hint && hint.classList.contains("muted")) {
-        hint.textContent = "两个人选不同的座位即可（情侣模式一人噜噜、一人噜妹）。如已有 Mac 在用，请选同一边。";
+      const line = "两个人选不同的座位即可（情侣模式一人噜噜、一人噜妹）。如已有 Mac 在用，请选同一边。";
+      // 换过的句子也带「Mac」：只在不一样时写，免得 MutationObserver 一直触发自己
+      if (hint && hint.classList.contains("muted") && hint.textContent.includes("Mac") && hint.textContent !== line) {
+        hint.textContent = line;
       }
     }
   }
@@ -645,6 +701,10 @@
   // 托盘与全局热键动作路由
   api.onAction((payload) => {
     if (!payload) return;
+    if (payload.type === "petVisibility") {
+      setPetHiddenByTray(payload.hidden);
+      return;
+    }
     if (payload.type === "hoverTools") {
       document.body.classList.toggle("win-pet-hover", !!payload.visible);
       return;

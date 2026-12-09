@@ -15,7 +15,16 @@ final class PairingDraft: ObservableObject {
     @Published var character: PetCharacter
     @Published var pairCode: String
     @Published var databaseURL: String
+    /// 噜噜中转: which server. New people start on the relay; an existing config keeps what it has (old configs = Firebase).
+    @Published var server: ServerKind
+    /// 噜噜中转: the `R1-` code (kept apart from the Firebase code, so switching back and forth loses neither).
+    @Published var hostedCode: String
     @Published var copied = false
+    /// Settings shows the code masked (`PairCode.masked`) until the person chooses 「改配对码…」 or generates / pastes one.
+    @Published var editingCode = false
+    /// The pasteboard 复制 / 粘贴 use: `.general`; test instances (`--test-pasteboard NAME`) share a named one instead,
+    /// so a two-instance pairing test never touches the user's clipboard.
+    nonisolated(unsafe) static var pasteboard: NSPasteboard = .general
     /// The friend-mode seat (set by 生成 / 粘贴); couple derives the seat from the character instead.
     @Published private(set) var friendSeat: Role
     private let initial: AppConfig?
@@ -25,12 +34,21 @@ final class PairingDraft: ObservableObject {
         self.initial = initial
         mode = initial?.effectiveMode ?? .couple
         character = initial?.myCharacter ?? PetCharacter(defaultRole)
-        pairCode = initial?.pairCode ?? ""
+        let hosted = initial?.isHosted ?? true
+        server = hosted ? .hosted : .firebase
+        pairCode = hosted ? "" : initial?.pairCode ?? ""
+        hostedCode = hosted ? initial?.pairCode ?? "" : ""
         databaseURL = initial?.databaseURL ?? ""
         friendSeat = initial?.role ?? defaultRole
     }
 
-    var normalizedCode: String { PairCode.normalize(pairCode) }
+    var isHosted: Bool { server == .hosted }
+
+    /// The code as it will be saved: `R1-XXXXXX-…` on the relay (as typed while it is not valid yet), the 24 characters
+    /// on Firebase.
+    var normalizedCode: String {
+        isHosted ? (HostedCode.normalize(hostedCode) ?? PairCode.normalize(hostedCode)) : PairCode.normalize(pairCode)
+    }
 
     /// The seat the config is saved with.
     var seat: Role {
@@ -45,34 +63,53 @@ final class PairingDraft: ObservableObject {
         // An old config (no mode / character) stays exactly as it was while nothing about them changed.
         let storedMode: PairMode? = (initial != nil && mode == .couple && initial?.mode == nil) ? nil : mode
         let storedCharacter: PetCharacter? = (initial != nil && initial?.character == nil && character == PetCharacter(seat)) ? nil : character
+        // 噜噜中转: an old Firebase config stays exactly as it was (no `server` key) while Firebase stays chosen.
+        let storedServer: ServerKind? = isHosted ? .hosted : (initial != nil && initial?.server == nil ? nil : .firebase)
         return AppConfig(role: seat, pairCode: normalizedCode,
                          databaseURL: databaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                         mode: storedMode, character: storedCharacter)
+                         mode: storedMode, character: storedCharacter, server: storedServer, relayURL: initial?.relayURL)
+    }
+
+    /// 噜噜中转 vs 自己的 Firebase changed (the codes of both are kept).
+    func serverChanged() {
+        copied = false
+        lastGenerated = nil
     }
 
     func generate() {
-        pairCode = PairCode.generate()
+        if isHosted { hostedCode = HostedCode.generate() } else { pairCode = PairCode.generate() }
         lastGenerated = normalizedCode
         copied = false
+        editingCode = true
         friendSeat = .lulu
     }
 
     func pasteFromClipboard() {
-        guard let s = NSPasteboard.general.string(forType: .string) else { return }
-        pairCode = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let s = Self.pasteboard.string(forType: .string) else { return }
+        let code = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 噜噜中转: an `R1-` code picks the relay by itself (DESIGN §5).
+        if HostedCode.looksHosted(code) { server = .hosted }
+        if isHosted { hostedCode = code } else { pairCode = code }
         lastGenerated = nil
         copied = false
+        editingCode = true
         friendSeat = .lumei
     }
 
     func copyCode() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(normalizedCode, forType: .string)
+        Self.pasteboard.clearContents()
+        Self.pasteboard.setString(normalizedCode, forType: .string)
         copied = true
     }
 
     /// The code field was edited by hand: a code someone else made is pasted, so friend mode takes seat B.
     func codeEditedByHand() {
+        // 噜噜中转: an `R1-` code typed into the Firebase field moves to the relay.
+        if !isHosted, HostedCode.looksHosted(pairCode) {
+            hostedCode = pairCode
+            pairCode = ""
+            server = .hosted
+        }
         if normalizedCode == lastGenerated { return }
         friendSeat = .lumei
     }
@@ -102,26 +139,103 @@ final class PairingDraft: ObservableObject {
     }
 }
 
-/// 配对码 + 数据库地址 (shared by Welcome and Settings). In friend mode there is also 粘贴 and the seat hint.
+/// 服务器 + 配对码 (+ 数据库地址 for one's own Firebase), shared by Welcome and Settings. In friend mode (and always on
+/// the relay) there is also 粘贴 and the seat hint.
 struct PairingFields: View {
     @ObservedObject var draft: PairingDraft
+    /// Settings: a saved code is shown masked (「R1-ABCD •••• WXYZ」, like the web) with 复制配对码 / 改配对码…; the
+    /// Welcome window shows it whole (people need to see what they share there).
+    var masked = false
     static let accent = Color(red: 0.91, green: 0.54, blue: 0.29)
+
+    /// 噜噜中转: what the relay can and cannot see (design/hosted/DESIGN.md §6), in one short paragraph.
+    static let hostedPrivacy = "消息在离开电脑之前就加密了，钥匙只在你们俩的设备上：文字、表情、提醒的内容，你的城市、造型、心情，作者和服务器都看不到。服务器能看到的是：你们的 IP 地址、什么时候在线、什么时候发了一条消息（大概多大、是消息还是提醒）、勿扰到几点。消息在中转上最多存一年，设置里随时可以全部删掉；聊天记录一直留在你自己的电脑上。不想经过别人的服务器？选「自己的 Firebase」。"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                title("配对码")
-                HStack(spacing: 6) {
-                    TextField(draft.mode == .friend ? "一个人生成，另一个人粘贴" : "两个人填同一个配对码", text: $draft.pairCode)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                        .onChange(of: draft.pairCode) { _, _ in draft.codeEditedByHand() }
-                    Button("生成") { draft.generate() }
-                    if draft.mode == .friend { Button("粘贴") { draft.pasteFromClipboard() } }
-                    Button(draft.copied ? "已复制" : "复制") { draft.copyCode() }
-                        .disabled(draft.normalizedCode.isEmpty)
+                title("服务器")
+                Picker("", selection: $draft.server) {
+                    Text("噜噜中转（推荐，什么都不用设置）").tag(ServerKind.hosted)
+                    Text("高级：自己的 Firebase").tag(ServerKind.firebase)
                 }
-                hint(codeHint, ok: PairCode.isValid(draft.normalizedCode))
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
+                .font(.system(size: 12, design: .rounded))
+                .onChange(of: draft.server) { _, _ in draft.serverChanged() }
+                if draft.isHosted {
+                    hint(Self.hostedPrivacy, ok: false)
+                }
+            }
+            if draft.isHosted { hostedCode } else { firebaseFields }
+        }
+    }
+
+    /// 噜噜中转: one person 生成配对码 and sends it, the other 粘贴; no database address.
+    private var hostedCode: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            title("配对码")
+            if showMasked { maskedCode } else { hostedCodeEditor }
+        }
+    }
+
+    /// Whether the code of the chosen server is complete (only a complete code is masked; anything else needs editing).
+    private var codeIsValid: Bool {
+        draft.isHosted ? HostedCode.isValid(draft.hostedCode) : PairCode.isValid(draft.normalizedCode)
+    }
+
+    private var showMasked: Bool { masked && !draft.editingCode && codeIsValid }
+
+    /// Settings: the code masked, 复制配对码 (the whole code) and 改配对码… (generate / paste / type, the full field).
+    private var maskedCode: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(PairCode.masked(draft.normalizedCode))
+                .font(.system(size: 12, design: .monospaced))
+                .padding(.vertical, 2)
+            HStack(spacing: 6) {
+                Button(draft.copied ? "已复制" : "复制配对码") { draft.copyCode() }
+                Button("改配对码…") { draft.editingCode = true }
+            }
+            hint("配对码只显示头尾，要发给 TA 就点「复制配对码」；改了以后两个人要用同一个", ok: false)
+        }
+    }
+
+    /// 「收起」 back to the masked code (Settings, once the code is complete).
+    @ViewBuilder private var collapseButton: some View {
+        if masked && codeIsValid { Button("收起") { draft.editingCode = false } }
+    }
+
+    private var hostedCodeEditor: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            // The whole R1- code (30 characters) on its own row: next to the three buttons it was cut off.
+            TextField("R1-……", text: $draft.hostedCode)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+                .onChange(of: draft.hostedCode) { _, _ in draft.codeEditedByHand() }
+            HStack(spacing: 6) {
+                Button("生成配对码") { draft.generate() }
+                Button("粘贴") { draft.pasteFromClipboard() }
+                Button(draft.copied ? "已复制" : "复制") { draft.copyCode() }
+                    .disabled(draft.normalizedCode.isEmpty)
+                collapseButton
+            }
+            hint(hostedHint, ok: HostedCode.isValid(draft.hostedCode))
+        }
+    }
+
+    private var hostedHint: String {
+        let raw = draft.hostedCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty { return "一个人点「生成配对码」，再把它发给 TA；TA 点「粘贴」。不用填数据库地址" }
+        if HostedCode.isValid(raw) { return "配对码没问题 ✓" }
+        if PairCode.isValid(PairCode.normalize(raw)) { return "这是「自己的 Firebase」用的配对码；噜噜中转的配对码以 R1- 开头，点「生成配对码」重新生成一个" }
+        return "噜噜中转的配对码是 R1- 加 24 位字母或数字（不含 0、O、1、I）"
+    }
+
+    private var firebaseFields: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                title("配对码")
+                if showMasked { maskedCode } else { firebaseCodeEditor }
             }
             VStack(alignment: .leading, spacing: 6) {
                 title("Firebase 数据库地址")
@@ -132,6 +246,24 @@ struct PairingFields: View {
                     hint("地址需要以 https:// 开头", ok: false)
                 }
             }
+            FirebaseGuideNote()
+        }
+    }
+
+    private var firebaseCodeEditor: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                TextField(draft.mode == .friend ? "一个人生成，另一个人粘贴" : "两个人填同一个配对码", text: $draft.pairCode)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .onChange(of: draft.pairCode) { _, _ in draft.codeEditedByHand() }
+                Button("生成") { draft.generate() }
+                if draft.mode == .friend { Button("粘贴") { draft.pasteFromClipboard() } }
+                Button(draft.copied ? "已复制" : "复制") { draft.copyCode() }
+                    .disabled(draft.normalizedCode.isEmpty)
+                collapseButton
+            }
+            hint(codeHint, ok: PairCode.isValid(draft.normalizedCode))
         }
     }
 
@@ -180,6 +312,9 @@ final class WelcomeWindow: NSWindow {
     nonisolated(unsafe) static var demoStep: Int?
     nonisolated(unsafe) static var demoMode: PairMode = .couple
 
+    private var draft: PairingDraft?
+    private var finish: ((AppConfig) -> Void)?
+
     init(sprites: SpriteCatalog, defaultRole: Role, citySearch: @escaping CitySearch = { _ in [] }) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 440, height: 420),
                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -191,16 +326,39 @@ final class WelcomeWindow: NSWindow {
         let portraits = Dictionary(uniqueKeysWithValues: PetCharacter.allCases.map { c in
             (c, Self.portrait(sprites, c))
         })
-        let view = WelcomeView(draft: draft, portraits: portraits, citySearch: citySearch, onFinish: { [weak self] cfg, place, launchAtLogin in
+        let finish: (AppConfig, WeatherPlace?, Bool) -> Void = { [weak self] cfg, place, launchAtLogin in
             if let place { self?.onPlaceChosen?(place) }
             if launchAtLogin { LoginItem.set(true) }   // v0.16: the final step's 开机自动打开 checkbox (no-op in test instances)
             self?.onFinish?(cfg)
             self?.close()
-        })
+        }
+        self.draft = draft
+        self.finish = { finish($0, nil, false) }
+        let view = WelcomeView(draft: draft, portraits: portraits, citySearch: citySearch, onFinish: finish)
         let host = NSHostingView(rootView: view)
         contentView = host
         setContentSize(host.fittingSize)
         center()
+    }
+
+    /// Hidden `--demo-welcome-steps` (tests): what a button on the pairing step does — `server:hosted|firebase`,
+    /// `generate`, `copy`, `paste`, `start` (开始, only when the config is complete, like the button).
+    func demoAction(_ action: String) {
+        guard let draft else { return }
+        switch action {
+        case "server:hosted": draft.server = .hosted
+        case "server:firebase": draft.server = .firebase
+        case "generate": draft.generate()
+        case "copy": draft.copyCode()
+        case "paste": draft.pasteFromClipboard()
+        case "start":
+            guard draft.config.isComplete else { NSLog("[lulu] demo: welcome 开始 is disabled (config incomplete)"); return }
+            finish?(draft.config)
+            return
+        default: NSLog("[lulu] demo: unknown welcome step %@", action); return
+        }
+        NSLog("[lulu] demo: welcome %@ → server %@, code %@", action, draft.isHosted ? "hosted" : "firebase",
+              draft.normalizedCode.isEmpty ? "(empty)" : String(draft.normalizedCode.prefix(3)) + "…")
     }
 
     /// The idle clip's first frame of the character's preferred outfit.
@@ -275,7 +433,9 @@ private struct WelcomeView: View {
         case 1: return "你想怎么用？之后可以在设置里随时改"
         case 2: return draft.mode == .solo ? "选一只陪着你的宠物" : "选你桌面上住的角色"
         case 3: return "用来显示天气，宠物也会跟着天气换样子；可以跳过"
-        default: return draft.mode == .friend ? "和朋友连上：一个人生成配对码，另一个人粘贴" : "和对象连上：填上一样的配对码和数据库地址"
+        default:
+            if draft.isHosted { return draft.mode == .friend ? "和朋友连上：一个人生成配对码，另一个人粘贴" : "和对象连上：一个人生成配对码，另一个人粘贴" }
+            return draft.mode == .friend ? "和朋友连上：一个人生成配对码，另一个人粘贴" : "和对象连上：填上一样的配对码和数据库地址"
         }
     }
 
@@ -384,8 +544,7 @@ private struct WelcomeView: View {
 
     private var pairStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            PairingFields(draft: draft)
-            FirebaseGuideNote()
+            PairingFields(draft: draft)   // the Firebase guide link is inside, under 自己的 Firebase
             launchToggle
             HStack {
                 Button("返回") { step = 3 }

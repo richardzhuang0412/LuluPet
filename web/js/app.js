@@ -11,7 +11,7 @@ import { describe } from "./ui/describe.js";
 import { createCompose } from "./ui/compose.js";
 import { createWeatherCard, snapshotFor } from "./ui/weather-card.js";
 import { createAwayCard } from "./ui/away-card.js";
-import { createSetup } from "./ui/setup.js";
+import { createSetup, noteHostedPartner } from "./ui/setup.js";
 import { createPip, pipSupported } from "./ui/pip.js";
 import { connectionLine, partnerBadge, partnerNote } from "./ui/status.js";
 import { watchInput, idlePermission, startIdle, onActiveChange } from "./ui/activity.js";
@@ -192,7 +192,8 @@ async function run(config) {
   const { createChannel, createStore } = await loadNet();
   const channel = createChannel({ config, store: createStore(), deviceId: deviceId(),
     defaultOutfits: { lulu: outfitOf("lulu"), lumei: outfitOf("lumei") } });
-  if (DEV !== "fake" && DEV !== "pip") import("./net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);   // which device I'm using → push routing
+  // 噜噜中转: device activity only matters for push, which the relay does not send yet (DESIGN §1.4, §2.4) → not written.
+  if (DEV !== "fake" && DEV !== "pip" && config.server !== "hosted") import("./net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);   // which device I'm using → push routing
   const log =(line) => console.log("[lulu]", line);
 
   let started = false;   // set once every piece below exists (controllers may call back while being built)
@@ -277,6 +278,10 @@ async function run(config) {
     config, me,
     seatInfo: () => ({ character: myCharacter(), mode: myMode(), place: state.mine?.place }),
     editConnection: () => openSheet({ icon: "🔗", title: "连接", body: createSetup({ current: config, onSave: () => location.reload() }).el }),
+    // 噜噜中转 data deleted: like the Mac (back to the welcome window), this tab leaves the pair. The channel stops
+    // first (no heartbeat, no sign-off on unload), else it would write its presence into the emptied room again.
+    // The chat history in this browser stays.
+    leaveRelay: () => { channel.stop(); store.remove("config"); setTimeout(() => location.reload(), 1200); },
     placeWindow, canPlaceWindow: () => isStandalone() || !!petMode,
     backdrop, layout: () => (petMode ? "pet" : "panel"),
     canChooseLayout: () => (isStandalone() || !!DEV) && !isPhone(),
@@ -771,6 +776,7 @@ async function run(config) {
   on("partner", ({ presence, online }) => {
     state.partnerKnown = true;
     state.partner = presence || null;
+    noteHostedPartner(config, presence);   // 噜噜中转: TA's Mac too old for the hosted protocol → one toast
     state.online = !!online;
     if (state.wasOnline === false && state.online) world.cheer();
     state.wasOnline = state.online;

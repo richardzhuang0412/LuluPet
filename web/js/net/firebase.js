@@ -51,6 +51,7 @@ export function misconfigurationReason(err) {
  *   put(path, body, {timeoutMs, keepalive})  → echoed body
  *   patch(path, body, {timeoutMs, keepalive})
  *   del(path, {timeoutMs})                   → null (DELETE; deleting what is not there succeeds too)
+ *   delPair({timeoutMs})                     → DELETE /pairs/<code>.json
  *   openEventSource(path, query)             → EventSource
  * Errors are FirebaseError.
  */
@@ -60,7 +61,7 @@ export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventS
   const url = (path, query) => buildURL(databaseURL, pairCode, path, query);
 
   async function request(method, path, { body, query, timeoutMs = PRESENCE_TIMEOUT_MS, keepalive = false } = {}) {
-    const u = url(path, query);
+    const u = path === null ? buildURL(databaseURL, pairCode, "", "").replace(/\/\.json$/, ".json") : url(path, query);
     const init = {
       method,
       cache: "no-store",
@@ -91,6 +92,8 @@ export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventS
     put: (path, body, opts = {}) => request("PUT", path, { ...opts, body }),
     patch: (path, body, opts = {}) => request("PATCH", path, { ...opts, body }),
     del: (path, opts = {}) => request("DELETE", path, opts),
+    /** DELETE /pairs/<code>.json — the whole pair (噜噜中转「删除我们的数据」; never called for self-hosted pairs). */
+    delPair: (opts = {}) => request("DELETE", null, opts),
     openEventSource(path, query) {
       if (typeof ES !== "function") throw new FirebaseError("network");
       return new ES(url(path, query));

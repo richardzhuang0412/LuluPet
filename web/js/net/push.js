@@ -11,7 +11,7 @@
 //   await push.refresh()       → at startup: re-stores a renewed subscription, forgets a lost one ("lost" | "ok" | "off")
 //   push.watchVisibility()     → phones only: `vis` = {hidden, at} so the server pushes while the page is frozen
 
-import { createFirebase } from "./firebase.js";
+import { createPairDb } from "./pair-db.js";
 import { VAPID_PUBLIC_KEY } from "./vapid.js";
 
 export const KEY_PREFIX = 16;
@@ -78,7 +78,7 @@ function shortUA(nav) {
 }
 
 export function createPush({ config, deviceId, store, fetch, key = VAPID_PUBLIC_KEY, nav = globalThis.navigator, now = () => Date.now() }) {
-  const fb = createFirebase({ databaseURL: config.databaseURL, pairCode: config.pairCode, fetch });
+  const fb = createPairDb(config, { fetch });
   const path = (id) => `push/${config.seat}/${id}`;
   const saved = () => { const s = store.get(STORE_KEY, null); return s && typeof s.subId === "string" ? s : null; };
   const save = (s) => (s ? store.set(STORE_KEY, s) : store.remove(STORE_KEY));

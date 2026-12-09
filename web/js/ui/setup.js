@@ -1,8 +1,13 @@
-// 连接 (first run, and 设置 → 连接 → 改连接设置): database URL, pair code, seat confirmation (read both seats first —
-// taking TA's seat is the most likely accident), 「清除本机设置」. The config never goes into the URL.
+// 连接 (first run, and 设置 → 连接 → 改连接设置): which server (噜噜中转, the default for new pairs / 高级: our own
+// Firebase), the pair code, seat confirmation (read both seats first — taking TA's seat is the most likely accident),
+// 「清除本机设置」. The config never goes into the URL.
+//   噜噜中转: 「生成配对码」 → an R1 code to copy and send to TA, or paste TA's; no database field
+//             (design/hosted/DESIGN.md §1, §6.2). Stored as {server: "hosted", pairCode, seat}.
+//   Firebase: database URL + 24-char code, exactly as before. Stored as {databaseURL, pairCode, seat}.
 
-import { h, setChildren, ago } from "./dom.js";
-import { pairCode, checkDatabaseURL, deleteHistory } from "./deps.js";
+import { h, setChildren, ago, toast } from "./dom.js";
+import { pairCode, checkDatabaseURL, deleteHistory, hostedCode, storedConfig, parseConfig, createPairDb,
+  relayNotOpen, partnerTooOldForRelay } from "./deps.js";
 import { store } from "./store.js";
 import { outfitLabel } from "./assets.js";
 
@@ -19,6 +24,16 @@ export async function readSeats(db, code) {
     return { lulu: j?.lulu ?? null, lumei: j?.lumei ?? null };
   } finally {
     clearTimeout(t);
+  }
+}
+
+/** 噜噜中转: both seats, opened (a seat that does not open shows as its online time only). Throws {status} / Error. */
+export async function readHostedSeats(config) {
+  try {
+    const j = await createPairDb(config).get("presence", { timeoutMs: 10_000 });
+    return { lulu: j?.lulu ?? null, lumei: j?.lumei ?? null };
+  } catch (e) {
+    throw Object.assign(new Error("relay"), { status: e?.status ?? null });
   }
 }
 
@@ -45,17 +60,51 @@ function errorLine(e) {
   return "网络断开，读不到座位（公司网络或代理可能拦了 firebaseio.com）";
 }
 
+function relayErrorLine(e) {
+  const s = e?.status;
+  if (s === 429) return "噜噜中转现在太忙，过一会儿再试 (HTTP 429)";
+  if (s) return `噜噜中转出错了 (HTTP ${s})`;
+  return "连不上噜噜中转（网络断开，或公司网络 / 代理拦住了它）";
+}
+
+/** First use of the relay (DESIGN §6.2): what goes through it, honestly, in a few lines. */
+export const RELAY_PRIVACY = [
+  "你们的消息会经过作者运行的服务器（噜噜中转）转发，但在离开电脑之前就用配对码加密了，只有你们俩能看：文字、表情、提醒，城市、造型、心情，作者都读不到。",
+  "中转能看到的：你们的 IP 地址（大致能看出城市）、什么时候在线、什么时候发了一条消息（和大概多大）、是消息还是提醒、勿扰 / 专注到几点。",
+  "消息在中转上最多留一年（两边都读过以后才删），设置里随时能「删除我们在中转上的数据」。聊天记录一直留在自己的设备上。",
+  "不想经过别人的服务器？选「高级：自己的 Firebase」。",
+];
+
 /**
- * The settings form. `onSave(config)` when a seat is confirmed; `seatsReader(db, code)` (dev swaps a fake one);
- * `reminders` = the running createReminders() (or null before the first config).
+ * The settings form. `onSave(config)` when a seat is confirmed; `seatsReader(db, code)` (dev swaps a fake one) for
+ * Firebase, `hostedSeatsReader(config)` for the relay.
  */
-export function createSetup({ current, onSave, seatsReader = readSeats }) {
+export function createSetup({ current, onSave, seatsReader = readSeats, hostedSeatsReader = readHostedSeats }) {
+  // Existing pairs keep their server; a new pair starts on 噜噜中转.
+  let server = current && current.server !== "hosted" ? "firebase" : "hosted";
+
+  // ---- 自己的 Firebase (unchanged) ----
   const dbInput = h("input#db", { type: "url", inputmode: "url", autocomplete: "off", spellcheck: "false",
-    placeholder: "https://<项目>.firebaseio.com", value: current?.databaseURL ?? "" });
+    placeholder: "https://<项目>.firebaseio.com", value: current?.server !== "hosted" ? current?.databaseURL ?? "" : "" });
   const codeInput = h("input#code", { type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "characters",
-    placeholder: "24 位配对码", value: current?.pairCode ?? "", maxlength: "40" });
+    placeholder: "24 位配对码", value: current?.server !== "hosted" ? current?.pairCode ?? "" : "", maxlength: "40" });
   const dbMsg = h("div.field-msg");
   const codeMsg = h("div.field-msg");
+
+  // ---- 噜噜中转 ----
+  const currentSecret = current?.server === "hosted" ? hostedCode.parse(current.pairCode) : null;
+  const rcodeInput = h("input#rcode", { type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "characters",
+    placeholder: "R1-XXXXXX-XXXXXX-XXXXXX-XXXXXX", value: currentSecret ? hostedCode.format(currentSecret) : "", maxlength: "48" });
+  const rcodeMsg = h("div.field-msg");
+  const copyBtn = h("button.btn.small", { type: "button", hidden: true, onclick: () => copyCode() }, "复制");
+  const genBtn = h("button.btn.small", { type: "button", onclick: () => {
+    rcodeInput.value = hostedCode.generate();
+    checkRcode();
+    copyBtn.hidden = false;
+    rcodeMsg.textContent = "新的配对码 ✓ 复制给 TA（微信等），TA 在自己的噜噜里选「噜噜中转」粘贴进去。";
+    rcodeMsg.className = "field-msg ok";
+  } }, "生成配对码");
+
   const seatBox = h("div.seat-box", { hidden: true });
   const readBtn = h("button.btn.primary", { type: "button", onclick: () => read() }, "下一步：选座位");
 
@@ -70,39 +119,65 @@ export function createSetup({ current, onSave, seatsReader = readSeats }) {
     const raw = codeInput.value;
     const n = pairCode.normalize(raw);
     const ok = n && pairCode.isValid(n);
-    codeMsg.textContent = !raw.trim() ? "" : ok ? "配对码没问题 ✓" : "配对码要 24 位：大写字母和数字，不含 0、O、1、I（大小写、空格没关系）";
+    const hostedHint = !ok && hostedCode.parse(raw) ? "这是噜噜中转的配对码（R1- 开头）：上面选「噜噜中转」再粘贴" : null;
+    codeMsg.textContent = !raw.trim() ? "" : ok ? "配对码没问题 ✓" : hostedHint ?? "配对码要 24 位：大写字母和数字，不含 0、O、1、I（大小写、空格没关系）";
     codeMsg.className = "field-msg " + (!raw.trim() ? "" : ok ? "ok" : "bad");
     return ok ? n : null;
   }
+  function checkRcode() {
+    const raw = rcodeInput.value;
+    const secret = hostedCode.parse(raw);
+    const selfHint = !secret && pairCode.isValid(pairCode.normalize(raw)) ? "这是自己的 Firebase 用的 24 位配对码：选「高级：自己的 Firebase」" : null;
+    rcodeMsg.textContent = !raw.trim() ? "" : secret ? "配对码没问题 ✓" : selfHint ?? "噜噜中转的配对码是 R1- 开头、后面 24 位字母和数字（不含 0、O、1、I）";
+    rcodeMsg.className = "field-msg " + (!raw.trim() ? "" : secret ? "ok" : "bad");
+    copyBtn.hidden = !secret;
+    return secret;
+  }
+  async function copyCode() {
+    const secret = checkRcode();
+    if (!secret) return;
+    try { await navigator.clipboard.writeText(hostedCode.format(secret)); toast("配对码复制好啦，发给 TA 吧"); }
+    catch { rcodeInput.select(); toast("没复制上：手动选中复制一下"); }
+  }
   dbInput.addEventListener("input", checkDb);
   codeInput.addEventListener("input", checkCode);
+  rcodeInput.addEventListener("input", checkRcode);
 
   async function read() {
-    const db = checkDb(), code = checkCode();
-    if (!db || !code) {
-      if (!db) dbMsg.textContent ||= "请先填数据库地址";
-      if (!code) codeMsg.textContent ||= "请先填配对码";
-      return;
+    let pending;   // {config, seats()}
+    if (server === "hosted") {
+      const secret = checkRcode();
+      if (!secret) { rcodeMsg.textContent ||= "请先生成或粘贴配对码"; rcodeMsg.className = "field-msg bad"; return; }
+      const cfg = parseConfig({ server: "hosted", pairCode: hostedCode.stored(secret), seat: "lulu" });
+      pending = { make: (seat) => ({ ...cfg, seat }), seats: () => hostedSeatsReader(cfg), errorLine: relayErrorLine, code: cfg.pairCode };
+    } else {
+      const db = checkDb(), code = checkCode();
+      if (!db || !code) {
+        if (!db) dbMsg.textContent ||= "请先填数据库地址";
+        if (!code) codeMsg.textContent ||= "请先填配对码";
+        return;
+      }
+      pending = { make: (seat) => ({ databaseURL: db, pairCode: code, seat }), seats: () => seatsReader(db, code), errorLine, code };
     }
     readBtn.disabled = true;
     setChildren(seatBox, h("div.muted", "正在读两个座位…"));
     seatBox.hidden = false;
     try {
-      const seats = await seatsReader(db, code);
-      showSeats(db, code, seats);
+      showSeats(pending, await pending.seats());
     } catch (e) {
-      setChildren(seatBox, h("div.field-msg.bad", "未连接：" + errorLine(e)));
+      setChildren(seatBox, h("div.field-msg.bad", "未连接：" + pending.errorLine(e)));
     } finally {
       readBtn.disabled = false;
     }
   }
 
-  function showSeats(db, code, seats) {
-    let picked = current?.pairCode === code ? current.seat : null;
+  function showSeats(pending, seats) {
+    const hosted = server === "hosted";
+    let picked = current?.pairCode === pending.code ? current.seat : null;
     const confirm = h("button.btn.primary", { type: "button", disabled: !picked, onclick: () => {
       if (!picked) return;
-      const cfg = { databaseURL: db, pairCode: code, seat: picked };
-      store.set("config", cfg);
+      const cfg = pending.make(picked);
+      store.set("config", hosted ? storedConfig(cfg) : cfg);
       onSave(cfg);
     } }, current ? "保存" : "开始");
     const options = ["lulu", "lumei"].map((seat) => {
@@ -110,10 +185,14 @@ export function createSetup({ current, onSave, seatsReader = readSeats }) {
       radio.addEventListener("change", () => { picked = seat; confirm.disabled = false; });
       return h("label.seat-option", radio, h("span.seat-text", seatLine(seat, seats[seat])));
     });
+    const old = ["lulu", "lumei"].some((s) => partnerTooOldForRelay(seats[s]));
     setChildren(seatBox,
-      h("div.seat-q", "我的 Mac 坐的是哪一边？"),
-      h("div.muted.small", "选你自己那台 Mac 的座位（看「最后在线」和造型认一下）。选错会抢 TA 的座位。"),
+      h("div.seat-q", hosted ? "我坐哪一边？" : "我的 Mac 坐的是哪一边？"),
+      h("div.muted.small", hosted
+        ? "两个人各坐一边。家里有 Mac 的话，选你自己那台 Mac 的座位（看「最后在线」和造型认一下）；新配对就选你的角色那边。"
+        : "选你自己那台 Mac 的座位（看「最后在线」和造型认一下）。选错会抢 TA 的座位。"),
       options,
+      hosted && old ? h("div.field-msg.bad", "有一边的噜噜桌宠版本太旧，需要升级才能用噜噜中转。") : null,
       h("div.row-end", confirm));
   }
 
@@ -123,16 +202,66 @@ export function createSetup({ current, onSave, seatsReader = readSeats }) {
     Promise.resolve(deleteHistory()).catch(() => {}).finally(() => location.reload());
   } }, "清除本机设置");
 
-  const el = h("section.setup", { "aria-label": "设置" },
-    h("h2", current ? "连接" : "第一次用：连上你们的噜噜"),
+  const firebasePanel = h("div.setup-panel",
     h("p.muted", "和 Mac 上 🍊 → 设置 → 通用 里填的一样。只存在这个浏览器里，不会出现在网址里。"),
     h("label.field", h("span.field-label", "Firebase 数据库地址"), dbInput, dbMsg),
-    h("label.field", h("span.field-label", "配对码"), codeInput, codeMsg),
+    h("label.field", h("span.field-label", "配对码"), codeInput, codeMsg));
+  const notOpen = relayNotOpen();
+  const hostedPanel = h("div.setup-panel",
+    h("div.set-note", RELAY_PRIVACY.map((line) => h("p.small", line))),
+    notOpen ? h("div.field-msg.bad", "噜噜中转还在准备中，现在还连不上；着急的话先用「高级：自己的 Firebase」。") : null,
+    h("label.field", h("span.field-label", "配对码"), rcodeInput, rcodeMsg),
+    h("div.row-end", genBtn, copyBtn),
+    h("p.muted.small", "一个人生成，复制给另一个人粘贴；两个人（和各自所有的设备）用同一个码。配对码只存在这个浏览器里，不会出现在网址里。"));
+
+  const choice = (value, title, sub) => {
+    const radio = h("input", { type: "radio", name: "server", value, checked: server === value });
+    radio.addEventListener("change", () => { server = value; seatBox.hidden = true; showPanel(); });
+    return h("label.seat-option", radio, h("span.seat-text", h("b", title), sub ? h("div.muted.small", sub) : null));
+  };
+  function showPanel() {
+    hostedPanel.hidden = server !== "hosted";
+    firebasePanel.hidden = server === "hosted";
+  }
+
+  const el = h("section.setup", { "aria-label": "设置" },
+    h("h2", current ? "连接" : "第一次用：连上你们的噜噜"),
+    h("div.field", h("span.field-label", "服务器"),
+      choice("hosted", "噜噜中转（推荐，什么都不用设置）", "作者运行的服务器，消息加密后才经过它"),
+      choice("firebase", "高级：自己的 Firebase", "你们自己建的数据库（和以前一样）")),
+    hostedPanel,
+    firebasePanel,
     h("div.row-end", readBtn),
     seatBox,
     current ? h("div.row-end", clearBtn) : null);
 
+  showPanel();
   checkDb();
   checkCode();
+  checkRcode();
   return { el };
+}
+
+/**
+ * 设置 → 连接, hosted pairs: 「删除我们在中转上的数据」 (DESIGN §6.3). Resolves true when deleted.
+ */
+export async function deleteRelayData(config) {
+  if (config?.server !== "hosted") return false;
+  if (!window.confirm("会删掉噜噜中转上你们这对的所有消息和状态，这台设备回到连接页面（要重新配对）；各自设备上的聊天记录不受影响。TA 那边如果还开着，会重新出现在线状态。\n\n确定删除？")) return false;
+  try {
+    await createPairDb(config).delPair({ timeoutMs: 15_000 });
+    toast("中转上的数据删掉了，这台设备要重新配对");
+    return true;
+  } catch (e) {
+    toast(`没删成（${e?.status ? "HTTP " + e.status : "网络断开"}），稍后再试`, 6000);
+    return false;
+  }
+}
+
+let warnedOld = false;
+/** Hosted pairs: TA's Mac is older than the hosted protocol needs → say so once per page (DESIGN §8.4). */
+export function noteHostedPartner(config, presence) {
+  if (warnedOld || config?.server !== "hosted" || !partnerTooOldForRelay(presence)) return;
+  warnedOld = true;
+  toast("TA 需要升级噜噜桌宠才能继续用噜噜中转", 8000);
 }

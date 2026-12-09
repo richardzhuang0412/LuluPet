@@ -10,7 +10,7 @@
 // 5 minutes while the page is open. With the IdleDetector permission (granted in 设置 for the reminders), input
 // anywhere on the computer counts too, so a background tab on a laptop in use still says "in use".
 
-import { createFirebase } from "./firebase.js";
+import { createPairDb } from "./pair-db.js";
 import { isIOS } from "./push.js";
 import { deviceRecord, HEARTBEAT_MS, INPUT_WRITE_MS } from "../core/devices.js";
 
@@ -81,7 +81,7 @@ export function startDeviceActivity({
   doc = globalThis.document, win = globalThis.window, nav = globalThis.navigator, now = () => Date.now(),
   setInterval: setIv = globalThis.setInterval, clearInterval: clearIv = globalThis.clearInterval,
 } = {}) {
-  const fb = createFirebase({ databaseURL: config.databaseURL, pairCode: config.pairCode, fetch });
+  const fb = createPairDb(config, { fetch });
   const path = `devices/${config.seat}/${deviceId}`;
   const mm = typeof win?.matchMedia === "function" ? (q) => win.matchMedia(q) : null;
   const standalone = !!mm?.("(display-mode: standalone)")?.matches || nav?.standalone === true;

@@ -1,0 +1,41 @@
+# Windows installers for 噜噜桌宠 (built by scripts/windows_installers.sh build; see windows/README.md「给维护者」).
+# The app dir and the extra resources are staged by that script into build/stage/ (app code → app.asar; web/,
+# Resources/Sounds and VERSION → resources/, where main.js looks for them when app.isPackaged).
+appId: LuluPet.Windows            # = APP_USER_MODEL_ID in windows/main.js (toasts need the same id on the shortcut)
+productName: 噜噜桌宠
+executableName: LuluPet
+copyright: 角色形象、动图和声音版权归原作者所有，仅供个人非商业使用
+electronVersion: 45.6.1           # = windows/package.json
+directories:
+  app: build/stage/app
+  output: dist
+asar: true
+files: ["**/*"]
+extraResources:
+  - from: build/stage/extra
+    to: .
+    filter: ["**/*"]
+compression: maximum
+win:
+  icon: build/stage/icon.ico
+  target: nsis
+  signAndEditExecutable: true     # sets the exe icon / version info; no certificate → not signed
+  legalTrademarks: ""
+nsis:
+  oneClick: false                 # assisted: welcome → install → finish (run now / desktop shortcut)
+  perMachine: false               # per-user, %LOCALAPPDATA%\Programs, never asks for admin
+  allowElevation: false
+  packElevateHelper: false
+  allowToChangeInstallationDirectory: false
+  createStartMenuShortcut: true
+  createDesktopShortcut: false    # offered as a checkbox on the finish page (installer.nsh)
+  shortcutName: 噜噜桌宠
+  uninstallDisplayName: 噜噜桌宠
+  installerLanguages: [zh_CN]
+  language: "2052"
+  multiLanguageInstaller: true    # electron-builder only uses installerLanguages in "multi" mode (else always en_US); one language → no picker
+  unicode: true
+  deleteAppDataOnUninstall: false # the uninstaller asks instead (installer.nsh)
+  include: installer.nsh
+  artifactName: LuluPet-Windows-Setup-${arch}.exe
+electronLanguages: [zh-CN, en-US] # Chromium UI locales shipped (the rest are ~40 MB of .pak files nobody sees)

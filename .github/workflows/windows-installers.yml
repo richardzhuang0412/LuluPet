@@ -1,0 +1,32 @@
+# Builds the Windows installers (噜噜桌宠 Setup .exe, x64 + arm64) on a Windows runner — the fallback when cross-building
+# on the Mac is not possible. Manual only; the installers are uploaded as a workflow artifact (not to a release):
+# download them, put them in dist/windows/ together with manifest.txt, then scripts/release.sh attaches them.
+name: Windows installers
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pillow (icon conversion)
+        run: python -m pip install --disable-pip-version-check Pillow==11.1.0
+      - name: Build
+        shell: bash
+        run: scripts/windows_installers.sh build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LuluPet-Windows-installers
+          path: |
+            dist/windows/LuluPet-Windows-Setup-x64.exe
+            dist/windows/LuluPet-Windows-Setup-arm64.exe
+            dist/windows/manifest.txt
+          if-no-files-found: error

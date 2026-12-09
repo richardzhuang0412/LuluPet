@@ -4148,6 +4148,9 @@ do {
 }
 
 runWebVectors()   // web/tests/vectors/wire.json (WebVectors.swift)
+runHostedCoreTests()   // 噜噜中转 crypto layer (HostedTests.swift)
+await runHostedSyncTests()   // 噜噜中转 in LuluSync (HostedSyncTests.swift)
+await runSelfHostedWireRegression()   // own-Firebase wire output unchanged (SelfHostedWire.swift)
 try? FileManager.default.removeItem(at: tmp)
 // UserDefaults suites leave their plist behind even after removePersistentDomain; delete test ones.
 let prefsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")

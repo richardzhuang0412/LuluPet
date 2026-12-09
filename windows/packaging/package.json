@@ -1,0 +1,8 @@
+{
+  "name": "lulupet-windows-packaging",
+  "private": true,
+  "description": "Builds the Windows installers (scripts/build_windows.sh). Not part of the app.",
+  "devDependencies": {
+    "electron-builder": "26.18.0"
+  }
+}

@@ -33,7 +33,8 @@ test("no innerHTML / outerHTML / insertAdjacentHTML / document.write / eval / ne
 });
 
 test("external URLs only from the allow-list", () => {
-  const allowed = /^https?:\/\/(api\.open-meteo\.com|geocoding-api\.open-meteo\.com|127\.0\.0\.1|localhost|<[^>]+>\.firebaseio\.com|<[^>]+>\.<[^>]+>\.firebasedatabase\.app)([/:?]|$)/;
+  // relay.richzlulupet.com = 噜噜中转 (core/hosted.js RELAY_URL).
+  const allowed = /^https?:\/\/(api\.open-meteo\.com|geocoding-api\.open-meteo\.com|127\.0\.0\.1|localhost|<[^>]+>\.firebaseio\.com|<[^>]+>\.<[^>]+>\.firebasedatabase\.app|relay\.richzlulupet\.com)([/:?]|$)/;
   const bad = [];
   for (const p of files(jsRoot)) {
     for (const m of readFileSync(p, "utf8").matchAll(/https?:\/\/[^\s"'`)\]（）]+/g)) {

@@ -9,7 +9,7 @@ import { readFileSync, existsSync, mkdtempSync, cpSync, copyFileSync, rmSync } f
 import { join, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { adoptIdentity as webAdopt, seatYield as webYield } from "../js/core/seat.js";
+import { adoptIdentity as webAdopt, seatYield as webYield, cityHint as webCityHint, seatRowText as webSeatRow } from "../js/core/seat.js";
 import { startFake, testPairCode, rest, makeEventSource, waitFor, sleep, FAST } from "./net.helpers.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -281,4 +281,37 @@ test("the web client itself is unchanged by all this (same yield rule as the ove
   for (const mine of [null, { device: MAC_ID, lastSeen: Date.now() }, { device: "web-x", lastSeen: Date.now() }, { device: MAC_ID, lastSeen: 0 }]) {
     assert.equal(W.seat.seatYield({ mine, myDevice: "web-me", now: Date.now() }), webYield({ mine, myDevice: "web-me", now: Date.now() }));
   }
+});
+
+test("weather card city hint: the web points to the Mac; Windows points to 「设置 → 我」 unless a Mac is on the seat", () => {
+  assert.match(webCityHint(), /Mac/);
+  const cfg = { databaseURL: "http://127.0.0.1:1", pairCode: "ABCDEFGHJKLMNPQRSTUVWXYZ", seat: "lumei" };
+  globalThis.localStorage = memStorage({ "lulupet.config": cfg });
+  assert.match(W.seat.cityHint(), /设置 → 我/);
+  assert.doesNotMatch(W.seat.cityHint(), /Mac/);
+  const hosted = { server: "hosted", pairCode: "R1ABCDEFGHJKLMNPQRSTUVWXYZ", seat: "lulu" };
+  globalThis.localStorage = memStorage({ "lulupet.config": hosted, [W.seat.MAC_SEEN_KEY]: { key: W.seat.seatKey(hosted) } });
+  assert.equal(W.seat.cityHint(), webCityHint());
+});
+
+test("settings 座位 row: the web names the Mac; Windows only when a Mac is (or was) on the seat", () => {
+  assert.equal(webSeatRow("噜妹"), "噜妹座（我的 Mac 坐的那边）");
+  const cfg = { databaseURL: "http://127.0.0.1:1", pairCode: "ABCDEFGHJKLMNPQRSTUVWXYZ", seat: "lumei" };
+  globalThis.localStorage = memStorage({ "lulupet.config": cfg });
+  assert.equal(W.seat.seatRowText("噜妹"), "噜妹座");
+  const withMac = { ...cfg, pairCode: "BCDEFGHJKLMNPQRSTUVWXYZA" };
+  globalThis.localStorage = memStorage({ "lulupet.config": withMac, [W.seat.MAC_SEEN_KEY]: { key: W.seat.seatKey(withMac) } });
+  assert.equal(W.seat.seatRowText("噜妹"), webSeatRow("噜妹"));
+});
+
+test("main.js: native dialogs say 噜噜桌宠 while userData stays put; idle detection is granted (no address bar to fix it)", () => {
+  const main = src(join(WIN, "main.js"));
+  const named = main.indexOf('app.setName("噜噜桌宠")');
+  assert.ok(named > 0, "app.setName(\"噜噜桌宠\")");
+  // userData is always set explicitly from appData (not derived from the app name), so the rename does not move it.
+  assert.match(main, /app\.setPath\("userData", path\.join\(app\.getPath\("appData"\), "LuluPet-Windows"\)\)/);
+  assert.match(main, /app\.setPath\("userData", path\.join\(app\.getPath\("appData"\), `LuluPet-Windows-\$\{safe\}`\)\)/);
+  assert.ok(!/app\.getPath\("userData"\)/.test(main.slice(0, named)), "nothing reads userData before the rename");
+  assert.match(main, /ALLOWED_PERMISSIONS = new Set\(\["notifications", "idle-detection"\]\)/);
+  assert.equal((main.match(/ALLOWED_PERMISSIONS\.has\(permission\) && isAppURL\(/g) || []).length, 2, "request + check handlers");
 });

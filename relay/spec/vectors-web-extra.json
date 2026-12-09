@@ -1,0 +1,202 @@
+{
+  "note": "Extra vectors from the web client (web/js/core/e2e.js + hosted.js, fixed nonces) for design/hosted/DESIGN.md §2.3: push hints r / a / 0, presence q and the inner / outer split, a tools day leaf. `body` = what the client had before sealing; `inner` = what is sealed. Checked by web/tests/e2e.test.mjs.",
+  "sets": [
+    {
+      "code": "R1-WEBEXT-RAVECT-QRS234-567ABC",
+      "secret": "WEBEXTRAVECTQRS234567ABC",
+      "routingId": "xovx73imartikuowgrcmomwxoqy5cyp3",
+      "cases": [
+        {
+          "path": "messages/-OdQ7AbCdEfGhIjKlMn1",
+          "note": "push hint r",
+          "body": {
+            "from": "lumei",
+            "kind": "remind",
+            "ts": 1765000100000,
+            "v": 1,
+            "trip": "local",
+            "remind": "water",
+            "character": "lumei",
+            "outfit": "lace"
+          },
+          "inner": {
+            "from": "lumei",
+            "kind": "remind",
+            "ts": 1765000100000,
+            "v": 1,
+            "trip": "local",
+            "remind": "water",
+            "character": "lumei",
+            "outfit": "lace"
+          },
+          "nonceHex": "111111111111111111111111",
+          "aadOuter": "{\"from\":\"lumei\",\"kind\":\"sealed\",\"p\":\"r\",\"ts\":1765000100000,\"v\":2}",
+          "envelope": {
+            "from": "lumei",
+            "ts": 1765000100000,
+            "kind": "sealed",
+            "v": 2,
+            "p": "r",
+            "n": "ERERERERERERERER",
+            "c": "k0kX_cRhVM7MXt_J6z3JpYqXc1AeVNeHQ4NwzMeXV9ZuNCNQJtfsQUhCZstGOnOEsIOggT9SlpMJnqa2o_BzQSvcGfe_BN2FjANDz0s-lFWOipf3y5UnefthnFFKG0Z6Kn85EvmEU0qjk0KL8o0atzA0J3uTCGFD9-FjEmtzqAmnE-vL0biG31yMnYoCCd7V"
+          }
+        },
+        {
+          "path": "messages/-OdQ7AbCdEfGhIjKlMn2",
+          "note": "push hint a",
+          "body": {
+            "from": "lulu",
+            "kind": "remind",
+            "ts": 1765000200000,
+            "v": 1,
+            "trip": "local",
+            "remind": "water.later",
+            "ackOf": "-OdQ7AbCdEfGhIjKlMn1",
+            "answer": "later",
+            "character": "lulu"
+          },
+          "inner": {
+            "from": "lulu",
+            "kind": "remind",
+            "ts": 1765000200000,
+            "v": 1,
+            "trip": "local",
+            "remind": "water.later",
+            "ackOf": "-OdQ7AbCdEfGhIjKlMn1",
+            "answer": "later",
+            "character": "lulu"
+          },
+          "nonceHex": "121212121212121212121212",
+          "aadOuter": "{\"from\":\"lulu\",\"kind\":\"sealed\",\"p\":\"a\",\"ts\":1765000200000,\"v\":2}",
+          "envelope": {
+            "from": "lulu",
+            "ts": 1765000200000,
+            "kind": "sealed",
+            "v": 2,
+            "p": "a",
+            "n": "EhISEhISEhISEhIS",
+            "c": "e0m0ac9BPqrWsL5TsA1Zx2sKxfxkHVTP2szv1YJ4VVDVCZj9IPXsltEzdr6l5kx82ASIHynbvjeNQyTLNGBoQRtdKP8vsHryog0Sr0cStRFuNo3wA3-1PDOWUgx6D0fjvClyT24Dglw6qCZikWCoTSuizxohx26yVTWsFlj1ZnL3t4-xsEIBaGF2EzjQ2ERfLyR8gjxVq_vk7WX1gxMYTx9hUIRd48an-RBbC-UY6YcRXPF6XsRo9paCBqxxmqoKCL669zYdkaz3TzRQIWUhdEp_9AD_gN5H9joaWeDRLXqiwWfgFLGv330dA3vfzYhGlaj2-spKYTPWGYRCCyuXCImcuHrlb5kZ5HM5-6TqOBs"
+          }
+        },
+        {
+          "path": "messages/-OdQ7AbCdEfGhIjKlMn3",
+          "note": "push hint 0",
+          "body": {
+            "from": "lulu",
+            "kind": "hug",
+            "ts": 1765000300000,
+            "v": 1,
+            "trip": "local"
+          },
+          "inner": {
+            "from": "lulu",
+            "kind": "hug",
+            "ts": 1765000300000,
+            "v": 1,
+            "trip": "local"
+          },
+          "nonceHex": "131313131313131313131313",
+          "aadOuter": "{\"from\":\"lulu\",\"kind\":\"sealed\",\"p\":\"0\",\"ts\":1765000300000,\"v\":2}",
+          "envelope": {
+            "from": "lulu",
+            "ts": 1765000300000,
+            "kind": "sealed",
+            "v": 2,
+            "p": "0",
+            "n": "ExMTExMTExMTExMT",
+            "c": "xLGf0vy9PZhqbMGaN2I9odGx03auuiB3FjAKvVsPGYlRT3x2Z99xfizN4HPxn2BpnGU5b3meMTCgsMrvRXnkCEBDEBl5QyQCTHG4dTQYspchiyw6fCVMnRjVAMvyaR7RKA62lbpPuoIfn6kLqxNL4cJwILs1ho8SqDa571XQ_XmFcsM5QOfgi2xGz7pZXqRt"
+          }
+        },
+        {
+          "path": "presence/lulu",
+          "note": "dnd + focus → q = the later until; inner = body without lastSeen / device",
+          "body": {
+            "lastSeen": 1765000400000,
+            "character": "lulu",
+            "mode": "friend",
+            "device": "web-11111111-2222-4333-8444-555555555555",
+            "client": "web",
+            "outfit": "classic",
+            "pose": "focus",
+            "dnd": {
+              "mood": "busy",
+              "until": 1765003000000
+            },
+            "focus": {
+              "phase": "focus",
+              "until": 1765001900000
+            }
+          },
+          "inner": {
+            "character": "lulu",
+            "mode": "friend",
+            "client": "web",
+            "outfit": "classic",
+            "pose": "focus",
+            "dnd": {
+              "mood": "busy",
+              "until": 1765003000000
+            },
+            "focus": {
+              "phase": "focus",
+              "until": 1765001900000
+            }
+          },
+          "nonceHex": "141414141414141414141414",
+          "aadOuter": "{\"device\":\"web-11111111-2222-4333-8444-555555555555\",\"lastSeen\":1765000400000,\"q\":1765003000000}",
+          "envelope": {
+            "lastSeen": 1765000400000,
+            "device": "web-11111111-2222-4333-8444-555555555555",
+            "q": 1765003000000,
+            "n": "FBQUFBQUFBQUFBQU",
+            "c": "_iqzhJtyjNoqdsdY236f5AE-_fdB4c_rmjQY8ByYiaTf3sJFrQOGXa58ZXCNeaxSvr1fFr-odPlh0OxA2k1kpAFKCZ-c_gVZHWShondkZNTMRDCHhKBHizpNVLmJojPkA_Njm1TTmZlJLXPK4HQjFPZ_04XL0hIdxckEmOpHfaS7iBRA9yyAgomILmfMIQ-kf6g1Ed990Cxev7953BcWd9pOPKAvkq0qYS8sNhqhTCuAUJtCC3Fvd9YLGGdbZSMH0Ztr0GNsqL82qkYwIAc0lBshUPNCCcgjOvM2RyFPY0vHLH7ZxNtAsDzbYB9Zbc7LrIcVzBVihN4__6FcAT0ZsmqCwf7FjIXduOznMy4AJws"
+          }
+        },
+        {
+          "path": "presence/lulu",
+          "note": "sign-off, no dnd / focus → no q",
+          "body": {
+            "lastSeen": 0,
+            "character": "lulu",
+            "mode": "friend",
+            "device": "web-11111111-2222-4333-8444-555555555555",
+            "client": "web",
+            "outfit": "classic"
+          },
+          "inner": {
+            "character": "lulu",
+            "mode": "friend",
+            "client": "web",
+            "outfit": "classic"
+          },
+          "nonceHex": "151515151515151515151515",
+          "aadOuter": "{\"device\":\"web-11111111-2222-4333-8444-555555555555\",\"lastSeen\":0}",
+          "envelope": {
+            "lastSeen": 0,
+            "device": "web-11111111-2222-4333-8444-555555555555",
+            "n": "FRUVFRUVFRUVFRUV",
+            "c": "oMZ3GHDS8a8pHpPGupTObm1KzgB9CRkghZBYqjKxaoONfI0pa0V0RB_rue29Kj3RGZHoOu0mhc3K4HWtv6pB5iFtrjO-XSqk5Xfir6SLRlumaGSOBtUwFhyLsIytvJUBve_ipLryJsC0wbhmsN3Y9ULP1bGGmmot2ntAT3dtuoLjizrEJjSv2mj5Buou3yGN"
+          }
+        },
+        {
+          "path": "tools/lulu/eyedrops/days/2026-12-08/0800",
+          "note": "tools leaf",
+          "body": {
+            "done": 1765000500000,
+            "device": "web-11111111-2222-4333-8444-555555555555"
+          },
+          "inner": {
+            "done": 1765000500000,
+            "device": "web-11111111-2222-4333-8444-555555555555"
+          },
+          "nonceHex": "161616161616161616161616",
+          "aadOuter": "{}",
+          "envelope": {
+            "n": "FhYWFhYWFhYWFhYW",
+            "c": "r5RGpabTUNFzk0OFyjLDGdDVQnzF4Cm0K0qGL_cgkBN4Wb1SsuKeJkWVFklT2-q6E6ZyXOoSE7-nUSqXkidS1RLy6GzSaZxboJ6USixXJnjTWImdNtOcZ3Xv9_2fI1c55wwb8b4u7QZ9SgKgbbR0ZUhQDmo_CSEXTig12Y_6oyEsW1USIdTbPF-YyaDQTuU1"
+          }
+        }
+      ]
+    }
+  ]
+}

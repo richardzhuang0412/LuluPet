@@ -18,4 +18,14 @@ public enum PairCode {
     public static func isValid(_ code: String) -> Bool {
         code.count == length && code.allSatisfy { alphabet.contains($0) }
     }
+
+    /// What Settings shows instead of the code (like the web's 设置 → 连接): the first and last 4 characters with
+    /// " •••• " between them; a 噜噜中转 code keeps its `R1-` too ("R1-ABCD •••• WXYZ"). Anything too short to hide at
+    /// least 4 characters is all dots, so a half-typed code is never shown either.
+    public static func masked(_ raw: String) -> String {
+        let code = HostedCode.normalize(raw) ?? normalize(raw)
+        let head = HostedCode.looksHosted(code) ? HostedCode.prefix.count + 1 + 4 : 4
+        guard code.count >= head + 4 + 4 else { return "••••" }
+        return code.prefix(head) + " •••• " + code.suffix(4)
+    }
 }
