@@ -38,7 +38,7 @@ def heading(e):
 def changelog_md(entries):
     out = ["# 更新日志", "",
            "噜噜桌宠每一版的更新内容，最新的在最上面。App 里也能看：🍊 →「更新日志…」。",
-           "下载最新版：[Releases](https://github.com/richardzhuang0412/LuluPet/releases/latest)。", "",
+           "下载最新版：[Releases](https://github.com/richardzhuang0412/LuluConnect/releases/latest)。", "",
            "<!-- 由 tools/gen_changelog.py 从 assets/changelog.json 生成，请不要手改。 -->", ""]
     for e in entries:
         out += [f"## {heading(e)}", ""] + [f"- {it}" for it in e["items"]] + [""]

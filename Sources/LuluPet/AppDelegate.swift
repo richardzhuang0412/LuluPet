@@ -386,7 +386,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         focus: { [weak self] in self?.toolsStore.pomodoro.focusStatus },
         fullscreen: { [weak self] in self?.fullscreenWatcher.isFullscreen ?? false },
         idleSeconds: { PersonalToolsController.idleSeconds() },
-        menuChanged: { [weak self] in self.map { $0.statusMenu?.setGroup($0.groups.inGroup) } }))
+        menuChanged: { [weak self] in self.map { $0.statusMenu?.setGroup($0.groups.inGroup) } },
+        petCue: { [weak self] text in self?.showGroupCue(text) ?? false }))
+
+    /// A small notice from my desktop pet for the 客厅 (@me / 开黑集合 while it is closed); 「去客厅」 opens it.
+    /// GroupController already checked 勿扰 / 专注 / fullscreen; a hidden pet (or none) shows nothing.
+    /// nil = the 客厅 was opened: the cue goes.
+    private func showGroupCue(_ text: String?) -> Bool {
+        guard let text else { groupNotice.dismiss(); return false }
+        guard let pet, !windowsHidden else { return false }
+        groupNotice.show(title: "🏠 客厅", body: text, actionTitle: "去客厅", action: { [weak self] in self?.groups.openLounge() },
+                         autoHide: 12, beside: pet.spriteScreenRect)
+        return true
+    }
     private var statusMenu: StatusMenu!
     private var pet: PetWindow?
     private var petCharacter: Role?
@@ -410,6 +422,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         (try? Data(contentsOf: resourcesRoot().appendingPathComponent("changelog.json"))).map(Changelog.parse) ?? []
     private var welcome: WelcomeWindow?   // v0.11
     private let notice = NoticeWindow()
+    /// 客厅 cues from my pet (@me / 开黑集合 while the 客厅 is closed): its own window, never in the way of the pair's notices.
+    private let groupNotice = NoticeWindow()
     /// v0.11: the seat-clash notice is up (a "connected" must not dismiss it).
     private var seatClashShown = false
     private var connection: PairChannel.ConnectionState?
@@ -3068,6 +3082,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         personalBubble.setLuluLevel(.floating)
         thinkWindow.setLuluLevel(.floating)
         notice.setLuluLevel(.floating)
+        groupNotice.setLuluLevel(.floating)
         compose?.setLuluLevel(.floating)
     }
 
@@ -3139,6 +3154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshPresenceLook()
         if hidden { thinkWindow.dismiss() }
         notice.suppressed = hidden
+        groupNotice.suppressed = hidden
+        if hidden { groupNotice.dismiss() }
         sound.setHidden(hidden)
         if hidden {
             compose?.dismiss()

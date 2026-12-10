@@ -9,7 +9,7 @@
 // （返回 {"tag_name": "v9.9.9"}），这时开发态也查。打开的永远是下面固定的 GitHub 页面，不用返回内容里的链接。
 const { app, net, Notification } = require("electron");
 
-const REPO = "richardzhuang0412/LuluPet";
+const REPO = "richardzhuang0412/LuluConnect";
 const LATEST_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const RELEASE_PAGE = `https://github.com/${REPO}/releases/latest`;
 const FIRST_DELAY = 20_000;

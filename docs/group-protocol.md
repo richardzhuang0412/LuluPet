@@ -8,7 +8,8 @@ Status: P1 (Mac, web and Windows clients; §4a / §4b fix what every client must
 A group is 2–8 people. Everyone in it sees the same shared room (客厅) with every member's pet in it; each member
 moves their own pet (drag, or idle wandering), and the others see the position in near real time. Messages go to
 everyone (optionally addressed to one member with `to`, still visible to everyone). A person can be in a pair and
-in a group at the same time; they never share data.
+in a group at the same time; they never share data. A pair is not needed: the invite is all it takes (Mac 「一个人」
+mode; web / Windows 「一个人用 / 只加群」 on the first run, stored as `lulupet.config` `{server: "solo", character}`).
 
 Groups work on both backends with **one wire format**: 噜噜中转 (the hosted relay) and a self-hosted Firebase
 Realtime Database. Every record is end-to-end sealed with the group key on both.
@@ -200,6 +201,12 @@ attention to it.
 Unknown kinds and unknown fields are kept and ignored (pair rule, upgrade-compat §2). Undecryptable envelopes are
 dropped and counted, never shown. Read cursors only move forward.
 
+**Sends that fail** (client-side, no wire change): the sender's record shows its own message at once; if every try
+fails it stays there marked 「没发出去 · 重发」 (kept across restarts: Mac `groups/<routingId>/unsent.json` next to
+`history.jsonl`; web / Windows localStorage `lulupet.groupState.outbox`). The server's echo of that key clears the
+mark (a timeout that went through after all). **重发 sends a new message** (new `ts`, new key) and drops the old
+line: re-PUTting the old key would be missed by every receiver whose stream cursor (`startAt`) has passed its `ts`.
+
 ## 7. Limits
 
 | | relay (per group) | why |
@@ -214,8 +221,13 @@ dropped and counted, never shown. Read cursors only move forward.
 | retention | messages older than **1 year** are deleted (no read-cursor condition: with up to 8 readers, some of whom left, it would never apply); a group nobody wrote to for 180 days is deleted | |
 
 Pairs keep their limits unchanged (20 streams, 60 messages / min, …). On self-hosted Firebase there are no rate
-limits or housekeeping; clients may delete messages older than a year (at most once a day, by key, from an
-`orderBy="ts"&endAt=<now − 365 d>&limitToFirst=200` query) — optional in P1.
+limits or server housekeeping, so **the clients clean**: a member's device (Mac; web / Windows: the tab holding the
+lock) deletes messages older than a year about a minute after the group starts, at most once a day per device —
+`GET messages.json?orderBy="ts"&endAt=<now − 365 d>&limitToFirst=200`, then one `PATCH messages.json` with those keys
+set to `null`, up to 5 rounds. Only the outer `ts` is read; nothing is opened. The documented `groups` rules allow it
+(deletes skip `.validate`; a closed group refuses it, and is not cleaned). Never on the relay (it does it itself).
+Streams then carry the deletions as `null` children (`patch` at `/`, or `put` null at `/<key>`): clients skip them —
+they are not undecryptable envelopes and are not counted as dropped.
 
 ## 8. What servers can see
 

@@ -24,7 +24,7 @@ public struct ReleaseInfo: Equatable, Sendable {
 }
 
 public enum UpdateFeed {
-    public static let repo = "richardzhuang0412/LuluPet"
+    public static let repo = "richardzhuang0412/LuluConnect"
     public static let assetName = "LuluPet.zip"
     public static let sigAssetName = "LuluPet.zip.sig"
     public static let bundleID = "com.lulupet.app"

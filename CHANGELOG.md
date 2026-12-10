@@ -1,9 +1,17 @@
 # 更新日志
 
 噜噜桌宠每一版的更新内容，最新的在最上面。App 里也能看：🍊 →「更新日志…」。
-下载最新版：[Releases](https://github.com/richardzhuang0412/LuluPet/releases/latest)。
+下载最新版：[Releases](https://github.com/richardzhuang0412/LuluConnect/releases/latest)。
 
 <!-- 由 tools/gen_changelog.py 从 assets/changelog.json 生成，请不要手改。 -->
+
+## v0.24.1（2026-12-09）
+
+- 网页版和 Windows 不用配对也能用了：第一次打开选「一个人用 / 只加群」，选好角色就能进；有群邀请的话粘贴进去，直接进客厅
+- 群消息没发出去会标「没发出去 · 重发」，点一下就重发，重启以后也还在
+- 客厅关着的时候有人 @你或者喊开黑：Mac 的宠物旁边会冒一条提示，Windows 弹系统通知，点一下就进客厅；勿扰、专注、全屏时不打扰
+- 客厅记录改成最新的在最下面；极简模式里也多了一行「客厅」，看得到几个人在、几条新消息
+- 用自己 Firebase 的群，一年以前的群消息会自动清掉；GitHub 仓库改名为 LuluConnect，旧链接会自动跳转
 
 ## v0.24.0（2026-12-09）
 

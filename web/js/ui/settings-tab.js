@@ -14,7 +14,7 @@ import { prefs, SIZES, VOLUMES } from "./prefs.js";
 import { KINDS, FIT_LABELS, DEFAULT_COLOR } from "./backdrop.js";
 import { initPush, pushSection } from "./push-section.js";
 
-const MODE = { couple: "情侣", friend: "朋友", solo: "单人" };
+const MODE = { couple: "情侣", friend: "朋友", solo: "一个人" };
 
 /** A row of options, one selected (segmented control). */
 export function segmented(label, options, value, onPick) {
@@ -22,7 +22,7 @@ export function segmented(label, options, value, onPick) {
     h("button.seg", { type: "button", role: "radio", "aria-checked": String(o.value === value), onclick: () => onPick(o.value) }, o.label)));
 }
 
-export function createSettingsTab({ config, me, seatInfo, editConnection, leaveRelay = () => {}, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, onPrefs, downloadAll, intimate,
+export function createSettingsTab({ config, me, seatInfo, editConnection, leaveRelay = () => {}, setCharacter = () => {}, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, onPrefs, downloadAll, intimate,
   backdrop, layout, canChooseLayout, setLayout, canChooseBackdrop = () => false, modeSection = () => null, minimal = false, groupSection = () => null }) {
   const el = h("div.settings");
   let visible = false;
@@ -33,6 +33,13 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
   initPush(config);
 
   function connection() {
+    // 一个人用: no pair yet; 「和 TA 配对…」 opens the usual pairing form (js/ui/setup.js)
+    if (config.server === "solo") {
+      return section("连接",
+        row("配对", "还没有（一个人用）"),
+        note("传话、串门、偷看要两个人配对。群不用配对：在下面「群」里建一个或加入。"),
+        h("div.set-actions", h("button.pill-btn.filled", { type: "button", onclick: editConnection }, "和 TA 配对…")));
+    }
     if (config.server === "hosted") {
       const secret = hostedCode.parse(config.pairCode);
       const shown = hostedCode.format(secret);
@@ -59,6 +66,12 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
 
   function meSection() {
     const s = seatInfo();
+    if (config.server === "solo") {
+      return section("我",
+        row("角色", segmented("角色", [{ value: "lulu", label: "噜噜" }, { value: "lumei", label: "噜妹" }], s.character, (v) => { if (v !== s.character) setCharacter(v); })),
+        row("模式", MODE.solo),
+        note("换角色会重新打开页面。造型在 🍊 菜单 →「选择造型」里换。"));
+    }
     return section("我",
       row("角色", `我是${nameOf(s.character)}`),
       row("模式", MODE[s.mode] ?? "情侣"),
@@ -199,7 +212,7 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
     pending = false;
     const y = el.scrollTop;
     // 极简模式: no pet, so no size / window / character sounds / sticker pictures / sprite downloads.
-    if (minimal) setChildren(el, modeSection(), perms(), pushSection(renderNow), connection(), meSection(), more());
+    if (minimal) setChildren(el, modeSection(), perms(), pushSection(renderNow), connection(), groupSection(renderNow), meSection(), more());
     else setChildren(el, connection(), groupSection(renderNow), meSection(), modeSection(), windowSection(), display(), sound(), stickers(), perms(), pushSection(renderNow), offline(), more());
     el.scrollTop = y;
   }

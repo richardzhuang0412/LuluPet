@@ -373,6 +373,10 @@
   }
   // 这个座位上有没有 Mac（desktop-seat.js 发现后记在 lulupet.winSeatMac，键的写法和 seatKey() 一致）。
   // 有 Mac 时角色 / 模式 / 城市跟着 Mac，Windows 这里不给改。
+  // 一个人用（没有配对，web/js/core/solo.js）：lulupet.config = {server: "solo", character}
+  function isSoloConfig() {
+    try { return JSON.parse(localStorage.getItem("lulupet.config") || "null")?.server === "solo"; } catch { return false; }
+  }
   function seatHasMac() {
     try {
       const cfg = JSON.parse(localStorage.getItem("lulupet.config") || "null");
@@ -399,6 +403,8 @@
       // 增强「我」板块：允许在 Windows 上直接设置城市、模式（情侣/朋友）与角色
       if (title.textContent === "我" && sec.dataset.winProfileAdded !== "1") {
         sec.dataset.winProfileAdded = "1";
+        // 一个人用：「我」由网页自己管（角色直接写进 config，没有 TA，也就没有关系模式 / 给 TA 看的城市）
+        if (isSoloConfig()) continue;
         const noteEl = sec.querySelector(".set-note");
         if (seatHasMac()) {
           if (noteEl) noteEl.textContent = "这个座位上有 Mac：角色、关系模式和城市跟着 Mac 走，要改请在 Mac 上改。";
@@ -689,6 +695,7 @@
       api.updateTray({
         partnerLine: taText,
         unread: m ? Number(m[1]) : 0,
+        solo: isSoloConfig(),   // 一个人用：托盘里不放传话 / 去找 TA / 偷看 TA
       });
     }, 4000);
   }

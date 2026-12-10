@@ -175,6 +175,24 @@ export function createGroupDb({ databaseURL, secret }, { fetch, EventSource } = 
       return new Set(isObj(v) ? Object.keys(v).filter(isSlot) : []);
     },
     async del(path, opts = {}) { return (await ready).fb.del(path, opts); },
+    /**
+     * Self-hosted housekeeping (group-protocol §7): deletes messages with `ts` ≤ `before`, `limit` per round, oldest
+     * first (`orderBy="ts"&endAt=…&limitToFirst=…`, one PATCH of nulls per round). Only the outer `ts` is read, nothing
+     * is opened. Returns how many went.
+     */
+    async deleteOld(before, { limit = 200, rounds = 5, ...opts } = {}) {
+      const { fb } = await ready;
+      let n = 0;
+      for (let r = 0; r < rounds; r++) {
+        const v = await fb.get("messages", { ...opts, query: `orderBy=%22ts%22&endAt=${Math.trunc(before)}&limitToFirst=${limit}` });
+        const keys = Object.entries(isObj(v) ? v : {}).filter(([, m]) => Number.isFinite(m?.ts) && m.ts <= before).map(([k]) => k);
+        if (!keys.length) break;
+        await fb.patch("messages", Object.fromEntries(keys.map((k) => [k, null])), opts);
+        n += keys.length;
+        if (keys.length < limit) break;
+      }
+      return n;
+    },
     async delGroup(opts = {}) { return (await ready).fb.delPair(opts); },
     async claim(slot, member, opts = {}) {
       const { g, fb } = await ready;

@@ -294,6 +294,32 @@ public enum GroupLogLine {
     }
 }
 
+/// The desktop pet's cue for the 客厅 while the room is closed: someone @-mentions me, or starts 开黑集合. Not during
+/// 勿扰 / 专注 / a fullscreen app (as the pill: only the pill lights up then).
+public enum GroupCue {
+    public static let maxChars = 28
+
+    public static func allowed(dnd: Bool, focus: Bool, fullscreen: Bool, loungeOpen: Bool) -> Bool {
+        !dnd && !focus && !fullscreen && !loungeOpen
+    }
+
+    /// 「小王 @了你：今晚来吗」 / 「小王 @了你：[表情] 送你花」 / 「小王 戳了戳你 👉」; nil for other kinds.
+    public static func atMe(_ m: GroupMessage, stickerLabel: (String) -> String?) -> String? {
+        let body: String
+        switch m.kind {
+        case .text: body = " @了你：" + (m.text ?? "")
+        case .sticker: body = " @了你：" + (m.stickerId.flatMap(stickerLabel).map { "[表情] \($0)" } ?? "[表情]")
+        case .poke: body = " 戳了戳你 👉"
+        default: return nil
+        }
+        return clip(m.nick + body)
+    }
+
+    public static func gather(nick: String) -> String { clip("\(nick)喊大家开黑！🎮") }
+
+    static func clip(_ s: String) -> String { s.count > maxChars ? String(s.prefix(maxChars - 1)) + "…" : s }
+}
+
 /// The group's own record: `<profile dir>/groups/<routingId>/history.jsonl` (one `GroupMessage` per line), separate
 /// from the pair's `history.jsonl`.
 public final class GroupHistoryStore: @unchecked Sendable {
@@ -360,11 +386,65 @@ public final class GroupHistoryStore: @unchecked Sendable {
         return fresh.sorted { $0.ts < $1.ts }
     }
 
+    /// Takes messages out of the record (a failed send that is sent again as a new message). Rewrites the file.
+    public func remove(ids gone: Set<String>) {
+        lock.lock(); defer { lock.unlock() }
+        let all = load()
+        let kept = all.filter { !gone.contains($0.id) }
+        guard kept.count != all.count else { return }
+        var lines = Data()
+        for m in kept { if let d = try? JSONEncoder().encode(m) { lines.append(d); lines.append(UInt8(ascii: "\n")) } }
+        try? lines.write(to: fileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        ids.subtract(gone)
+        loaded = kept
+    }
+
+    // MARK: Unsent (my own messages that have not reached the server yet), `unsent.json` next to the record
+
+    private var unsentURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("unsent.json") }
+    private var unsentIds: Set<String>?
+
+    /// Ids of my messages not confirmed by the server. Kept across restarts: a send cut off by quitting shows as 「没发出去」.
+    public var unsent: Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return loadUnsent()
+    }
+
+    private func loadUnsent() -> Set<String> {
+        if let u = unsentIds { return u }
+        let u = (try? Data(contentsOf: unsentURL)).flatMap { try? JSONDecoder().decode([String].self, from: $0) }.map(Set.init) ?? []
+        unsentIds = u
+        return u
+    }
+
+    public func markUnsent(_ id: String) { updateUnsent { $0.insert(id) } }
+
+    /// Sent after all (the PUT succeeded, or the server's stream echoed it). Returns the ids that were unsent.
+    @discardableResult
+    public func clearUnsent(_ ids: Set<String>) -> Set<String> {
+        var hit: Set<String> = []
+        updateUnsent { u in hit = u.intersection(ids); u.subtract(ids) }
+        return hit
+    }
+
+    private func updateUnsent(_ change: (inout Set<String>) -> Void) {
+        lock.lock(); defer { lock.unlock() }
+        var u = loadUnsent()
+        let before = u
+        change(&u)
+        guard u != before else { return }
+        unsentIds = u
+        try? FileManager.default.createDirectory(at: unsentURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let d = try? JSONEncoder().encode(u.sorted()) { try? d.write(to: unsentURL, options: .atomic) }
+    }
+
     /// 「删除我们群的数据」 / leaving with 「也删掉本机记录」.
     public func deleteAll() {
         lock.lock(); defer { lock.unlock() }
         try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent())
         loaded = []
         ids = []
+        unsentIds = []
     }
 }

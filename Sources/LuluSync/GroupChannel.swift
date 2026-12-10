@@ -311,10 +311,13 @@ public final class GroupChannel {
 
     private func streamIdle() -> TimeInterval { Date().timeIntervalSince(lastStream) }
 
-    private func handleMessages(_ ev: SSEEvent) {
+    /// One event of the messages stream (public for tests, as `handlePresence`).
+    public func handleMessages(_ ev: SSEEvent) {
         lastStream = Date()
         if state != .connected, !isHalted { setState(.connected) }
         guard let (msgs, backlog) = client.messages(from: ev), !msgs.isEmpty else { return }
+        // My own message coming back from the server: it went out (also one that looked failed after a timeout).
+        if !history.clearUnsent(Set(msgs.map(\.id))).isEmpty { onUnsentChanged?() }
         let fresh = history.merge(msgs)
         guard !fresh.isEmpty else { return }
         if fresh.contains(where: { [.join, .leave, .rename].contains($0.kind) || !members.keys.contains($0.from) }) { scheduleMembersRefresh() }
@@ -507,28 +510,58 @@ public final class GroupChannel {
 
     // MARK: Sending
 
-    /// Sends a message to everyone (`to` nil) or one member (still visible to all). Recorded at once.
+    /// My messages being sent right now (not yet failed): the record shows them normally.
+    public private(set) var sending: Set<String> = []
+    /// A message of mine went out after all, or was dropped to be sent again (the record re-reads `history.unsent`).
+    public var onUnsentChanged: (() -> Void)?
+    /// Tests only (`--demo-hooks` command `sendfault`): every message PUT fails like a dead network.
+    public var sendFault = false
+    /// Back-off between the 4 tries of a message (1, 2, 4 s × this); tests make it short.
+    public var sendRetryBase: TimeInterval = 1
+
+    /// Sends a message to everyone (`to` nil) or one member (still visible to all). Recorded at once; until the server
+    /// has it, its id is in `history.unsent` (kept across restarts), so a message that never went out shows as such.
     @discardableResult
     public func send(_ kind: GroupMessage.Kind, to: String? = nil, extra: [String: JSONValue] = [:]) -> GroupMessage {
         let m = GroupMessage.make(kind, from: me, ts: max(nowMs(), (history.newestTs ?? 0) + 1), to: to, extra: extra)
         history.merge([m])
+        let tracked = kind != .emote   // emotes are not lines of the record: nothing to show, nothing to send again
+        if tracked { history.markUnsent(m.id); sending.insert(m.id) }
         onMessages?([m], false)
         enqueue { [weak self] in
             guard let self else { return }
+            defer { self.sending.remove(m.id) }
             for attempt in 0..<4 {
                 do {
+                    if self.sendFault { throw URLError(.notConnectedToInternet) }
                     try await self.client.putMessage(m)
+                    if tracked, !self.history.clearUnsent([m.id]).isEmpty { self.onUnsentChanged?() }
                     return
                 } catch {
                     self.noteError(error)
                     if case FirebaseError.http(let c) = error, c < 500 { break }
-                    try? await Task.sleep(nanoseconds: UInt64(Double(1 << attempt) * 1e9))
+                    if attempt < 3 { try? await Task.sleep(nanoseconds: UInt64(Double(1 << attempt) * self.sendRetryBase * 1e9)) }
                 }
             }
             NSLog("[lulu] group: a %@ message could not be sent", m.kind.raw)
+            self.sending.remove(m.id)
             self.onSendFailed?(m)
         }
         return m
+    }
+
+    /// 「重发」: a message of mine that did not go out is sent again as a NEW message (new ts and key — the others'
+    /// streams only take messages newer than what they have seen); the old one leaves the record.
+    @discardableResult
+    public func resend(_ id: String) -> GroupMessage? {
+        guard !isHalted, history.unsent.contains(id), !sending.contains(id),
+              let old = history.all().first(where: { $0.id == id }) else { return nil }
+        history.remove(ids: [id])
+        history.clearUnsent([id])
+        var extra = old.fields
+        for k in ["from", "k", "nick", "kind", "ts", "v", "character", "color", "outfit", "to"] { extra[k] = nil }
+        if old.kind == .gather { extra["until"] = .int(nowMs() + GroupMessage.gatherMs) }
+        return send(old.kind, to: old.to, extra: extra)
     }
 
     /// The newest message I have seen (the 客厅's record was looked at): `read/<slot>` moves forward.

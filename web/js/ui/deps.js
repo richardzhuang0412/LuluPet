@@ -30,6 +30,8 @@ import { createLocalStore } from "../net/store.js";
 export { createScheduler } from "../net/scheduler.js";
 export { createToolsSync } from "../net/tools-sync.js";
 export { openHistory, messagesFetcher, deleteHistory } from "../net/history-db.js";
+/** 一个人用 (no pair): core/solo.js. */
+export { isSolo, tabsFor, tabFor, pairFeatures, saveSolo, SoloChannel } from "../core/solo.js";
 
 const params = new URLSearchParams(location.search);
 /** Dev only: "fake" / "pip" run the scripted fake channel (js/ui/dev, not deployed). */

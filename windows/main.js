@@ -16,6 +16,7 @@ const {
   dialog,
   session,
   clipboard,
+  Notification,
 } = require("electron");
 const http = require("http");
 const fs = require("fs");
@@ -703,28 +704,29 @@ function togglePetVisible() {
   rebuildTrayMenu();
 }
 
-// 构建并刷新 Windows 系统托盘菜单 🍊
-function rebuildTrayMenu() {
-  if (!tray) return;
+// Windows 系统托盘菜单 🍊 的内容。一个人用（没有配对，渲染进程报 solo）时不放传话 / 去找 TA / 偷看 TA，
+// 「打开完整面板」照样有（面板自己只显示客厅 / 小工具 / 设置）。
+function trayTemplate() {
   const profileTag = cli.profile && cli.profile !== "default" ? ` [${cli.profile}]` : "";
-  const statusLabel = lastTrayInfo.partnerLine
+  const solo = lastTrayInfo.solo === true;
+  const statusLabel = lastTrayInfo.partnerLine && !solo
     ? `${lastTrayInfo.partnerLine}`
     : `噜噜桌宠${profileTag}`;
 
-  const template = [
+  return [
     { label: statusLabel, enabled: false },
     { type: "separator" },
     {
       label: isPetHiddenByTray ? "显示桌宠 (Ctrl+Alt+L)" : "隐藏桌宠 (Ctrl+Alt+L)",
       click: () => togglePetVisible(),
     },
-    {
+    ...(solo ? [] : [{
       label: "💬 打开传话 (Ctrl+Alt+M)",
       click: () => {
         if (isPetHiddenByTray) togglePetVisible();
         sendToRenderer("openCompose");
       },
-    },
+    }]),
     {
       label: "📋 打开完整面板",
       click: () => {
@@ -732,15 +734,15 @@ function rebuildTrayMenu() {
         sendToRenderer("openPanel", { tab: "compose" });
       },
     },
-    {
+    ...(solo ? [] : [{
       label: "🏃 去找 TA 串门",
       click: () => sendToRenderer("visit"),
-    },
+    }]),
     loungeMenuItem(),
-    {
+    ...(solo ? [] : [{
       label: "👀 偷看 TA",
       click: () => sendToRenderer("peek"),
-    },
+    }]),
     { type: "separator" },
     {
       label: "📌 始终置顶",
@@ -784,10 +786,10 @@ function rebuildTrayMenu() {
       label: "⚙️ 设置与连接…",
       click: () => sendToRenderer("openPanel", { tab: "settings" }),
     },
-    {
+    ...(solo ? [] : [{
       label: "📖 双人 Firebase 配置教程",
       click: () => openFirebaseGuide(),
-    },
+    }]),
     ...(newerVersion ? [{ label: `⬆️ 有新版本 v${newerVersion} · 去下载`, click: () => shell.openExternal(updateCheck.RELEASE_PAGE) }] : []),
     { type: "separator" },
     {
@@ -795,7 +797,13 @@ function rebuildTrayMenu() {
       click: () => app.quit(),
     },
   ];
-  tray.setContextMenu(Menu.buildFromTemplate(template));
+}
+
+// 构建并刷新 Windows 系统托盘菜单 🍊
+function rebuildTrayMenu() {
+  if (!tray) return;
+  const profileTag = cli.profile && cli.profile !== "default" ? ` [${cli.profile}]` : "";
+  tray.setContextMenu(Menu.buildFromTemplate(trayTemplate()));
   const tip = lastTrayInfo.unread
     ? `(${lastTrayInfo.unread}) 噜噜桌宠${profileTag}`
     : `噜噜桌宠${profileTag}`;
@@ -827,7 +835,7 @@ function openFirebaseGuide() {
   ];
   const target = candidates.find((p) => fs.existsSync(p));
   if (target) shell.openPath(target);
-  else shell.openExternal("https://github.com/richardzhuang0412/LuluPet/blob/main/docs/firebase-setup.md");
+  else shell.openExternal("https://github.com/richardzhuang0412/LuluConnect/blob/main/docs/firebase-setup.md");
 }
 
 // 注册全局快捷键（与 macOS 版保持一致的键位习惯）
@@ -1097,6 +1105,24 @@ ipcMain.on("desktop:openLounge", (event, opts = {}) => {
   if (!fromApp(event)) return;
   createLoungeWindow({ focus: !(opts && opts.focus === false) });
 });
+// 群的系统通知（客厅窗口没开时有人 @我 / 开黑集合）：由主进程弹，点了打开客厅窗口。
+// 网页 Service Worker 弹的通知（registration.showNotification）在 Electron 里点了不会回到页面（notificationclick 不触发；
+// Windows 虚拟机 v0.24.1 实测），所以这一种不走网页。别的提醒还是网页弹（它们的按钮本来就在网页里处理）。
+const groupNotes = new Set();   // 留着引用：被回收的 Notification 点了就没反应
+ipcMain.on("desktop:notifyGroup", (event, note = {}) => {
+  if (!fromApp(event) || !Notification || !Notification.isSupported()) return;
+  const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+  const title = text(note && note.title, 80);
+  if (!title) return;
+  const n = new Notification({ title, body: text(note && note.body, 200), silent: true, icon: ICON_PATH });
+  const done = () => groupNotes.delete(n);
+  n.on("click", () => { done(); createLoungeWindow({ focus: true }); });
+  n.on("close", done);
+  n.on("failed", done);
+  groupNotes.add(n);
+  if (groupNotes.size > 20) groupNotes.delete(groupNotes.values().next().value);
+  n.show();
+});
 ipcMain.on("desktop:setInGroup", (event, on) => {
   if (!fromApp(event)) return;
   const v = on === true;
@@ -1117,7 +1143,7 @@ ipcMain.on("desktop:setLoungeBadge", (event, n) => {
 });
 
 ipcMain.on("desktop:updateTray", (_event, info = {}) => {
-  lastTrayInfo = { ...lastTrayInfo, ...info };
+  lastTrayInfo = { ...lastTrayInfo, ...info, solo: info?.solo === true };
   rebuildTrayMenu();
 });
 
@@ -1158,6 +1184,11 @@ ipcMain.on("desktop:openFirebaseGuide", () => openFirebaseGuide());
 // 没有它，网页里的 new Notification() 报告「已显示」，屏幕上和通知中心里却什么都没有（Windows 11 虚拟机实测）。
 // 快捷方式同时就是「开始」菜单里的「噜噜桌宠」入口（启动默认配置，和「启动噜噜桌宠.vbs」一样）。
 const APP_USER_MODEL_ID = "LuluPet.Windows";
+// 点通知：Windows 按快捷方式上的 ToastActivatorCLSID 找到程序再把点击交给它。Electron 不设这个 id 时每次启动随机生成一个
+// （注册表 CLSID → exe，快捷方式也跟着改），Windows 记着的却常常是以前那次的 id：点通知没反应，或者去启动别的 exe
+// （Windows 虚拟机实测：点了通知客厅不开，反而打开了以前开发版的 electron.exe）。固定一个，每个版本、x64 / arm64 都一样。
+const TOAST_ACTIVATOR_CLSID = "{60DF0463-486A-4585-B722-DB6029619C20}";
+if (process.platform === "win32" && typeof app.setToastActivatorCLSID === "function") app.setToastActivatorCLSID(TOAST_ACTIVATOR_CLSID);
 function ensureNotificationShortcut() {
   if (process.platform !== "win32") return;
   app.setAppUserModelId(APP_USER_MODEL_ID);
@@ -1169,10 +1200,12 @@ function ensureNotificationShortcut() {
       cwd: app.isPackaged ? path.dirname(process.execPath) : path.resolve(__dirname),
       description: "噜噜桌宠",
       appUserModelId: APP_USER_MODEL_ID,
+      toastActivatorClsid: TOAST_ACTIVATOR_CLSID,
     };
     let have = null;
     try { have = shell.readShortcutLink(lnk); } catch {}
-    const same = have && have.target === want.target && (have.args || "") === want.args && have.appUserModelId === want.appUserModelId;
+    const same = have && have.target === want.target && (have.args || "") === want.args && have.appUserModelId === want.appUserModelId
+      && String(have.toastActivatorClsid || "").toUpperCase() === want.toastActivatorClsid;
     if (!same && !shell.writeShortcutLink(lnk, "create", want)) console.warn("[notify] 无法创建开始菜单快捷方式:", lnk);
   } catch (err) {
     console.warn("[notify] 开始菜单快捷方式:", err);
@@ -1237,3 +1270,6 @@ app.on("will-quit", () => {
 app.on("window-all-closed", () => {
   app.quit();
 });
+
+// 测试用（web/tests/windows-solo.test.mjs）：托盘菜单的内容
+module.exports = { trayTemplate };

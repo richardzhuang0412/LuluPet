@@ -1,6 +1,6 @@
 // 连接 (first run, and 设置 → 连接 → 改连接设置): which server (噜噜中转, the default for new pairs / 高级: our own
 // Firebase), the pair code, seat confirmation (read both seats first — taking TA's seat is the most likely accident),
-// 「清除本机设置」. The config never goes into the URL.
+// 「清除本机设置」. The config never goes into the URL. First run also offers 「一个人用」 (js/ui/solo-setup.js) next to it.
 //   噜噜中转: 「生成配对码」 → an R1 code to copy and send to TA, or paste TA's; no database field
 //             (design/hosted/DESIGN.md §1, §6.2). Stored as {server: "hosted", pairCode, seat}.
 //   Firebase: database URL + 24-char code, exactly as before. Stored as {databaseURL, pairCode, seat}.
@@ -79,7 +79,9 @@ export const RELAY_PRIVACY = [
  * The settings form. `onSave(config)` when a seat is confirmed; `seatsReader(db, code)` (dev swaps a fake one) for
  * Firebase, `hostedSeatsReader(config)` for the relay.
  */
-export function createSetup({ current, onSave, seatsReader = readSeats, hostedSeatsReader = readHostedSeats }) {
+export function createSetup({ current, onSave, heading = null, seatsReader = readSeats, hostedSeatsReader = readHostedSeats }) {
+  // 一个人用 (no pair yet): adding a pair is a new pair, exactly like the first run (设置 → 连接 →「和 TA 配对…」).
+  if (current?.server === "solo") current = null;
   // Existing pairs keep their server; a new pair starts on 噜噜中转.
   let server = current && current.server !== "hosted" ? "firebase" : "hosted";
 
@@ -225,7 +227,7 @@ export function createSetup({ current, onSave, seatsReader = readSeats, hostedSe
   }
 
   const el = h("section.setup", { "aria-label": "设置" },
-    h("h2", current ? "连接" : "第一次用：连上你们的噜噜"),
+    h("h2", heading ?? (current ? "连接" : "第一次用：连上你们的噜噜")),
     h("div.field", h("span.field-label", "服务器"),
       choice("hosted", "噜噜中转（推荐，什么都不用设置）", "作者运行的服务器，消息加密后才经过它"),
       choice("firebase", "高级：自己的 Firebase", "你们自己建的数据库（和以前一样）")),

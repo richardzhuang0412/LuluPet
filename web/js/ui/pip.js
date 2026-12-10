@@ -14,9 +14,9 @@ export const pipSupported = () => "documentPictureInPicture" in window;
 
 /**
  * world: {element, mountIn(doc)}; worldHome: where the element lives normally; compose: {el, focus()}, composeHome;
- * onHeart(); eyeLabel() → "👁️ 2/4" | ""; onEye(); onDoc(doc) for input watching / sound unlock; onState(open).
+ * paired: false (一个人用) leaves out ❤️ and 💬. onHeart(); eyeLabel() → "👁️ 2/4" | ""; onEye(); onDoc(doc) for input watching / sound unlock; onState(open).
  */
-export function createPip({ world, worldHome, compose, composeHome, backdrop, onHeart, eyeLabel, onEye, onDoc, onState }) {
+export function createPip({ world, worldHome, compose, composeHome, backdrop, onHeart, eyeLabel, onEye, onDoc, onState, paired = true }) {
   let win = null;
   let root = null;
   let sim = null;
@@ -30,8 +30,8 @@ export function createPip({ world, worldHome, compose, composeHome, backdrop, on
     const eye = tool("👁️", "眼药水", () => onEye());
     eye.classList.add("eye");
     bar = h("div.pip-bar",
-      tool("❤️", "给TA发一颗爱心", () => onHeart()),
-      tool("💬", "传话", () => toggleCompose()),
+      paired ? tool("❤️", "给TA发一颗爱心", () => onHeart()) : null,   // 一个人用: nobody to send to
+      paired ? tool("💬", "传话", () => toggleCompose()) : null,
       eye,
       tool("↩︎", "回到大窗口", () => back()));
     root.classList.add("pip");

@@ -3,6 +3,8 @@
 //
 //   const ch = new GroupChannel({config, deviceId, store});
 //   ch.addEventListener("members" | "presence" | "room" | "message" | "meta" | "connection", (e) => e.detail);
+//   my own sends: "sent" (at once) → "sendOk" | "sendFailed" (3 tries; kept in `outbox` / store "outbox" across
+//   restarts until ch.resend(id), which emits "unsent" for the old one and sends a fresh copy)
 //   await ch.start();  ch.sendText("hi", {to: "m2"});  ch.writeRoom(pos);  ch.setRoomOpen(true);  ch.stop();
 //
 // Only the active device writes: the tab holding the Web Lock, and only while the group seat rule lets it
@@ -22,6 +24,7 @@ import {
 import { groupErrorReason, groupFeedReason, cleanProfile } from "../core/group-config.js";
 import { MessageFeed, FirebaseError } from "./firebase.js";
 import { createGroupDb } from "./group-db.js";
+import { createLocalStore } from "./store.js";
 import { PresenceStream } from "./presence-stream.js";
 import { createScheduler } from "./scheduler.js";
 
@@ -33,9 +36,14 @@ export const GROUP_TIMING = Object.freeze({
   cursorWriteMs: 5000,
   leaveRefreshMs: 3000,        // members are read again this long after a leave message (the records go after it)
   firstBacklogDays: 7,         // a new member sees the last week of the record
+  housekeepAfterMs: 60_000,    // own Firebase: old messages are cleaned this long after start…
+  housekeepEveryMs: 86_400_000, // …at most once a day per browser
+  retentionMs: 365 * 86_400_000, // messages older than a year go (the relay does it server-side)
 });
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const OUTBOX_MAX = 30;
+const BASE_FIELDS = new Set(["id", "from", "k", "nick", "kind", "ts", "v", "character", "outfit", "color"]);
 const SYSTEM_REFRESH = new Set(["join", "leave", "rename", "recode"]);
 export const REMOVED_REASON = "你已经不在这个群里了（在别的设备上退出了，或者这个位置换了人）";
 export const DELETED_REASON = "这个群已经被删掉了（有人点了「删除我们的群数据」）";
@@ -83,6 +91,9 @@ export class GroupChannel extends EventTarget {
     const stored = Number(store?.get("cursorTs"));
     this.cursorTs = Number.isSafeInteger(stored) && stored > 0 ? stored : 0;
     this.readTs = Number(store?.get("readTs")) || 0;
+    // Messages that did not go out (3 tries failed): kept in the store across restarts, shown as 「没发出去 · 重发」.
+    const box = store?.get("outbox");
+    this.outbox = Array.isArray(box) ? box.filter((m) => isObj(m) && typeof m.id === "string" && typeof m.kind === "string" && Number.isSafeInteger(m.ts)).slice(-OUTBOX_MAX) : [];
     this.readWritten = 0;
     this.cursorTimer = null;
     this.onPageHide = () => { this.writeRead({ keepalive: true }); };
@@ -169,6 +180,25 @@ export class GroupChannel extends EventTarget {
     this.beat();
     this.later(() => this.tick(s), this.t.heartbeatMs);
     this.later(() => this.presenceTick(s), this.t.presencePollMs);
+    if (this.config.server === "firebase") this.later(() => this.housekeep(s), this.t.housekeepAfterMs);
+  }
+
+  /**
+   * Own Firebase has no server-side housekeeping (the relay deletes messages older than a year itself): whoever is
+   * online cleans them, at most once a day per device (group-protocol §7; the documented `groups` rules let any
+   * member delete). Returns how many messages went.
+   */
+  async housekeep(s = this.session) {
+    if (s !== this.session || !s || this.config.server !== "firebase" || !this.canWrite) return 0;
+    const now = this.clock();
+    const last = Number(this.store?.get("cleanedAt")) || 0;
+    if (now - last < this.t.housekeepEveryMs) return 0;
+    try {
+      const n = await this.db.deleteOld(now - this.t.retentionMs, { timeoutMs: 20_000 });
+      this.store?.set("cleanedAt", now);
+      if (n) this.emit("housekept", { deleted: n });
+      return n;
+    } catch { return 0; }
   }
 
   halted() { return ["closed", "removed", "unsupported", "misconfigured"].includes(this._state) && !this.feed; }
@@ -328,6 +358,8 @@ export class GroupChannel extends EventTarget {
     }
     msgs.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
     if (!msgs.length) return;
+    // A send that looked failed (a timeout) may have reached the server after all: its echo takes it off the outbox.
+    if (this.outbox.length) this.dropOutbox(new Set(msgs.map((m) => m.id)));
     const newest = msgs[msgs.length - 1].ts;
     if (newest > this.cursorTs) { this.cursorTs = newest; this.store?.set("cursorTs", newest); }
     this.log?.put(msgs).catch(() => {});
@@ -422,14 +454,45 @@ export class GroupChannel extends EventTarget {
     this.sentIds.add(id);
     const out = { ...msg, id };
     this.emit("sent", { msg: out });
+    const retryMs = this.t.sendRetryMs ?? 800;
     for (let attempt = 0; attempt < 3; attempt++) {
-      try { await this.db.put(`messages/${id}`, msg, { timeoutMs: 20_000 }); return out; } catch (e) {
+      try {
+        await this.db.put(`messages/${id}`, msg, { timeoutMs: 20_000 });
+        this.emit("sendOk", { id });
+        return out;
+      } catch (e) {
         if (e instanceof FirebaseError && e.kind === "http") break;
-        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, retryMs * (attempt + 1)));
       }
     }
+    // Kept (across restarts) until it is sent again, or its echo shows it went out after all.
+    this.outbox = [...this.outbox.filter((m) => m.id !== id), out].slice(-OUTBOX_MAX);
+    this.store?.set("outbox", this.outbox);
     this.emit("sendFailed", { msg: out });
     throw new Error("send failed");
+  }
+
+  dropOutbox(ids) {
+    const gone = this.outbox.filter((m) => ids.has(m.id));
+    if (!gone.length) return;
+    this.outbox = this.outbox.filter((m) => !ids.has(m.id));
+    this.store?.set("outbox", this.outbox);
+    for (const m of gone) this.emit("sendOk", { id: m.id });
+  }
+
+  /**
+   * 「重发」: a message of the outbox goes out again as a NEW message (new ts and key: the others' streams only take
+   * messages newer than what they have seen). The old line goes ("unsent"), the new one comes with "sent".
+   */
+  async resend(id) {
+    const m = this.outbox.find((o) => o.id === id);
+    if (!m || ["closed", "removed"].includes(this._state)) return null;
+    this.outbox = this.outbox.filter((o) => o.id !== id);
+    this.store?.set("outbox", this.outbox);
+    this.emit("unsent", { id });
+    const extra = Object.fromEntries(Object.entries(m).filter(([k]) => !BASE_FIELDS.has(k)));
+    if (m.kind === "gather") extra.until = this.clock() + GATHER_MS;
+    return this.send(m.kind, extra);
   }
 
   sendText(text, { to } = {}) {
@@ -502,6 +565,20 @@ export class GroupChannel extends EventTarget {
     await this.db.delGroup({ timeoutMs: 20_000 });
     this.stop();
   }
+}
+
+/**
+ * The channel's small state (cursor, read cursor, outbox, cleanedAt) in localStorage `lulupet.groupState.*` belongs to
+ * one group: another group (joined after leaving, or a new code) starts from scratch, else its first week of record
+ * would be skipped (the old group's cursor) and the old group's unsent lines would show up in it.
+ */
+export function groupStateStore(storage, routingId) {
+  const store = createLocalStore(storage, "lulupet.groupState.");
+  if (store.get("rid") !== routingId) {
+    for (const k of ["cursorTs", "readTs", "outbox", "cleanedAt"]) store.remove(k);
+    store.set("rid", routingId);
+  }
+  return store;
 }
 
 export function memberBody(k, profile, joinedAt, at) {

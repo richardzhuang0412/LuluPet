@@ -30,6 +30,7 @@ import { createMiniTools } from "./tools.js";
 import { createMiniCompose } from "./compose.js";
 import { modeSection } from "./settings-section.js";
 import { icon } from "./icons.js";
+import { createMiniLounge } from "./lounge-row.js";
 
 const WIDE = "(min-width: 720px)";
 
@@ -131,12 +132,20 @@ export async function runMinimal(config, { version }) {
   const stripBtn = h("button.mi-strip", { type: "button", "aria-expanded": "false", onclick: () => toggleTools() },
     h("span.mi-strip-label", "小工具"), stripBits, icon("chevron", 16));
   const toolsAside = h("aside.mi-tools", { "aria-label": "小工具" }, stripBtn, tools.el);
-  const main = h("div.mi-main", h("div.mi-chat", history.el), notices.el, compose.el);
+  // 群 / 客厅: one plain row 「🏠 客厅 · N 人在」 (js/ui/minimal/lounge-row.js), the room itself only when clicked
+  const lounge = createMiniLounge({
+    deviceId: deviceId(),
+    isQuiet: () => dnd.isOn() || pomodoro.focusing(),
+    look: () => groupLook(),
+    openSettings: () => openSettings(),
+  });
+  const groupLook = () => ({ pose: dnd.isOn() ? "dnd" : pomodoro.focusing() ? "focus" : "idle", dnd: dnd.status(), focus: pomodoro.focus() });
+  const main = h("div.mi-main", lounge.el, h("div.mi-chat", history.el), notices.el, compose.el);
   setChildren(host, head, banner, dndRow, h("div.mi-body", toolsAside, main));
   history.el.classList.add("mi-history");
 
   const settings = createSettingsTab({
-    config, me, minimal: true,
+    config, me, minimal: true, groupSection: (rerender) => lounge.settingsSection(rerender),
     modeSection: () => modeSection({ minimal: true, onChange: () => { applyPrefs(); settings.render(); } }),
     seatInfo: () => ({ character: myCharacter(), mode: myMode(), place: state.mine?.place }),
     editConnection: () => openSheet({ icon: "🔗", title: "连接", body: createSetup({ current: config, onSave: () => location.reload() }).el }),
@@ -300,6 +309,7 @@ export async function runMinimal(config, { version }) {
     channel.setLook?.({ outfit: outfits.yielding() ? undefined : outfits.current(), pose });
     channel.setDnd?.(dnd.status());
     channel.setFocus?.(pomodoro.focus());
+    lounge.setLook(groupLook());
   }
 
   // ---- header / title / strip ----
@@ -482,6 +492,8 @@ export async function runMinimal(config, { version }) {
   refresh();
   countTodos();
   history.open();
+  lounge.group.onChange(() => settings.render());
+  lounge.start().catch(console.error);
   Promise.resolve(channel.start()).catch((e) => {
     console.error(e);
     connEl.textContent = "未连接：" + (e?.message || "出错了");

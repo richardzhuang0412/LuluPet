@@ -84,3 +84,9 @@ export function toolBits({ water, stand, eye, pomo }) {
   if (eye?.on) out.push({ id: "eye", text: eye.showing ? "👁️ 该滴了" : `👁️ ${eye.done}/${eye.total}`, due: !!eye.showing });
   return out;
 }
+
+/** 极简模式's 客厅 row: 「🏠 客厅 · 3 人在」 and, while it is closed, 「2 条新消息」 (no dots, no animation). */
+export function loungeRowText({ online = 0, unread = 0, open = false } = {}) {
+  const n = Math.max(0, Math.trunc(unread) || 0);
+  return { main: `🏠 客厅 · ${Math.max(0, online)} 人在`, unread: !open && n ? `${n > 99 ? "99+" : n} 条新消息` : "" };
+}

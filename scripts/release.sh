@@ -39,7 +39,7 @@ for a in "$@"; do
 done
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "用法 / usage: scripts/release.sh [--dry-run] [--no-install] x.y.z" >&2; exit 2; }
 
-REPO="richardzhuang0412/LuluPet"
+REPO="richardzhuang0412/LuluConnect"
 AUTHOR_NAME="Richard Zhuang"
 AUTHOR_EMAIL="richardzhuang0412@berkeley.edu"
 TRAILER="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
@@ -293,14 +293,14 @@ for e in json.load(open("assets/changelog.json", encoding="utf-8")):
         print("\n".join("- " + it for it in e["items"]))
         # Install footer (first-time installers land on this page): keep in sync with .claude/skills/release/SKILL.md.
         print("\n---\n第一次安装？先把 LuluPet 拖进「应用程序」，再按 "
-              "[README「安装」第 3 步](https://github.com/richardzhuang0412/LuluPet#安装3-步)放行"
+              "[README「安装」第 3 步](https://github.com/richardzhuang0412/LuluConnect#安装3-步)放行"
               "（macOS 15 / 26：系统设置 → 隐私与安全性 → 仍要打开）。"
               "Apple 芯片（M1 及以后）、macOS 14+，约 190 MB。")
         import os
         if os.environ.get("WIN", "0") != "0":
             print("\nWindows 10 / 11：下载 `LuluPet-Windows-Setup-x64.exe`（大多数电脑）或 `-arm64.exe`（骁龙等 ARM 电脑），"
                   "双击安装；第一次会出现「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」"
-                  "（[说明](https://github.com/richardzhuang0412/LuluPet/blob/main/windows/README.md#安装windows-10--11)）。")
+                  "（[说明](https://github.com/richardzhuang0412/LuluConnect/blob/main/windows/README.md#安装windows-10--11)）。")
 PY
 }
 

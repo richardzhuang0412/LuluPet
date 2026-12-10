@@ -3,7 +3,8 @@
 // js/ui/petmode.js) and 展开面板 (tabs / phones: world on top or left, panel tabs 传话 · 记录 · 小工具 · 设置); 🍊 menu;
 // 置顶小窗 (PiP) moves the world element; controllers for 勿扰 / 番茄钟 / 换装 / 喝水站立 / 眼药水 live in js/ui.
 
-import { DEV, loadNet, v2, TZ, build, msgKey, allowsIntimate, decodeReply, SEATS, dndActive, focusActive, createScheduler, createToolsSync } from "./ui/deps.js";
+import { DEV, loadNet, v2, TZ, build, msgKey, allowsIntimate, decodeReply, SEATS, dndActive, focusActive, createScheduler, createToolsSync,
+  isSolo, tabsFor, tabFor, pairFeatures, SoloChannel } from "./ui/deps.js";
 import { h, $, setChildren, toast, nameOf, setToastDoc } from "./ui/dom.js";
 import { store, deviceId, loadConfig } from "./ui/store.js";
 import { loadManifest, stickerById, outfitOf, getManifest } from "./ui/assets.js";
@@ -12,6 +13,7 @@ import { createCompose } from "./ui/compose.js";
 import { createWeatherCard, snapshotFor } from "./ui/weather-card.js";
 import { createAwayCard } from "./ui/away-card.js";
 import { createSetup, noteHostedPartner } from "./ui/setup.js";
+import { createSoloSetup } from "./ui/solo-setup.js";
 import { createPip, pipSupported } from "./ui/pip.js";
 import { connectionLine, partnerBadge, partnerNote } from "./ui/status.js";
 import { watchInput, idlePermission, startIdle, onActiveChange } from "./ui/activity.js";
@@ -76,7 +78,8 @@ async function main() {
   });
   // 极简模式 (js/ui/minimal): per device, never on a phone; no pet, so the 桌宠小窗 handover doesn't apply.
   const mini = minimalPrefs.get();
-  let minimal = useMinimal(mini, { phone: isPhone() });
+  const solo = isSolo(loadConfig());   // 一个人用: no pair inbox to show, so never 极简模式
+  let minimal = !solo && useMinimal(mini, { phone: isPhone() });
   if (minimal) {
     if (mini.discreet) { document.title = titleText({ discreet: true }); setFavicon(true); }
     if (isPetPopup()) { store.set("petPopup", false); window.close(); }   // a pet popup from before: the tab takes over
@@ -99,7 +102,7 @@ async function main() {
 
   const config = loadConfig();
   if (!config) return showSetup();
-  if (!minimal && shouldOffer(mini, { phone: isPhone(), fine: finePointer(), popup: isPetPopup() })) {
+  if (!minimal && !solo && shouldOffer(mini, { phone: isPhone(), fine: finePointer(), popup: isPetPopup() })) {
     minimal = await (await import("./ui/minimal/choice.js")).chooseMode(view.setup);
   }
   if (minimal) {
@@ -131,8 +134,23 @@ function showParked() {
 async function showSetup() {
   if (isStandalone()) try { window.resizeTo(440, 700); } catch { /* not allowed */ }   // a pet-sized window from before
   const seatsReader = DEV ? (await import("./ui/dev/fake-channel.js")).fakeReadSeats : undefined;
-  const setup = createSetup({ current: null, seatsReader, onSave: () => location.reload() });
-  setChildren(view.setup, setup.el);
+  // Two ways in: 和 TA 配对 (the pairing form, as before) or 一个人用 / 只加群 (js/ui/solo-setup.js), like the Mac's
+  // welcome window offers 一个人 next to 情侣 / 朋友.
+  const pair = createSetup({ current: null, seatsReader, heading: "和 TA 配对", onSave: () => location.reload() });
+  const solo = createSoloSetup({ onSave: () => location.reload() });
+  let path = new URLSearchParams(location.search).get("setup") === "solo" ? "solo" : "pair";
+  const show = () => { pair.el.hidden = path !== "pair"; solo.el.hidden = path !== "solo"; };
+  const choice = (value, title, sub) => {
+    const radio = h("input", { type: "radio", name: "path", value, checked: path === value });
+    radio.addEventListener("change", () => { path = value; show(); });
+    return h("label.seat-option", radio, h("span.seat-text", h("b", title), h("div.muted.small", sub)));
+  };
+  const pick = h("section.first-choice", { "aria-label": "怎么用" },
+    h("h2", "第一次用噜噜"),
+    choice("pair", "和 TA 配对", "两个人各有一只，能传话、串门、偷看"),
+    choice("solo", "一个人用 / 只加群（不用配对）", "桌面上住一只自己的宠物；有群邀请的话可以直接加入"));
+  setChildren(view.setup, pick, pair.el, solo.el);
+  show();
   document.body.classList.add("first-run");
   view.setup.hidden = false;
 }
@@ -157,6 +175,11 @@ const layout = () => layoutFor({ standalone: isStandalone(), phone: isPhone(), p
 
 async function run(config) {
   const me = config.seat;
+  // 一个人用 (core/solo.js): no pair channel, no 传话 / 记录 / 去找TA / 偷看 / TA's line; the pet, the tools, the
+  // 客厅 and the settings stay. Paired configs get every feature, exactly as before.
+  const solo = isSolo(config);
+  const can = pairFeatures(config);
+  const TABS_SHOWN = tabsFor(config);
   const ta = SEATS.find((s) => s !== me);
   view.main.hidden = false;
   backdrop.load();
@@ -191,10 +214,10 @@ async function run(config) {
   const partnerFocus = () => (state.online && focusActive(state.partner?.focus, Date.now()) ? state.partner.focus : null);
 
   const { createChannel, createStore } = await loadNet();
-  const channel = createChannel({ config, store: createStore(), deviceId: deviceId(),
-    defaultOutfits: { lulu: outfitOf("lulu"), lumei: outfitOf("lumei") } });
+  const channel = can.channel ? createChannel({ config, store: createStore(), deviceId: deviceId(),
+    defaultOutfits: { lulu: outfitOf("lulu"), lumei: outfitOf("lumei") } }) : new SoloChannel({ config });
   // 噜噜中转: device activity only matters for push, which the relay does not send yet (DESIGN §1.4, §2.4) → not written.
-  if (DEV !== "fake" && DEV !== "pip" && config.server !== "hosted") import("./net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);   // which device I'm using → push routing
+  if (can.channel && DEV !== "fake" && DEV !== "pip" && config.server !== "hosted") import("./net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);   // which device I'm using → push routing
   const log =(line) => console.log("[lulu]", line);
 
   let started = false;   // set once every piece below exists (controllers may call back while being built)
@@ -210,7 +233,7 @@ async function run(config) {
     onEvent: (e) => pomodoroEvent(e),
   });
   const eyedrops = createEyedrops({
-    sync: createToolsSync({ config, deviceId: deviceId() }),
+    sync: can.toolsSync ? createToolsSync({ config, deviceId: deviceId() }) : null,   // solo: this browser only
     deviceId: deviceId(), scheduler, log,
     show: ({ slot, copy, shown, notify: n }) => {
       if (shown === 1) world.playTool("eyedrops");
@@ -273,7 +296,7 @@ async function run(config) {
     onDone: (msgs) => { for (const m of msgs.slice().sort((a, b) => a.ts - b.ts)) markRead(m); },
   });
   const yieldNote = h("div.yield-note", { hidden: true }, "家里的 Mac 在线，TA 看到的是 Mac 上的状态");
-  const history = createHistoryTab({ config, me, partnerName: taName });
+  const history = can.history ? createHistoryTab({ config, me, partnerName: taName }) : { el: h("div"), add() {}, open() {} };
   const tools = createToolsTab({ pomodoro, reminders, eyedrops, onSettingsChange: () => refreshUi() });
   // ---- 群 / 客厅 (separate from the pair: own config, channel, lock and record) ----
   const desktopBridge = window.luluDesktop?.isDesktop ? window.luluDesktop : null;
@@ -286,16 +309,18 @@ async function run(config) {
     openSettings: () => showPanel("settings"),
     desktop: desktopBridge,
     look: () => groupLook(),
+    myLook: () => ({ character: myCharacter(), outfit: outfits.current() }),
   });
   const groupLook = () => ({ pose: dnd.isOn() ? "dnd" : pomodoro.focusing() ? "focus" : state.worldPose, dnd: dnd.status(), focus: pomodoro.focus() });
   const settings = createSettingsTab({
     config, me, groupSection: (rerender) => group.settingsSection(rerender),
     seatInfo: () => ({ character: myCharacter(), mode: myMode(), place: state.mine?.place }),
-    editConnection: () => openSheet({ icon: "🔗", title: "连接", body: createSetup({ current: config, onSave: () => location.reload() }).el }),
+    editConnection: () => openSheet({ icon: "🔗", title: "连接", body: createSetup({ current: config, heading: solo ? "和 TA 配对" : null, onSave: () => location.reload() }).el }),
     // 噜噜中转 data deleted: like the Mac (back to the welcome window), this tab leaves the pair. The channel stops
     // first (no heartbeat, no sign-off on unload), else it would write its presence into the emptied room again.
     // The chat history in this browser stays.
     leaveRelay: () => { channel.stop(); store.remove("config"); setTimeout(() => location.reload(), 1200); },
+    setCharacter: (c) => { store.set("config", { server: "solo", character: c }); location.reload(); },   // 一个人用 only
     placeWindow, canPlaceWindow: () => isStandalone() || !!petMode,
     backdrop, layout: () => (petMode ? "pet" : "panel"),
     canChooseLayout: () => (isStandalone() || !!DEV) && !isPhone(),
@@ -308,7 +333,7 @@ async function run(config) {
     onPrefs: (o = {}) => applyPrefs(o),
     downloadAll: (onProgress) => prefetch(prefetchList(looks(), { full: true }), { onProgress }),
     intimate,
-    modeSection: () => (isPhone() ? null : modeSection({ minimal: false })),
+    modeSection: () => (isPhone() || !can.minimal ? null : modeSection({ minimal: false })),
   });
   const loungePane = h("div.pane-lounge-inner");
   const panes = {
@@ -323,8 +348,11 @@ async function run(config) {
   compose.render();
 
   const askedTab = new URLSearchParams(location.search).get("tab");   // manifest shortcuts: ?tab=compose / ?tab=tools
-  let tab = TABS.includes(askedTab) ? askedTab : TABS.includes(store.get("panelTab")) ? store.get("panelTab") : "compose";
+  for (const b of view.tabbar.querySelectorAll("[role=tab]")) b.hidden = !TABS_SHOWN.includes(b.dataset.tab);
+  const shownTab = (t) => tabFor(config, t, { inGroup: !!group.config });   // solo: 传话 / 记录 → 客厅 or 小工具
+  let tab = shownTab(TABS.includes(askedTab) ? askedTab : TABS.includes(store.get("panelTab")) ? store.get("panelTab") : "compose");
   function selectTab(t) {
+    t = shownTab(t);
     tab = t;
     store.set("panelTab", t);
     for (const b of view.tabbar.querySelectorAll("[role=tab]")) {
@@ -341,13 +369,17 @@ async function run(config) {
   view.tabbar.addEventListener("click", (e) => { const b = e.target.closest("[role=tab]"); if (b) selectTab(b.dataset.tab); });
   view.tabbar.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    const i = TABS.indexOf(tab) + (e.key === "ArrowRight" ? 1 : -1);
-    selectTab(TABS[(i + TABS.length) % TABS.length]);
+    const i = TABS_SHOWN.indexOf(tab) + (e.key === "ArrowRight" ? 1 : -1);
+    selectTab(TABS_SHOWN[(i + TABS_SHOWN.length) % TABS_SHOWN.length]);
     view.tabbar.querySelector(`[data-tab="${tab}"]`).focus();
   });
   group.mountPane(loungePane, () => tab === "lounge");
   group.onChange(() => { settings.render(); desktopBridge?.setInGroup?.(!!group.config); });   // Windows: 「打开客厅」 or 「群…」 in the tray
-  group.start().catch(console.error);
+  // 一个人用, just joined on the first-run page (core/solo.js saveSolo): Windows opens the 客厅 window once (the web
+  // page already lands on the 客厅 tab)
+  const openLoungeOnce = store.get("openLoungeOnce", false) === true;
+  if (openLoungeOnce) store.set("openLoungeOnce", false);
+  group.start().then(() => { if (openLoungeOnce && group.config && desktopBridge?.openLounge) desktopBridge.openLounge({ focus: true }); }).catch(console.error);
   selectTab(tab);
 
   // ---- 桌宠模式 / where the panel shows ----
@@ -358,10 +390,12 @@ async function run(config) {
     });
     petMode.start();
   } else placeWindow();
-  view.composeBtn.hidden = !petMode;
+  view.composeBtn.hidden = !petMode || !can.compose;
   view.composeBtn.onclick = () => showPanel("compose", { compact: true });
   /** The panel at a tab: its own small window in 桌宠模式 (compact = just the 传话 box), else the tab here. */
   function showPanel(t, { compact = false } = {}) {
+    t = shownTab(t);
+    if (t !== "compose") compact = false;   // the small window is only the 传话 box
     if (petMode) return petMode.openPanel(t, { compact });
     selectTab(t);
     if (t === "compose") compose.focus();
@@ -369,7 +403,7 @@ async function run(config) {
 
   // ---- PiP ----
   const pip = createPip({
-    world, worldHome: view.worldHost, compose, composeHome: panes.compose, backdrop,
+    world, worldHome: view.worldHost, compose, composeHome: panes.compose, backdrop, paired: can.compose,
     onHeart: () => act("heart"),
     eyeLabel: () => eyedrops.titleBit(),
     onEye: () => {
@@ -493,6 +527,7 @@ async function run(config) {
   }
 
   function act(kind) {
+    if (!can.channel) return;   // 一个人用: nobody to send to (the Windows tray / PiP don't offer these then)
     if (kind === "heart") return send({ kind: "poke" });
     if (kind === "water" || kind === "stand") return send({ kind: "remind", remind: kind });
     if (kind === "visit") {
@@ -686,6 +721,7 @@ async function run(config) {
   }
 
   function renderPartner() {
+    if (!can.partnerLine) { view.ta.textContent = ""; return; }   // 一个人用: no TA
     const now = Date.now();
     // Before the first presence read, "还没上线过" would be a false alarm.
     const b = state.partnerKnown ? partnerBadge(state.partner, state.online, now) : { dot: "⏳", text: "看看 TA 在不在…" };
@@ -708,15 +744,15 @@ async function run(config) {
       const dndOn = dnd.isOn();
       const yieldHint = outfits.yielding() ? "家里的 Mac 在线，造型跟着 Mac" : null;
       return [
-        { note: `${taName()}：${b.dot} ${b.text}` },
+        can.partnerLine ? { note: `${taName()}：${b.dot} ${b.text}` } : null,
         dndOn ? { note: dnd.statusLine() } : null,
         pomodoro.state().phase !== "idle" ? { note: `🍅 ${pomodoro.stateLine()}` } : null,
-        { separator: true },
-        { label: "传话…", onClick: () => showPanel("compose", { compact: true }) },
+        can.partnerLine || dndOn || pomodoro.state().phase !== "idle" ? { separator: true } : null,
+        can.compose ? { label: "传话…", onClick: () => showPanel("compose", { compact: true }) } : null,
         petMode ? { label: "打开面板…", onClick: () => showPanel(tab) } : null,
-        { label: "去找TA 🏃", onClick: () => act("visit"), disabled: !state.online },
-        { label: "偷看 TA 👀", onClick: () => act("peek") },
-        { separator: true },
+        can.visit ? { label: "去找TA 🏃", onClick: () => act("visit"), disabled: !state.online } : null,
+        can.peek ? { label: "偷看 TA 👀", onClick: () => act("peek") } : null,
+        can.compose || petMode ? { separator: true } : null,
         { label: dndOn ? "勿扰模式（开）" : "勿扰模式", submenu: [
           dndOn ? { label: dnd.offTitle(), onClick: () => dnd.turnOff() } : null,
           { header: "心情" },
@@ -759,7 +795,7 @@ async function run(config) {
         isPetPopup() ? { label: "收回到网页", onClick: backToTab } : null,
         { separator: true },
         { label: "设置…", onClick: () => showPanel("settings") },
-        !isPhone() ? { label: "极简模式（适合上班）", onClick: () => switchMode(true) } : null,
+        !isPhone() && can.minimal ? { label: "极简模式（适合上班）", onClick: () => switchMode(true) } : null,
         { label: todoCount ? `待设置（${todoCount}）` : "待设置", onClick: () => { if (petMode) showPanel("settings"); openTodos(todoCtx, setTodoCount); } },
         { label: "更新日志…", onClick: () => { if (petMode) showPanel("settings"); openChangelog(version); } },
       ];
@@ -902,7 +938,7 @@ async function run(config) {
       buttons: [{ title: "看看", primary: true }, { title: "知道了" }] })
       .then((i) => { if (i === 0) { showPanel("settings"); openChangelog(version, seen); } });
   });
-  const looks = () => [{ character: myCharacter(), outfit: outfits.current() }, partnerLook()];
+  const looks = () => [{ character: myCharacter(), outfit: outfits.current() }, ...(solo ? [] : [partnerLook()])];
   setTimeout(() => { if (navigator.serviceWorker?.controller) prefetch(prefetchList(looks()), { background: true }); }, 8000);
 
   if (DEV) {

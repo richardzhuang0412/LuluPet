@@ -8,6 +8,8 @@ import { localPair, broadcastEndpoint, LOUNGE_CHANNEL } from "../js/ui/lounge/po
 import { createLoungeController, describeGroupMessage } from "../js/ui/lounge/controller.js";
 import { clipFor, fidgetsOf, EMOTES } from "../js/ui/lounge/clips.js";
 import { isRoomPos } from "../js/core/group.js";
+import { groupStateStore } from "../js/net/group-channel.js";
+import { loungeRowText } from "../js/ui/minimal/logic.js";
 
 const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../assets/manifest.json", import.meta.url)), "utf8"));
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -219,4 +221,89 @@ test("controller: a 集合 still running when the device (re)starts comes back f
   await wait(20);
   assert.deepEqual(got.filter((m) => m.type === "state").at(-1).snap.gather.replies, { m1: "in" });
   ctl.stop();
+});
+
+test("controller: my sends are in the record at once; a failed one says 「没发出去」 and 重发 goes to the channel; the outbox survives a restart", async () => {
+  const ch = fakeChannel();
+  const now = Date.now();
+  const mine = (id, text, ts) => ({ id, kind: "text", from: "m1", k: "a".repeat(16), nick: "小王", color: 0, text, ts });
+  ch.outbox = [mine("old1", "昨天没发出去的", now - 60_000)];
+  const resent = [];
+  ch.resend = (id) => { resent.push(id); return Promise.resolve({ id: "new1" }); };
+  const ctl = createLoungeController({ channel: ch });
+  const [a, b] = localPair();
+  ctl.attach(a);
+  const got = [];
+  b.onMessage((m) => got.push(m));
+  b.post({ type: "hello", view: "v1" });
+  await wait(20);
+  const lines = () => got.filter((m) => m.type === "state").at(-1).snap.log;
+  assert.deepEqual(lines().map((l) => [l.id, !!l.failed]), [["old1", true]], "an unsent line from before the restart");
+
+  ch.fire("sent", { msg: mine("t1", "在吗", now) });
+  await wait(10);
+  assert.deepEqual(lines().map((l) => [l.id, !!l.failed]), [["old1", true], ["t1", false]], "my line shows at once");
+  ch.fire("sendFailed", { msg: mine("t1", "在吗", now) });
+  await wait(10);
+  assert.equal(lines().find((l) => l.id === "t1").failed, true);
+  ch.fire("message", { msg: mine("t1", "在吗", now), backlog: false, own: true });   // its echo: it went out after all
+  await wait(10);
+  assert.equal(lines().find((l) => l.id === "t1").failed, undefined);
+  assert.equal(lines().filter((l) => l.id === "t1").length, 1, "no double line");
+
+  b.post({ type: "resend", id: "old1" });
+  await wait(10);
+  assert.deepEqual(resent, ["old1"]);
+  ch.fire("unsent", { id: "old1" });
+  await wait(10);
+  assert.deepEqual(lines().map((l) => l.id), ["t1"], "the old line goes; the fresh copy comes with its own 'sent'");
+  ctl.stop();
+});
+
+test("group state in localStorage belongs to one group: another routing id starts clean", () => {
+  const mem = new Map();
+  const storage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  const s1 = groupStateStore(storage, "a".repeat(32));
+  s1.set("cursorTs", 123); s1.set("outbox", [{ id: "x" }]); s1.set("cleanedAt", 5);
+  assert.equal(groupStateStore(storage, "a".repeat(32)).get("cursorTs"), 123, "same group: kept");
+  const s2 = groupStateStore(storage, "b".repeat(32));
+  assert.equal(s2.get("cursorTs"), null);
+  assert.equal(s2.get("outbox"), null);
+  assert.equal(s2.get("cleanedAt"), null);
+});
+
+test("极简模式 客厅 row: 「🏠 客厅 · N 人在」, unread only while the room is closed", () => {
+  assert.deepEqual(loungeRowText({ online: 3, unread: 0 }), { main: "🏠 客厅 · 3 人在", unread: "" });
+  assert.deepEqual(loungeRowText({ online: 1, unread: 2 }), { main: "🏠 客厅 · 1 人在", unread: "2 条新消息" });
+  assert.equal(loungeRowText({ online: 1, unread: 120 }).unread, "99+ 条新消息");
+  assert.equal(loungeRowText({ online: 2, unread: 4, open: true }).unread, "");
+});
+
+test("controller: lines written before the member list knew their sender get the colour once it does (a new member's 「加入了群」)", async () => {
+  const ch = fakeChannel();
+  const ctl = createLoungeController({ channel: ch });
+  const [a, b] = localPair();
+  ctl.attach(a);
+  const got = [];
+  b.onMessage((m) => got.push(m));
+  b.post({ type: "hello", view: "v1" });
+  const k3 = "c".repeat(16);
+  ch.fire("message", { msg: { id: "j3", kind: "join", from: "m3", k: k3, nick: "小美", color: 2, ts: Date.now() }, backlog: false, own: false });
+  ch.fire("message", { msg: { id: "t3", kind: "text", from: "m3", k: k3, nick: "小美", color: 2, text: "大家好", ts: Date.now() + 1 }, backlog: false, own: false });
+  await wait(20);
+  const lines = () => got.filter((m) => m.type === "state").at(-1).snap.log;
+  assert.deepEqual(lines().map((l) => l.former), [true, true], "not a member yet → grey");
+  ch.members.m3 = { slot: "m3", k: k3, nick: "小美", character: "lumei", color: 2 };
+  ch.fire("members", { members: ch.members });
+  await wait(20);
+  assert.deepEqual(lines().map((l) => [l.id, l.former, l.color]), [["j3", false, 2], ["t3", false, 2]]);
+  ctl.stop();
+});
+
+test("every message type the view posts passes the Windows BroadcastChannel bridge (「重发」 from the 客厅 window included)", async () => {
+  const { VIEW_TO_CONTROLLER } = await import("../js/ui/lounge/port.js");
+  const src = readFileSync(fileURLToPath(new URL("../js/ui/lounge/view.js", import.meta.url)), "utf8");
+  const posted = [...new Set([...src.matchAll(/port\.post\(\{ type: "([a-zA-Z]+)"/g)].map((m) => m[1]))];
+  assert.ok(posted.includes("resend") && posted.length >= 10, JSON.stringify(posted));
+  assert.deepEqual(posted.filter((t) => !VIEW_TO_CONTROLLER.includes(t)), []);
 });

@@ -2869,7 +2869,7 @@ do {
 do {
     func json(_ s: String) -> Data { Data(s.utf8) }
     let good = """
-    {"tag_name":"v0.14.0","html_url":"https://github.com/richardzhuang0412/LuluPet/releases/tag/v0.14.0","body":"notes","draft":false,"prerelease":false,
+    {"tag_name":"v0.14.0","html_url":"https://github.com/richardzhuang0412/LuluConnect/releases/tag/v0.14.0","body":"notes","draft":false,"prerelease":false,
      "assets":[{"name":"checksums.txt","browser_download_url":"https://github.com/x/checksums.txt"},{"name":"LuluPet.zip","browser_download_url":"https://github.com/x/LuluPet.zip"},{"name":"LuluPet.zip.sig","browser_download_url":"https://github.com/x/LuluPet.zip.sig"}]}
     """
     let r = UpdateFeed.parse(json(good))
@@ -2885,7 +2885,7 @@ do {
     check(UpdateFeed.parse(json("not json")) == nil && UpdateFeed.parse(json("[]")) == nil && UpdateFeed.parse(Data()) == nil, "update feed: bad data → nil")
     check(UpdateFeed.parse(json(#"{"tag_name":"v1.0.0","assets":[{"name":"LuluPet.zip","browser_download_url":"https://github.com/x/a"}]}"#))?.notes == "", "update feed: missing body → empty notes")
 
-    check(UpdateFeed.latestURL().absoluteString == "https://api.github.com/repos/richardzhuang0412/LuluPet/releases/latest", "update url: default")
+    check(UpdateFeed.latestURL().absoluteString == "https://api.github.com/repos/richardzhuang0412/LuluConnect/releases/latest", "update url: default")
     check(UpdateFeed.latestURL(override: "http://127.0.0.1:8123/latest.json").absoluteString == "http://127.0.0.1:8123/latest.json", "update url: override")
     check(UpdateFeed.latestURL(override: "https://example.com/f.json").host == "example.com" && UpdateFeed.latestURL(override: "http://localhost:9/x").host == "localhost", "update url: https / http-localhost overrides accepted")
     check(UpdateFeed.latestURL(override: "http://example.com/f.json").host == "api.github.com" && UpdateFeed.latestURL(override: "http://192.168.1.5/f").host == "api.github.com"
@@ -2942,7 +2942,7 @@ do {
 
     // S6: URL policy (github hosts only, https; redirect hosts as GitHub serves them today)
     func u(_ s: String) -> URL { URL(string: s)! }
-    check(UpdateURLPolicy.isTrustedAsset(u("https://github.com/richardzhuang0412/LuluPet/releases/download/v1/LuluPet.zip")), "url policy: github.com asset")
+    check(UpdateURLPolicy.isTrustedAsset(u("https://github.com/richardzhuang0412/LuluConnect/releases/download/v1/LuluPet.zip")), "url policy: github.com asset")
     check(UpdateURLPolicy.isTrustedAsset(u("https://release-assets.githubusercontent.com/github-production-release-asset/1/x?sig=1")), "url policy: release-assets host (current redirect target)")
     check(UpdateURLPolicy.isTrustedAsset(u("https://objects.githubusercontent.com/github-production-release-asset-2e65be/1/x")), "url policy: objects host (older redirect target)")
     check(!UpdateURLPolicy.isTrustedAsset(u("http://github.com/x/LuluPet.zip")), "url policy: http github → no")
@@ -2953,7 +2953,7 @@ do {
           && UpdateURLPolicy.isTrustedAsset(u("http://localhost:1/a"), allowLoopback: true) && !UpdateURLPolicy.isTrustedAsset(u("http://evil.com/a"), allowLoopback: true), "url policy: loopback only with a local test feed")
     check(UpdateURLPolicy.isTrustedPage(u("https://github.com/o/r/releases/tag/v1")) && !UpdateURLPolicy.isTrustedPage(u("http://github.com/o/r"))
           && !UpdateURLPolicy.isTrustedPage(u("https://evil.com/o/r")) && !UpdateURLPolicy.isTrustedPage(u("file:///Applications/Calculator.app")), "url policy: page → https github.com only")
-    let evilPage = good.replacingOccurrences(of: "https://github.com/richardzhuang0412/LuluPet/releases/tag/v0.14.0", with: "file:///Applications/Calculator.app")
+    let evilPage = good.replacingOccurrences(of: "https://github.com/richardzhuang0412/LuluConnect/releases/tag/v0.14.0", with: "file:///Applications/Calculator.app")
     check(UpdateFeed.parse(json(evilPage)) != nil && UpdateFeed.parse(json(evilPage))?.pageURL == nil, "update feed: untrusted page URL dropped (falls back to the fixed releases page)")
     check(UpdateFeed.parse(json(good.replacingOccurrences(of: "https://github.com/x/LuluPet.zip\"", with: "http://github.com/x/LuluPet.zip\""))) == nil
           && UpdateFeed.parse(json(good.replacingOccurrences(of: "https://github.com/x/LuluPet.zip\"", with: "https://evil.com/LuluPet.zip\""))) == nil, "update feed: http / foreign asset host → nil")
@@ -3092,7 +3092,7 @@ do {
 
     check(NWSSelect.mayBeUS(berkeley) && NWSSelect.mayBeUS(WeatherPlace(name: "Honolulu", admin: nil, country: nil, latitude: 21.3, longitude: -157.86, timezone: "Pacific/Honolulu")), "nws: US places may ask")
     check(!NWSSelect.mayBeUS(WeatherPlace(name: "上海", admin: nil, country: nil, latitude: 31.23, longitude: 121.47, timezone: "Asia/Shanghai")), "nws: Shanghai never asks")
-    check(NWSClient.userAgent(version: "0.14.1") == "LuluPet/0.14.1 (github.com/richardzhuang0412/LuluPet)", "nws: user agent")
+    check(NWSClient.userAgent(version: "0.14.1") == "LuluPet/0.14.1 (github.com/richardzhuang0412/LuluConnect)", "nws: user agent")
 
     // NWSClient with fixtures: lookup cached, observation chosen, fallbacks
     final class Calls: @unchecked Sendable { var urls: [String] = []; let lock = NSLock(); func add(_ u: String) { lock.lock(); urls.append(u); lock.unlock() } }

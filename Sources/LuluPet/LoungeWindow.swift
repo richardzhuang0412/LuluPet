@@ -46,6 +46,8 @@ final class LoungeModel: ObservableObject {
         var time: String
         var system: Bool
         var former: Bool
+        /// Mine, and it did not reach the server: 「没发出去 · 重发」.
+        var unsent = false
     }
     struct Banner: Equatable {
         var text: String
@@ -77,6 +79,7 @@ final class LoungeModel: ObservableObject {
     var onSticker: (String) -> Void = { _ in }
     var onPoke: () -> Void = {}
     var onEmote: (String) -> Void = { _ in }
+    var onResend: (String) -> Void = { _ in }
 
     /// The emote bar (relay/spec/group-room.json, same on every client).
     static let emotes: [(token: String, label: String, help: String)] = RoomEmote.all.map { ($0.emote, $0.emoji, $0.label) }
@@ -199,6 +202,14 @@ private struct LoungeBottom: View {
                                     .foregroundStyle(line.former ? Color.gray : Color(nsColor: LoungeStyle.member(line.color)))
                                 Text(line.text).font(.system(size: 12.5, design: .rounded))
                                     .foregroundStyle(line.system || line.former ? LoungeStyle.muted : LoungeStyle.ink).lineLimit(2)
+                                if line.unsent {
+                                    Button { model.onResend(line.id) } label: {
+                                        Text("没发出去 · 重发").font(.system(size: 11.5, weight: .medium, design: .rounded)).underline()
+                                            .foregroundStyle(Color(red: 0.84, green: 0.27, blue: 0.27))
+                                    }
+                                    .buttonStyle(.plain).help("再发一次")
+                                    .layoutPriority(1)
+                                }
                             }
                             .id(line.id)
                         }

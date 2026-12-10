@@ -188,4 +188,56 @@ func runGroupSyncTests() async {
     await removalCase("null", GroupChannel.deletedReason, "whole group deleted")
     let other = GroupMember(slot: "m1", k: "zzzzzzzzzzzzzzzz", at: 2, profile: profile, joinedAt: 2)
     await removalCase(jsonText(["m1": try! other.seal(sealer)]), GroupChannel.removedReason, "my slot is someone else's")
+
+    // MARK: A message that does not go out stays visible (unsent, across a restart); 重发 = a fresh copy; an echo clears
+    do {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lulu-gsync-\(UUID().uuidString)")
+        let h = GroupHistoryStore(directory: dir)
+        reset(["PUT \(base)/messages/*": .init(status: 503, body: "{}")])
+        let c = GroupChannel(config: GroupConfig(code: code, server: .hosted, slot: "m1", k: me.k, joinedAt: 1, profile: profile), client: client, history: h, device: "MAC-A")
+        c.sendRetryBase = 0.01
+        var failed: [String] = []
+        c.onSendFailed = { failed.append($0.id) }
+        let m = c.send(.text, to: "m2", extra: ["text": .string("没网的时候")])
+        check(h.unsent == [m.id] && c.sending == [m.id], "unsent: in flight → unsent + sending (shown normally)")
+        for _ in 0..<200 where failed.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+        let puts = StubProtocol.requests.filter { $0.method == "PUT" }.count
+        check(failed == [m.id] && h.unsent == [m.id] && c.sending.isEmpty && puts == 4, "unsent: 4 tries, then failed and still unsent (\(puts) PUTs)")
+        check(GroupHistoryStore(directory: dir).unsent == [m.id], "unsent: survives a restart (unsent.json next to the record)")
+        _ = c.send(.emote, extra: ["emote": .string("wave")])
+        for _ in 0..<200 where failed.count < 2 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(h.unsent == [m.id], "unsent: an emote is never kept (no line to show)")
+
+        reset(["PUT \(base)/messages/*": .init(status: 200, body: "{}")])
+        let fresh = c.resend(m.id)
+        check(fresh != nil && fresh?.id != m.id && fresh?.text == "没网的时候" && fresh?.to == "m2" && (fresh?.ts ?? 0) > m.ts
+              && !h.all().contains { $0.id == m.id } && h.all().contains { $0.id == fresh?.id }, "resend: a fresh copy (new key / ts); the old line leaves the record")
+        for _ in 0..<200 where !h.unsent.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(h.unsent.isEmpty && StubProtocol.requests.last?.url.lastPathComponent == "\(fresh?.id ?? "-").json", "resend: sent, nothing unsent")
+        check(c.resend(m.id) == nil, "resend: only an unsent message")
+        check(GroupHistoryStore(directory: dir).all().map(\.id).contains(fresh?.id ?? "-") && !GroupHistoryStore(directory: dir).all().contains { $0.id == m.id },
+              "resend: the record file is rewritten")
+
+        // a send that looked failed (timeout) but reached the server: its echo from the stream clears it
+        let late = GroupMessage.make(.text, from: me, ts: (h.newestTs ?? 0) + 5, extra: ["text": .string("晚到的")])
+        h.merge([late]); h.markUnsent(late.id)
+        var changed = 0
+        c.onUnsentChanged = { changed += 1 }
+        c.handleMessages(SSEEvent(event: "put", data: jsonText(["path": "/\(late.id)", "data": try! late.seal(sealer)])))
+        check(h.unsent.isEmpty && changed == 1, "unsent: the server's echo clears it")
+        c.stop()
+        h.deleteAll()
+    }
+
+    // MARK: Own-Firebase housekeeping: messages older than a year, by the outer ts only; deletions in a stream are no "junk"
+    reset(["GET \(base)/messages.json": .init(status: 200, body: #"{"a":{"ts":5,"from":"m1","n":"x","c":"y"},"b":{"ts":7},"c":{"ts":999}}"#),
+           "PATCH \(base)/messages.json": .init(status: 200, body: "{}")])
+    let cleaned = try? await client.deleteMessages(before: 10)
+    let q = StubProtocol.requests.first?.url.query ?? ""
+    let patch = StubProtocol.requests.last.flatMap { $0.method == "PATCH" ? $0.body : nil }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    check(cleaned == 2 && q.contains("orderBy=%22ts%22") && q.contains("endAt=10") && q.contains("limitToFirst=200"), "housekeeping: one endAt query (\(q)), 2 cleaned")
+    check(patch.map { Set($0.keys) == ["a", "b"] && $0.values.allSatisfy { $0 is NSNull } } == true, "housekeeping: one PATCH of nulls for the old keys only")
+    let droppedBefore = client.dropped.count("group message")
+    let gone = client.messages(from: SSEEvent(event: "patch", data: jsonText(["path": "/", "data": ["a": NSNull(), "b": NSNull()]])))
+    check(gone?.messages.isEmpty == true && client.dropped.count("group message") == droppedBefore, "messages: deletions (null children) are not counted as broken envelopes")
 }

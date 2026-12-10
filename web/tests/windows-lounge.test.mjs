@@ -16,7 +16,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const WIN = resolve(HERE, "../../windows");
 const require = createRequire(import.meta.url);
 
-const rec = { windows: [], ipcOn: new Map(), ipcHandle: new Map(), menus: [], clip: [] };
+const rec = { windows: [], ipcOn: new Map(), ipcHandle: new Map(), menus: [], clip: [], notes: [] };
+class FakeNotification {
+  static isSupported() { return true; }
+  constructor(o) { this.opts = o; this.ev = {}; this.shown = false; rec.notes.push(this); }
+  on(e, fn) { this.ev[e] = fn; }
+  show() { this.shown = true; }
+}
 let userData;
 class FakeWebContents {
   constructor() { this.handlers = {}; this.openHandler = null; }
@@ -62,6 +68,7 @@ before(() => {
     dialog: { showErrorBox() {} },
     session: { defaultSession: {} },
     clipboard: { writeText: (t) => rec.clip.push(t) },
+    Notification: FakeNotification,
   };
   const orig = Module._load;
   Module._load = function (request, ...rest) { return request === "electron" ? electron : orig.call(this, request, ...rest); };
@@ -212,4 +219,40 @@ test("复制邀请 / 复制配对码: the main process writes the clipboard (the
   assert.deepEqual(rec.clip, ["G1-ABCDEF 邀请"]);
   assert.match(readFileSync(join(WIN, "preload.js"), "utf8"), /copyText\(text\) \{\s*return ipcRenderer\.invoke\("desktop:copyText", String\(text \?\? ""\)\)/);
   assert.match(readFileSync(join(WIN, "renderer", "desktop-early.js"), "utf8"), /luluDesktop\?\.copyText\?\.\(val\)/, "setup page 「复制配对码」 too");
+});
+
+test("notification clicks: one fixed toast activator CLSID, set before ready and written on the Start-menu shortcut (Windows VM v0.24.1)", () => {
+  // Electron picks a random CLSID per run when none is set; Windows kept routing clicks to an older one (the 客厅 did not
+  // open, an old electron.exe started instead). Fixed, and the same for every version / arch.
+  const src = readFileSync(join(WIN, "main.js"), "utf8");
+  assert.match(src, /const TOAST_ACTIVATOR_CLSID = "\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}";/, "a fixed, upper-case, braced CLSID");
+  const setAt = src.indexOf("app.setToastActivatorCLSID(TOAST_ACTIVATOR_CLSID)");
+  assert.ok(setAt > 0 && setAt < src.indexOf("app.whenReady()"), "set at load time, before app ready");
+  const fn = src.slice(src.indexOf("function ensureNotificationShortcut()"), src.indexOf("// ---- 应用生命周期 ----"));
+  assert.match(fn, /toastActivatorClsid: TOAST_ACTIVATOR_CLSID,/, "the shortcut carries the same CLSID");
+  assert.match(fn, /String\(have\.toastActivatorClsid \|\| ""\)\.toUpperCase\(\) === want\.toastActivatorClsid/, "an old shortcut with another CLSID is rewritten");
+});
+
+test("group notification (@我 / 集合 while the 客厅 window is closed): shown by the main process, silent; a click opens the 客厅 window (Windows VM v0.24.1)", () => {
+  const notifyGroup = rec.ipcOn.get("desktop:notifyGroup");
+  assert.ok(notifyGroup, "IPC handler registered");
+  notifyGroup(foreign, { title: "x", body: "y" });
+  notifyGroup(fromApp, { title: "", body: "no title" });
+  notifyGroup(fromApp, { title: 42 });
+  assert.equal(rec.notes.length, 0, "only from the app's pages, only with a title");
+  notifyGroup(fromApp, { title: "🏠 小王 @了你", body: "今晚来吗" + "啊".repeat(400) });
+  assert.equal(rec.notes.length, 1);
+  const n = rec.notes[0];
+  assert.equal(n.shown, true);
+  assert.equal(n.opts.title, "🏠 小王 @了你");
+  assert.equal(n.opts.silent, true);
+  assert.ok(n.opts.body.length <= 200, "bounded");
+  const before = rec.windows.length;
+  for (const w of rec.windows) { w.destroyed = true; w.events.closed?.(); }
+  n.ev.click();
+  assert.equal(rec.windows.length, before + 1, "the click opened the 客厅 window");
+  assert.match(rec.windows.at(-1).url, /\/desktop-bridge\/lounge\.html$/);
+  assert.match(readFileSync(join(WIN, "preload.js"), "utf8"), /notifyGroup\(note = \{\}\) \{\s*ipcRenderer\.send\("desktop:notifyGroup"/);
+  const gf = readFileSync(join(HERE, "../js/ui/lounge/group-feature.js"), "utf8");
+  assert.match(gf, /if \(desktop\.notifyGroup\) desktop\.notifyGroup\(note\);\s*else notify\.notify\("group", note\)/, "the page hands it to the main process");
 });

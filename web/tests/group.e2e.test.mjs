@@ -14,7 +14,7 @@ import { openGroupLog, createGroupMemory } from "../js/net/group-log.js";
 import { RoomModel } from "../js/core/room.js";
 import { deriveGroup, formatGroupCode, GROUP_KEY_INFO } from "../js/core/group.js";
 import { hkdfBytes } from "../js/core/e2e.js";
-import { startRelay, startFake, makeEventSource, waitFor, sleep } from "./net.helpers.mjs";
+import { startRelay, startFake, makeEventSource, waitFor, sleep, faultyFetch } from "./net.helpers.mjs";
 
 let dir, relay, fake;
 before(async () => {
@@ -284,4 +284,83 @@ test("relay: one writer per member — the seat rule between a Mac and a web tab
     web.ch.checkYield();
     assert.equal(web.ch.yielding, false);
   } finally { mac.ch.stop(); web.ch.stop(); }
+});
+
+for (const backend of ["relay", "firebase"]) {
+  test(`${backend}: a send that fails stays visible (outbox, across a restart) and 重发 sends a fresh copy`, { timeout: 20_000 }, async () => {
+    const databaseURL = backend === "relay" ? relay.url : fake.url;
+    const server = backend === "relay" ? "hosted" : "firebase";
+    const cfg = await createGroup({ server, databaseURL, profile: { nick: "甲" } }, deps());
+    const cfgB = await joinGroup({ server, databaseURL, secret: cfg.secret, profile: { nick: "乙" } }, deps());
+    const offline = (u, init) => (init.method === "PUT" && /\/messages\//.test(u) ? Promise.reject(new TypeError("Failed to fetch")) : undefined);
+    const store = createMemoryStore();
+    const mk = (fetchImpl) => new GroupChannel({ config: cfg, deviceId: "web-a", store, fetch: fetchImpl, EventSource: makeEventSource(), lock: false, lifecycle: false,
+      timing: { ...TIMING, sendRetryMs: 10 } });
+    const a = mk(faultyFetch(offline));
+    const B = channel(cfgB, "web-b");
+    const events = [];
+    for (const t of ["sent", "sendOk", "sendFailed", "unsent"]) a.addEventListener(t, (e) => events.push([t, e.detail.msg?.id ?? e.detail.id]));
+    let a2 = null;
+    try {
+      await a.start();
+      await B.ch.start();
+      await assert.rejects(a.sendText("没网的时候说的话", { to: cfgB.slot }));
+      const failedId = events.find(([t]) => t === "sendFailed")?.[1];
+      assert.ok(failedId && events[0][0] === "sent" && events[0][1] === failedId, JSON.stringify(events));
+      assert.deepEqual(a.outbox.map((m) => [m.id, m.text, m.to]), [[failedId, "没网的时候说的话", cfgB.slot]]);
+      assert.equal(store.get("outbox").length, 1, "kept in the store");
+      a.stop();
+
+      // restart (network back): the outbox is still there; 重发 = a NEW message (new ts / key), the old one goes
+      a2 = mk(fetch);
+      const ev2 = [];
+      for (const t of ["sent", "sendOk", "unsent"]) a2.addEventListener(t, (e) => ev2.push([t, e.detail.msg?.id ?? e.detail.id]));
+      assert.equal(a2.outbox[0]?.id, failedId);
+      await a2.start();
+      const out = await a2.resend(failedId);
+      assert.ok(out && out.id !== failedId, "a fresh copy");
+      assert.deepEqual(ev2.map(([t]) => t), ["unsent", "sent", "sendOk"]);
+      assert.deepEqual(a2.outbox, []);
+      assert.deepEqual(store.get("outbox"), []);
+      await waitFor(() => B.events.msgs("text").some((m) => m.text === "没网的时候说的话" && m.to === cfgB.slot && m.id === out.id), { timeout: 8000, what: "the resent text reaches the other member" });
+      assert.ok(!B.events.msgs("text").some((m) => m.id === failedId), "the failed copy never existed on the server");
+    } finally { a.stop(); a2?.stop(); B.ch.stop(); }
+  });
+}
+
+test("firebase (own database): messages older than a year are cleaned by a member, once a day; newer ones stay; never on the relay", { timeout: 20_000 }, async () => {
+  const cfg = await createGroup({ server: "firebase", databaseURL: fake.url, profile: { nick: "甲" } }, deps());
+  const { routingId } = await deriveGroup(cfg.secret);
+  const day = 86_400_000, now = Date.now();
+  const base = `${fake.url}/groups/${routingId}/messages`;
+  // old envelopes as they sit in the database (only the outer ts matters to the cleaner; nothing is opened)
+  for (let i = 0; i < 5; i++) {
+    await fetch(`${base}/old${i}.json`, { method: "PUT", body: JSON.stringify({ from: "m1", ts: now - 400 * day - i, kind: "sealed", v: 2, p: "m", n: "x", c: "y" }) });
+  }
+  await fetch(`${base}/young.json`, { method: "PUT", body: JSON.stringify({ from: "m1", ts: now - 300 * day, kind: "sealed", v: 2, p: "m", n: "x", c: "y" }) });
+  const store = createMemoryStore();
+  const ch = new GroupChannel({ config: cfg, deviceId: "web-a", store, fetch, EventSource: makeEventSource(), lock: false, lifecycle: false,
+    timing: { ...TIMING, housekeepAfterMs: 100 } });
+  try {
+    await ch.start();
+    await waitFor(() => Number(store.get("cleanedAt")) > 0, { timeout: 5000, what: "the cleaner ran" });
+    const left = await (await fetch(`${base}.json?shallow=true`)).json();
+    assert.ok(!Object.keys(left).some((k) => k.startsWith("old")), JSON.stringify(left));
+    assert.ok(left.young, "a message younger than a year stays");
+    assert.equal(await ch.housekeep(), 0, "at most once a day");
+    await sleep(300);
+    assert.equal(ch.db.stats.dropped, 0, "the deletions did not reach the record as broken messages");
+  } finally { ch.stop(); }
+
+  // on the relay the server does it: a client never sends the cleaning query
+  const cfgR = await createGroup({ server: "hosted", databaseURL: relay.url, profile: { nick: "甲" } }, deps());
+  const f = faultyFetch();
+  const r = new GroupChannel({ config: cfgR, deviceId: "web-a", store: createMemoryStore(), fetch: f, EventSource: makeEventSource(), lock: false, lifecycle: false,
+    timing: { ...TIMING, housekeepAfterMs: 50 } });
+  try {
+    await r.start();
+    assert.equal(await r.housekeep(), 0);
+    await sleep(300);
+    assert.ok(!f.calls.some((c) => /endAt=/.test(c.url)), "no cleaning query on the relay");
+  } finally { r.stop(); }
 });

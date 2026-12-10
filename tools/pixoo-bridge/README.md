@@ -60,7 +60,7 @@ node --version     # v22.x
 ### 2. 下载代码、装依赖、下载字体
 
 ```bash
-sudo git clone --depth 1 https://github.com/richardzhuang0412/LuluPet.git /opt/lulupet
+sudo git clone --depth 1 https://github.com/richardzhuang0412/LuluConnect.git /opt/lulupet
 cd /opt/lulupet/tools/pixoo-bridge
 sudo npm ci --omit=dev       # sharp 会自动下载树莓派（linux-arm64）用的预编译包
 sudo npm run fetch-font      # 下载像素字体到 fonts/（约 23 MB 的压缩包，只解出要用的一个文件）

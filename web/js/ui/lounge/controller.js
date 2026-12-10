@@ -155,7 +155,6 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
 
   // ---- channel events ----
   const on = (type, fn) => channel.addEventListener(type, (e) => fn(e.detail));
-  on("members", () => pushState());
   on("meta", () => pushState());
   on("connection", () => pushState());
   on("profile", () => pushState());
@@ -183,15 +182,55 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
       else if (msg.kind === "emote") { broadcast({ type: "act", slot: msg.from, action: msg.emote }); broadcast({ type: "bubble", slot: msg.from, emoji: emoteEmoji(msg.emote) }); }
     }
     const line = describeGroupMessage(msg, channel.members, { stickerLabel, me: me() });
-    if (line && !log.some((l) => l.id === line.id)) {
-      log.push(line);
-      log.sort((a, b) => a.ts - b.ts);
-      if (log.length > LOG_KEPT * 2) log.splice(0, log.length - LOG_KEPT);
+    const had = line && log.find((l) => l.id === line.id);
+    if (had) {
+      if (had.failed) { delete had.failed; }   // it went out after all (its echo is here)
+    } else if (line) {
+      addLine(line, msg);
       if (!backlog && !own && !line.sys) onActivity(line, msg);   // system lines (join, replies…) do not count as new messages (as the Mac)
     }
     channel.markRead(msg.ts);
     pushState();
   });
+
+  const sources = new Map();   // line id → its message (lines are worded again when the members change)
+  function addLine(line, msg) {
+    log.push(line);
+    sources.set(line.id, msg);
+    log.sort((a, b) => a.ts - b.ts);
+    if (log.length > LOG_KEPT * 2) for (const l of log.splice(0, log.length - LOG_KEPT)) sources.delete(l.id);
+  }
+  /**
+   * The member list arrived / changed: lines written before it — a new member's 「加入了群」, my own lines from before a
+   * reload — get their colour and @nick now, instead of the grey of a former member (as the Mac).
+   */
+  function reword() {
+    let changed = false;
+    log.forEach((l, i) => {
+      const m = sources.get(l.id);
+      const nl = m && describeGroupMessage(m, channel.members, { stickerLabel, me: me() });
+      if (!nl) return;
+      if (l.failed) nl.failed = true;
+      if (nl.former !== l.former || nl.color !== l.color || nl.text !== l.text || nl.nick !== l.nick) { log[i] = nl; changed = true; }
+    });
+    return changed;
+  }
+  on("members", () => { reword(); pushState(); });
+  // My own sends are in the record at once (as the Mac); one that did not go out says so: 「没发出去 · 重发」.
+  const ownLine = (msg, failed) => {
+    const line = describeGroupMessage(msg, channel.members, { stickerLabel, me: me() });
+    if (!line || log.some((l) => l.id === line.id)) return;
+    addLine(failed ? { ...line, failed: true } : line, msg);
+  };
+  for (const m of channel.outbox ?? []) ownLine(m, true);
+  on("sent", ({ msg }) => { ownLine(msg, false); pushState(); });
+  on("sendFailed", ({ msg }) => {
+    const l = log.find((x) => x.id === msg.id);
+    if (l) l.failed = true; else ownLine(msg, true);
+    pushState();
+  });
+  on("sendOk", ({ id }) => { const l = log.find((x) => x.id === id); if (l?.failed) { delete l.failed; pushState(); } });
+  on("unsent", ({ id }) => { const i = log.findIndex((x) => x.id === id); sources.delete(id); if (i >= 0) { log.splice(i, 1); pushState(); } });
 
   /** A 集合 or a reply into `gathers` (each member's latest answer by ts, whatever order they arrive in). */
   function noteGather(msg) {
@@ -226,7 +265,7 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
   }
 
   // ---- what the views send ----
-  const INPUT = new Set(["drag", "drop", "emote", "text", "sticker", "poke", "gather", "gatherReply", "input"]);
+  const INPUT = new Set(["drag", "drop", "emote", "text", "sticker", "poke", "gather", "gatherReply", "input", "resend"]);
   async function handle(msg, port) {
     if (INPUT.has(msg.type)) channel.noteInput?.();   // the person is using this device (seat rule)
     switch (msg.type) {
@@ -288,6 +327,7 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
         await channel.gatherReply(msg.of, msg.answer).catch(() => {});
         break;
       }
+      case "resend": await Promise.resolve(channel.resend?.(msg.id)).catch(() => {}); break;
       case "openSettings": onOpenSettings(); break;
       case "popout": onPopout(); break;
       default: break;
@@ -314,9 +354,8 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
       for (const m of sorted) {
         noteGather(m);
         const l = describeGroupMessage(m, channel.members, { stickerLabel, me: me() });
-        if (l && !log.some((x) => x.id === l.id)) log.push(l);
+        if (l && !log.some((x) => x.id === l.id)) addLine(l, m);
       }
-      log.sort((a, b) => a.ts - b.ts);
       if (sorted.some((m) => m.kind === "gather" || m.kind === "gatherReply")) updateGather();
       pushState();
     },

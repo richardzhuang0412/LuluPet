@@ -18,6 +18,8 @@ import LuluSync
 ///     text <slot|all> <text…> | sticker <slot|all> <id> | poke <slot|all> | emote <token>
 ///     gather | reply in|later|out | rename <name> | profile <nick> <character> <color> [outfit]
 ///     idle <seconds>|real                                  (last input that long ago: the seat rule's activeAt)
+///     sendfault on|off | resend                             (message PUTs fail; 「重发」 of the newest unsent line)
+///     housekeep                                            (own Firebase: clean messages older than a year now)
 ///     leave | recode | delete | state | snapshot <png path> | settings
 extension DemoHooks {
     nonisolated static let groupControl: String? = enabled ? flagValue("--group-control") : nil
@@ -126,6 +128,16 @@ enum GroupHooks {
             c.idleOverride = arg(1) == "real" ? nil : TimeInterval(arg(1))
             c.channel?.heartbeatNow()
             reply(out, ["cmd": cmd, "ok": true])
+        case "sendfault":
+            // `sendfault on`: every message PUT fails like a dead network (the 「没发出去 · 重发」 line); `off` = normal
+            c.channel?.sendFault = arg(1) == "on"
+            reply(out, ["cmd": cmd, "ok": true])
+        case "resend":
+            // `resend` = the newest unsent line's 「重发」 (as the click does)
+            let id = c.channel.flatMap { ch in ch.history.all().last { ch.history.unsent.contains($0.id) }?.id }
+            if let id { c.resend(id) }
+            reply(out, ["cmd": cmd, "ok": id != nil])
+        case "housekeep": c.housekeep(force: true); reply(out, ["cmd": cmd, "ok": true])
         case "gather": c.gather(); reply(out, ["cmd": cmd, "ok": true])
         case "reply": c.answerGather(GroupMessage.GatherAnswer(rawValue: arg(1)) ?? .in); reply(out, ["cmd": cmd, "ok": true])
         case "rename": async { try await c.rename(a.dropFirst().joined(separator: " ")); return [:] }
@@ -139,7 +151,9 @@ enum GroupHooks {
             settingsWindow = GroupSettingsWindow.show(model: c.settings)
             reply(out, ["cmd": cmd, "ok": true])
         case "snapshot":
-            let target: NSWindow? = arg(2) == "settings" ? settingsWindow : c.loungeState == .collapsed ? c.pillWindow : c.loungeWindow
+            // `cue` = the desktop pet's 客厅 notice (the only notice a 一个人 test profile shows)
+            let cue = NSApp.windows.first { $0 is NoticeWindow && $0.isVisible }
+            let target: NSWindow? = arg(2) == "settings" ? settingsWindow : arg(2) == "cue" ? cue : c.loungeState == .collapsed ? c.pillWindow : c.loungeWindow
             guard let w = target, let view = w.contentView,
                   let img = DebugSnapshot.render(view, over: arg(2) == "settings" ? NSColor(white: 0.93, alpha: 1) : c.loungeState == .collapsed ? NSColor(hex: "#b9a3d6") : LoungeStyle.wall),
                   let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else {

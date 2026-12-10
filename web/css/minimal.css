@@ -127,6 +127,19 @@ body.minimal :focus-visible { outline: 2px solid var(--m-accent); outline-offset
 .mi-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mi-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
+/* ---- 客厅 (群): one plain row, no animation; the room itself opens in a PiP window or a sheet ---- */
+.mi-lounge {
+  appearance: none; flex: none; width: 100%; height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  border: 0; border-bottom: 1px solid var(--m-line); background: var(--m-surface); color: var(--m-ink-2); cursor: pointer;
+  font-size: 12px; text-align: left;
+}
+.mi-lounge[hidden] { display: none; }
+.mi-lounge:hover { background: var(--m-sunken); }
+.mi-lounge-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.mi-lounge-unread { flex: none; color: var(--m-due); font-weight: 650; }
+.mi-lounge-sheet { min-width: min(520px, 86vw); }
+.mi-lounge-sheet .lounge.standalone .lg-card > .lg-log { flex: none; max-height: 150px; }
+
 /* ---- 小工具 ---------------------------------------------------------------------------------------------------- */
 .mi-tools { flex: none; background: var(--m-surface); border-bottom: 1px solid var(--m-line); }
 .mi-strip {

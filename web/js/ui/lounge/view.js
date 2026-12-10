@@ -160,18 +160,27 @@ export function createLoungeView({ doc = document, port, manifest, url, stickers
   }
 
   let logIds = "";
+  /**
+   * The record reads like a chat (as the Mac): oldest at the top, newest at the bottom. It follows new lines while the
+   * person is at the bottom; scrolled up to read, it stays where it is.
+   */
   function renderLog() {
     const lines = snap?.log ?? [];
-    const ids = lines.map((l) => l.id).join(",");
+    const ids = lines.map((l) => `${l.id}${l.failed ? "!" : ""}${l.former ? "~" : ""}${l.color}|${l.nick}|${l.text}`).join("\n");
     if (ids === logIds) return;
+    const first = logIds === "";
     logIds = ids;
-    setChildren(logEl, lines.slice().reverse().map((l) => {
+    const atBottom = first || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 24;
+    const before = logEl.scrollTop;
+    setChildren(logEl, lines.map((l) => {
       const color = l.former ? FORMER_COLOR : colorOf(l.color);
-      if (l.sys) return h("div.sys", l.text);
+      const retry = l.failed ? h("button.lg-retry", { type: "button", title: "再发一次", onclick: () => port.post({ type: "resend", id: l.id }) }, "没发出去 · 重发") : null;
+      if (l.sys) return h(l.failed ? "div.sys.failed" : "div.sys", l.text, retry);
       const who = h("b", l.nick);
       who.style.color = color;   // CSSOM, not a style attribute (CSP)
-      return h(l.toMe ? "div.to-me" : "div", who, "：", l.text);
+      return h(`div${l.toMe ? ".to-me" : ""}${l.failed ? ".failed" : ""}`, who, "：", l.text, retry);
     }));
+    logEl.scrollTop = atBottom ? logEl.scrollHeight : before;
   }
 
   function renderCapsule() {

@@ -291,10 +291,10 @@ struct PairingFields: View {
 
 /// 「还没有数据库？」 with a clickable link to the illustrated setup guide (Welcome step 4 and Settings 通用).
 struct FirebaseGuideNote: View {
-    static let guideURL = "https://github.com/richardzhuang0412/LuluPet/blob/main/docs/firebase-setup.md"
+    static let guideURL = "https://github.com/richardzhuang0412/LuluConnect/blob/main/docs/firebase-setup.md"
 
     var body: some View {
-        Text("还没有数据库？按照[图文步骤](https://github.com/richardzhuang0412/LuluPet/blob/main/docs/firebase-setup.md)创建一个，大约 10 分钟。")
+        Text("还没有数据库？按照[图文步骤](https://github.com/richardzhuang0412/LuluConnect/blob/main/docs/firebase-setup.md)创建一个，大约 10 分钟。")
             .font(.system(size: 11, design: .rounded)).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }

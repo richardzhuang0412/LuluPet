@@ -20,6 +20,9 @@ final class GroupController {
         var fullscreen: () -> Bool
         var idleSeconds: () -> TimeInterval
         var menuChanged: () -> Void
+        /// A small notice from my desktop pet (「小王 @了你：…」 / 「小王喊大家开黑！」, 「去客厅」 opens the room); nil hides
+        /// it. Returns whether it showed (no pet / pet hidden → false).
+        var petCue: (String?) -> Bool = { _ in false }
     }
 
     let env: Env
@@ -104,7 +107,13 @@ final class GroupController {
         ch.onChange = { [weak self] in self?.channelChanged() }
         ch.onRoom = { [weak self] slot, pos in self?.roomSample(slot, pos) }
         ch.onMessages = { [weak self] msgs, live in self?.received(msgs, live: live) }
+        // a message of mine that did not go out (or went out after all): the record says so (「没发出去 · 重发」)
+        ch.onSendFailed = { [weak self] _ in self?.refreshLog(); self?.updatePill() }
+        ch.onUnsentChanged = { [weak self] in self?.refreshLog() }
+        if DemoHooks.groupControl != nil { ch.sendRetryBase = 0.1 }   // test runs: a failed send shows within ~1 s
         channel = ch
+        channelStartedAt = uptime
+        membersSig = ""
         publishStatus()
         ch.start()
         NSLog("[lulu] group: started (server=%@ slot=%@ code=%@)", c.server.rawValue, c.slot, Redact.groupCode(c.code))
@@ -133,10 +142,15 @@ final class GroupController {
             if let config { GroupConfig.save(config, env.store.defaults) }
         }
         lounge?.model.status = channelStatus
+        // The member list arrived / changed: record lines written before it (a new member's 「加入了群」 came before
+        // the members were read again) get their colour now instead of the grey of a former member.
+        let sig = ch.members.values.map { "\($0.slot)/\($0.k)/\($0.nick)/\($0.color)" }.sorted().joined(separator: ",")
+        if sig != membersSig { membersSig = sig; refreshLog() }
         syncScene()
         settings.refresh()
         updatePill()
     }
+    private var membersSig = ""
 
     private func tick5s() {
         publishStatus()
@@ -144,6 +158,32 @@ final class GroupController {
         syncScene()   // online = lastSeen within 120 s: members time out without any event
         updateGather()
         updatePill()
+        housekeep()
+    }
+
+    static let housekeptKey = "groupHousekeptAt"
+    private var channelStartedAt: TimeInterval = 0
+    private var cleaning = false
+    /// Messages cleaned by `housekeep` (tests).
+    private(set) var housekept = -1
+
+    /// Own Firebase has no server-side housekeeping (the relay deletes messages older than a year itself): whoever is
+    /// online cleans them, at most once a day per device, a minute after the group started (group-protocol §7). The
+    /// documented `groups` rules let any member delete messages (docs/firebase-setup.md).
+    func housekeep(force: Bool = false) {
+        guard let ch = channel, ch.config.server == .firebase, ch.state == .connected, !cleaning else { return }
+        let d = env.store.defaults
+        let now = Date().timeIntervalSince1970
+        guard force || (uptime - channelStartedAt > 60 && now - d.double(forKey: Self.housekeptKey) > 86_400) else { return }
+        cleaning = true
+        let client = ch.client, before = nowMs - 365 * 86_400_000
+        Task { @MainActor [weak self] in
+            defer { self?.cleaning = false }
+            guard let n = try? await client.deleteMessages(before: before) else { return }
+            d.set(now, forKey: Self.housekeptKey)
+            self?.housekept = n
+            if n > 0 { NSLog("[lulu] group: cleaned %ld messages older than a year (own Firebase)", n) }
+        }
     }
 
     private func publishStatus() {
@@ -189,6 +229,7 @@ final class GroupController {
         m.onSticker = { [weak self] id in self?.sendSticker(id, to: self?.lounge?.model.to) }
         m.onPoke = { [weak self] in self?.sendPoke(to: self?.lounge?.model.to) }
         m.onEmote = { [weak self] e in self?.emote(e) }
+        m.onResend = { [weak self] id in self?.resend(id) }
         w.relayout()
         if let screen = NSScreen.main?.visibleFrame {
             w.setFrameTopLeftPoint(NSPoint(x: screen.midX - w.frame.width / 2, y: screen.minY + w.frame.height + 140))
@@ -204,6 +245,7 @@ final class GroupController {
         loungeState = .open
         unread = 0
         atMe = false
+        _ = env.petCue(nil)   // the pet's 「去客厅」 notice has done its job
         w.relayout()
         w.orderFrontRegardless()
         rebuildScene()
@@ -694,15 +736,20 @@ final class GroupController {
                 lastLine = "\(m.nick)：\(line)".count > 28 ? String("\(m.nick)：\(line)".prefix(27)) + "…" : "\(m.nick)：\(line)"
             }
             let toMe = m.to == ch.mySlot
+            let wasOpen = loungeState == .open
             switch m.kind {
             case .text, .sticker, .poke:
                 bubble(for: m)
                 if toMe { atMe = true; playOnce(ch.mySlot, "react", after: 0.4) }
                 if loungeState != .open { unread += 1 }
+                if toMe, !mine, !wasOpen, let text = GroupCue.atMe(m, stickerLabel: { [weak self] id in self?.env.stickers.label(for: id) }) {
+                    petCue(text)
+                }
             case .gather:
                 if !mine, loungeState != .open {
                     if mayPopUp { openLounge() } else { if loungeState == .closed { collapseLounge() }; unread += 1 }
                 }
+                if !mine, !wasOpen { petCue(GroupCue.gather(nick: m.nick)) }
                 if visible {
                     let xs = scene.mapValues { $0.motion.position(uptime).x }
                     for (slot, d) in RoomLayout.waveDelays(xs) { playOnce(slot, "happy", after: d) }
@@ -715,6 +762,21 @@ final class GroupController {
         updateGather()
         updatePill()
         if visible, let ts = ch.history.newestTs { ch.markRead(ts) }
+    }
+
+    /// Pet cues shown (tests).
+    private(set) var petCues: [String] = []
+
+    /// A notice from my desktop pet while the 客厅 is closed; held back during 勿扰 / 专注 / a fullscreen app (as the
+    /// pill: the record and the pill still count it).
+    private func petCue(_ text: String) {
+        guard GroupCue.allowed(dnd: env.dnd() != nil, focus: env.focus() != nil, fullscreen: env.fullscreen(), loungeOpen: false) else {
+            DemoHooks.log("group-cue", "held (勿扰 / 专注 / fullscreen)")
+            return
+        }
+        let shown = env.petCue(text)
+        if shown { petCues.append(text) }
+        DemoHooks.log("group-cue", "shown=\(shown)")
     }
 
     private func bubble(for m: GroupMessage) {
@@ -739,13 +801,20 @@ final class GroupController {
         guard let w = lounge, let ch = channel else { return }
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
+        let unsent = ch.history.unsent.subtracting(ch.sending)
         let lines = ch.history.all().suffix(120).compactMap { m -> LoungeModel.LogLine? in
             guard let text = GroupLogLine.text(m, members: ch.members, stickerLabel: { [weak self] id in self?.env.stickers.label(for: id) }) else { return nil }
             return .init(id: m.id, nick: m.nick, color: m.color ?? ch.members[m.from]?.color ?? 0, text: text,
                          time: f.string(from: Date(timeIntervalSince1970: Double(m.ts) / 1000)), system: m.kind.isSystem || m.kind == .gatherReply,
-                         former: GroupSender.isFormer(m, members: ch.members))
+                         former: GroupSender.isFormer(m, members: ch.members), unsent: unsent.contains(m.id))
         }
         w.model.log = Array(lines.suffix(60))
+    }
+
+    /// 「没发出去 · 重发」: the message goes again as a new one (the old line leaves the record).
+    func resend(_ id: String) {
+        guard let ch = channel, ch.resend(id) != nil else { return }
+        refreshLog()
     }
 
     // MARK: Group life (Settings 「群」)
@@ -817,6 +886,12 @@ final class GroupController {
         d["holder"] = ch.presence[ch.mySlot]?.device ?? ""
         d["device"] = ch.device
         d["rest"] = scene.compactMapValues { $0.leaving ? nil : $0.restKey.split(separator: "/").dropFirst(2).first.map(String.init) }
+        d["unsent"] = ch.history.unsent.subtracting(ch.sending).sorted()
+        d["unsentLines"] = lounge?.model.log.filter(\.unsent).map(\.text) ?? []
+        d["logOrder"] = lounge?.model.log.map(\.id) ?? []
+        d["formerLines"] = lounge?.model.log.filter(\.former).map(\.text) ?? []
+        d["petCues"] = petCues
+        d["housekept"] = housekept
         return d
     }
 }

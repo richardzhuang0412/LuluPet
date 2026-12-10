@@ -6,9 +6,9 @@ import { h, setChildren, toast, copyText } from "../dom.js";
 import { createLoungeController } from "./controller.js";
 import { createLoungeView } from "./view.js";
 import { localPair, broadcastEndpoint } from "./port.js";
-import { GroupChannel, joinGroup, createGroup, peekGroup, GroupFullError } from "../../net/group-channel.js";
+import { GroupChannel, joinGroup, createGroup, peekGroup, GroupFullError, groupStateStore } from "../../net/group-channel.js";
 import { openGroupLog, deleteGroupLog } from "../../net/group-log.js";
-import { createLocalStore } from "../../net/store.js";
+import * as notify from "../notify.js";
 import { validateGroupConfig, storedGroupConfig, groupErrorReason, cleanProfile, GROUP_STORAGE_KEY } from "../../core/group-config.js";
 import {
   parseInvite, inviteText, maskGroupCode, formatGroupCode, GROUP_COLORS, GROUP_COLOR_NAMES, freeColor, NICK_UI_MAX,
@@ -66,8 +66,8 @@ function devGroup() {
   try {
     const v = JSON.parse(globalThis.localStorage?.getItem("lulupet.devGroup") ?? "null");
     const hb = Number(v?.heartbeatMs);
-    return { heartbeatMs: Number.isInteger(hb) && hb >= 1000 && hb <= 45_000 ? hb : null, noWander: v?.noWander === true };
-  } catch { return { heartbeatMs: null, noWander: false }; }
+    return { heartbeatMs: Number.isInteger(hb) && hb >= 1000 && hb <= 45_000 ? hb : null, noWander: v?.noWander === true, logNotes: v?.logNotes === true };
+  } catch { return { heartbeatMs: null, noWander: false, logNotes: false }; }
 }
 const stickerApi = { list: friendStickers, byId: (id) => { const s = stickerById(id); return s && !s.intimate ? s : null; }, thumb: (s, px, doc) => thumbEl(s, px, doc) };
 
@@ -76,39 +76,73 @@ const stickerApi = { list: friendStickers, byId: (id) => { const s = stickerById
  * (the panel's tab, or on Windows the 客厅 window); onBadge(n): unread group lines while the room is closed;
  * desktop: window.luluDesktop on Windows (else null).
  */
-export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom = () => {}, onBadge = () => {}, openSettings = () => {}, desktop = null, look = () => ({}) }) {
+export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom = () => {}, onBadge = () => {}, openSettings = () => {}, desktop = null, look = () => ({}), myLook = () => ({}) }) {
   let config = loadGroupConfig();
   let channel = null, controller = null, bridge = null, unbridge = null;
   let pane = null, tabView = null, tabDetach = null, pip = null;
   let badge = 0;
   const listeners = new Set();
-  const changed = () => { for (const fn of listeners) fn(); };
+  const changed = () => { for (const fn of listeners) fn(); summaryChanged(); };
+  // 「🏠 客厅 · N 人在」 (极简模式's row): who is here and the unread count, on presence / badge changes.
+  const summaryListeners = new Set();
+  let lastSummary = "";
+  function summary() {
+    const now = Date.now();
+    const members = channel ? Object.keys(channel.members) : [];
+    return { inGroup: !!config, online: channel ? members.filter((s) => channel.online(s, now)).length : 0, members: members.length, unread: badge, open: !!controller?.roomOpen };
+  }
+  function summaryChanged() {
+    const s = summary();
+    const key = JSON.stringify(s);
+    if (key === lastSummary) return;
+    lastSummary = key;
+    for (const fn of summaryListeners) fn(s);
+  }
+  // a click on a group notification (Windows) opens the 客厅
+  notify.onAction?.(({ data }) => { if (data?.kind === "group") openRoom({}); });
 
   async function start() {
     stop();
     config = loadGroupConfig();
     if (!config) { changed(); renderPane(); return; }
     draft = { name: "", profile: { ...config.profile } };
-    const log = await openGroupLog((await deriveGroup(config.secret)).routingId).catch(() => null);
+    const routingId = (await deriveGroup(config.secret)).routingId;
+    const log = await openGroupLog(routingId).catch(() => null);
     const dev = devGroup();
-    channel = new GroupChannel({ config, deviceId: groupDeviceId(deviceId, desktop), store: createLocalStore(globalThis.localStorage, "lulupet.groupState."), log,
+    channel = new GroupChannel({ config, deviceId: groupDeviceId(deviceId, desktop), store: groupStateStore(globalThis.localStorage, routingId), log,
       timing: dev.heartbeatMs ? { heartbeatMs: dev.heartbeatMs, presencePollMs: Math.min(15_000, dev.heartbeatMs) } : {} });
     activity.attach(channel, desktop);
     channel.setLook(look());
+    channel.addEventListener("presence", () => summaryChanged());
+    // Windows: @me and 开黑集合 while the 客厅 window is not open also come as a (silent) system notification, unless
+    // 勿扰 / 专注 / a fullscreen app; a click opens the 客厅. The web tab has its 「客厅」 tab badge.
+    const notifyGroup = async (title, body, id) => {
+      if (!desktop || controller?.roomOpen || isQuiet() || await fullscreenNow()) return;
+      const note = { title, body, key: "grp-" + id };
+      if (dev.logNotes) (globalThis.__groupNotes ??= []).push(note);
+      // the Windows main process shows it and opens the 客厅 window on a click (a page's service-worker notification
+      // never hears its click in Electron); older desktop builds without it: the page's own notification
+      if (desktop.notifyGroup) desktop.notifyGroup(note);
+      else notify.notify("group", note).catch(() => {});
+    };
     controller = createLoungeController({
       channel, wander: !dev.noWander,
       stickerLabel: (id) => stickerById(id)?.label ?? null,
       stickerAllowed: (id) => !!stickerApi.byId(id),
       onGather: async (msg) => {
         // 勿扰 / 专注, or (Windows) a fullscreen app in front: only the badge, the room does not pop up
-        const fullscreen = desktop?.isFullscreen ? await Promise.resolve(desktop.isFullscreen()).catch(() => false) === true : false;
+        const fullscreen = await fullscreenNow();
         const quiet = isQuiet() || fullscreen;
+        notifyGroup(`🎮 ${msg.nick} 喊大家开黑！`, "点这里打开客厅", msg.id);
         if (!quiet) openRoom({ gather: true });
         else bump();
         toast(`🎮 ${msg.nick} 喊大家开黑！${quiet ? (fullscreen ? "（全屏中，客厅里看）" : "（勿扰中，客厅里看）") : ""}`);
       },
-      onActivity: (line) => { if (!controller?.roomOpen) bump(line); },
-      onRoomOpen: (open) => { if (open) { badge = 0; onBadge(0); } },
+      onActivity: (line) => {
+        if (line.toMe) notifyGroup(`🏠 ${line.nick} @了你`, line.text, line.id);
+        if (!controller?.roomOpen) bump(line);
+      },
+      onRoomOpen: (open) => { if (open) { badge = 0; onBadge(0); } summaryChanged(); },
       onOpenSettings: openSettings,
       onPopout: () => popout(),
     });
@@ -127,7 +161,8 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
     changed();
   }
 
-  function bump() { badge++; onBadge(badge); }
+  function bump() { badge++; onBadge(badge); summaryChanged(); }
+  const fullscreenNow = async () => (desktop?.isFullscreen ? (await Promise.resolve(desktop.isFullscreen()).catch(() => false)) === true : false);
 
   function stop() {
     activity.stop();
@@ -180,10 +215,15 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
 
   const pipOK = () => typeof window !== "undefined" && "documentPictureInPicture" in window && !matchMedia("(pointer: coarse)").matches;
 
-  async function popout() {
-    if (!controller || pip || !pipOK()) return;
+  /** Opens the 客厅 in a pinned Document PiP window; false when that did not work (`quiet`: no toast, the caller falls back). */
+  async function popout({ quiet = false } = {}) {
+    if (pip) return true;
+    if (!controller || !pipOK()) return false;
     let w;
-    try { w = await window.documentPictureInPicture.requestWindow({ width: 540, height: 360 }); } catch { toast("小窗没打开：要在 Chrome 116 以上点按钮打开"); return; }
+    try { w = await window.documentPictureInPicture.requestWindow({ width: 540, height: 360 }); } catch {
+      if (!quiet) toast("小窗没打开：要在 Chrome 116 以上点按钮打开");
+      return false;
+    }
     const doc = w.document;
     doc.title = "噜噜客厅";
     doc.documentElement.lang = "zh-CN";
@@ -196,6 +236,7 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
     pip = { close: () => { try { w.close(); } catch { /* gone */ } } };
     w.addEventListener("pagehide", () => { v.destroy(); detach(); pip = null; renderPane(); }, { once: true });
     renderPane();
+    return true;
   }
 
   // ---- settings 「群」 ----
@@ -285,8 +326,10 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
   // drafts for the create / join / profile forms
   let draft = newDraft();
   function newDraft(profile = null, taken = {}) {
-    const p = cleanProfile(profile ?? { nick: "", character: "lulu", color: freeColor(taken) });
-    return { name: "", profile: { ...p, nick: profile ? p.nick : "" } };
+    if (profile) { const p = cleanProfile(profile); return { name: "", profile: { ...p } }; }
+    let l = {};
+    try { l = myLook() ?? {}; } catch { l = {}; }
+    return { name: "", profile: freshProfile(taken, l) };
   }
   const createBackend = { server: "hosted", databaseURL: "" };
   const backendURL = (b) => {
@@ -297,35 +340,7 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
   };
   const joinBackend = () => (joinState?.databaseURL ? "firebase" : "hosted");
 
-  function profileForm() {
-    const p = draft.profile;
-    const nick = h("input.set-input", { type: "text", maxlength: String(NICK_UI_MAX), value: p.nick, placeholder: `昵称（最多 ${NICK_UI_MAX} 个字）`,
-      "aria-label": "昵称", oninput: (e) => { p.nick = e.target.value; } });
-    const chars = h("span.segmented", { role: "radiogroup", "aria-label": "角色" }, ["lulu", "lumei"].map((c) =>
-      h("button.seg", { type: "button", role: "radio", "aria-checked": String(p.character === c), onclick: (e) => {
-        p.character = c; p.outfit = null;
-        for (const b of e.target.parentElement.children) b.setAttribute("aria-checked", String(b === e.target));
-        fillOutfits();
-      } }, c === "lumei" ? "噜妹" : "噜噜")));
-    const swatches = h("span.lg-swatches", { role: "radiogroup", "aria-label": "颜色" }, GROUP_COLORS.map((col, i) => {
-      const b = h("button.lg-swatch", { type: "button", role: "radio", title: GROUP_COLOR_NAMES[i], "aria-label": GROUP_COLOR_NAMES[i], "aria-checked": String(p.color === i),
-        onclick: () => { p.color = i; for (const x of swatches.children) x.setAttribute("aria-checked", String(x === b)); } });
-      b.style.background = col;
-      return b;
-    }));
-    const outfit = h("select.lg-to", { "aria-label": "造型", onchange: (e) => { p.outfit = e.target.value || null; } });
-    function fillOutfits() {
-      setChildren(outfit, outfitIds(p.character).map((o) => h("option", { value: o.id }, outfitLabel(p.character, o.id) || o.id)));
-      outfit.value = p.outfit ?? outfitIds(p.character)[0]?.id ?? "";
-      if (!p.outfit) p.outfit = outfit.value || null;
-    }
-    fillOutfits();
-    return h("div.lg-profile",
-      h("div.set-row", h("span.set-label", "昵称"), h("span.set-right", nick)),
-      h("div.set-row", h("span.set-label", "角色"), h("span.set-right", chars)),
-      h("div.set-row", h("span.set-label", "颜色"), h("span.set-right", swatches)),
-      h("div.set-row", h("span.set-label", "造型"), h("span.set-right", outfit)));
-  }
+  const profileForm = () => profileFields(draft.profile);
 
   function groupNameField() {
     return h("div.set-row", h("span.set-label", "群名（可选）"), h("span.set-right",
@@ -354,24 +369,17 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
       const db = h("input.set-input", { type: "url", placeholder: "自己的 Firebase 群才填：https://<项目>.firebaseio.com", "aria-label": "Firebase 数据库地址",
         value: joinState?.draftDb ?? joinState?.databaseURL ?? "", oninput: keep("draftDb") });
       return [h("div.set-note", "加入朋友的群"), text, db, h("div.set-actions", act("看看这个群", async () => {
-        const inv = parseInvite(text.value);
-        if (!inv) throw new Error("没找到群码：应为 G1- 开头，后面 24 位");
-        const dbURL = (db.value.trim() || inv.databaseURL || "").trim();
-        let databaseURL = relayURL();
-        if (dbURL) { const v = validateDatabaseURL(dbURL); if (!v.ok) throw new Error(v.reason); databaseURL = v.url; }
-        joinState = { text: text.value, secret: inv.secret, databaseURL: dbURL ? databaseURL : null, url: databaseURL };
-        const peek = await peekGroup({ databaseURL, secret: inv.secret });
-        if (peek.closed) throw new Error("这个群换了新群码，问问朋友要新码");
-        joinState.peek = peek;
-        draft = newDraft(null, peek.members);
+        // (kept on a failed look: the text stays, and the error names the right server)
+        joinState = { text: text.value, databaseURL: db.value.trim() || parseInvite(text.value)?.databaseURL || null };
+        joinState = { text: text.value, ...await peekInvite(text.value, db.value) };
+        draft = newDraft(null, joinState.peek.members);
       }, "btn.primary"), cancel)];
     }
     const { peek } = joinState;
     const list = Object.values(peek.members);
-    const server = joinState.databaseURL ? "firebase" : "hosted";
     const join = (asSlot) => act(asSlot ? `我是 ${peek.members[asSlot].nick}` : "我是新成员，加入", async () => {
-      const c = await joinGroup({ server, databaseURL: joinState.url, secret: joinState.secret, profile: draft.profile, asSlot });
-      persist(c); form = null; joinState = null; await start();
+      const c = await joinInvite(joinState, draft.profile, asSlot);
+      config = c; form = null; joinState = null; await start();
     }, asSlot ? "btn.small" : "btn.primary");
     const sameLook = list.filter((m) => m.character === draft.profile.character && m.outfit === draft.profile.outfit).length;
     return [
@@ -395,9 +403,84 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
     /** The tab was shown / hidden (the view is only drawn while shown). */
     paneVisibility() { renderPane(); },
     popout,
+    pipOK,
+    /** 极简模式: the 客厅 drawn into `container` (a sheet); returns detach(). */
+    attachView(container) {
+      if (!controller) return () => {};
+      const [a, b] = localPair();
+      const detach = controller.attach(a);
+      const v = createLoungeView({ doc: container.ownerDocument, port: b, manifest: getManifest(), url: assetURL, stickers: stickerApi, standalone: true });
+      setChildren(container, v.el);
+      return () => { v.destroy(); detach(); };
+    },
+    summary,
+    onSummary(fn) { summaryListeners.add(fn); return () => summaryListeners.delete(fn); },
     settingsSection,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     setLook(l) { channel?.setLook(l); },
     get badge() { return badge; },
   };
+}
+
+// ---- shared by the settings 「加入一个群」 form and the first-run 「一个人用」 page (js/ui/solo-setup.js) ----
+
+/**
+ * The invite text (G1- code, maybe with a Firebase address in it) and the optional Firebase field → what the group
+ * looks like now: {secret, databaseURL (null = 噜噜中转), url (where it lives), peek}. Throws with a reason to show.
+ */
+export async function peekInvite(text, dbText = "") {
+  const inv = parseInvite(text);
+  if (!inv) throw new Error("没找到群码：应为 G1- 开头，后面 24 位");
+  const dbURL = (String(dbText ?? "").trim() || inv.databaseURL || "").trim();
+  let url = relayURL();
+  if (dbURL) { const v = validateDatabaseURL(dbURL); if (!v.ok) throw new Error(v.reason); url = v.url; }
+  const peek = await peekGroup({ databaseURL: url, secret: inv.secret });
+  if (peek.closed) throw new Error("这个群换了新群码，问问朋友要新码");
+  return { secret: inv.secret, databaseURL: dbURL ? url : null, url, peek };
+}
+
+/** Joins (a new member, or `asSlot` = my other device) and stores the group config here. Resolves the config. */
+export async function joinInvite(peeked, profile, asSlot = null) {
+  const c = await joinGroup({ server: peeked.databaseURL ? "firebase" : "hosted", databaseURL: peeked.url, secret: peeked.secret, profile, asSlot });
+  writeRaw(storedGroupConfig(c));
+  return c;
+}
+
+/** A fresh profile for a new member of a group whose members are `taken` (a free colour). */
+export function freshProfile(taken = {}, look = {}) {
+  const p = cleanProfile({ nick: "", character: look.character ?? "lulu", color: freeColor(taken), outfit: look.outfit ?? null });
+  return { ...p, nick: "" };
+}
+
+/**
+ * 昵称 · 角色 · 颜色 · 造型 rows editing `p` in place. `look: false` = only 昵称 and 颜色 (the first-run page picks the
+ * character and outfit above it).
+ */
+export function profileFields(p, { look = true } = {}) {
+  const nick = h("input.set-input", { type: "text", maxlength: String(NICK_UI_MAX), value: p.nick, placeholder: `昵称（最多 ${NICK_UI_MAX} 个字）`,
+    "aria-label": "昵称", oninput: (e) => { p.nick = e.target.value; } });
+  const chars = h("span.segmented", { role: "radiogroup", "aria-label": "角色" }, ["lulu", "lumei"].map((c) =>
+    h("button.seg", { type: "button", role: "radio", "aria-checked": String(p.character === c), onclick: (e) => {
+      p.character = c; p.outfit = null;
+      for (const b of e.target.parentElement.children) b.setAttribute("aria-checked", String(b === e.target));
+      fillOutfits();
+    } }, c === "lumei" ? "噜妹" : "噜噜")));
+  const swatches = h("span.lg-swatches", { role: "radiogroup", "aria-label": "颜色" }, GROUP_COLORS.map((col, i) => {
+    const b = h("button.lg-swatch", { type: "button", role: "radio", title: GROUP_COLOR_NAMES[i], "aria-label": GROUP_COLOR_NAMES[i], "aria-checked": String(p.color === i),
+      onclick: () => { p.color = i; for (const x of swatches.children) x.setAttribute("aria-checked", String(x === b)); } });
+    b.style.background = col;
+    return b;
+  }));
+  const outfit = h("select.lg-to", { "aria-label": "造型", onchange: (e) => { p.outfit = e.target.value || null; } });
+  function fillOutfits() {
+    setChildren(outfit, outfitIds(p.character).map((o) => h("option", { value: o.id }, outfitLabel(p.character, o.id) || o.id)));
+    outfit.value = p.outfit ?? outfitIds(p.character)[0]?.id ?? "";
+    if (!p.outfit) p.outfit = outfit.value || null;
+  }
+  if (look) fillOutfits();
+  return h("div.lg-profile",
+    h("div.set-row", h("span.set-label", "昵称"), h("span.set-right", nick)),
+    look ? h("div.set-row", h("span.set-label", "角色"), h("span.set-right", chars)) : null,
+    h("div.set-row", h("span.set-label", "颜色"), h("span.set-right", swatches)),
+    look ? h("div.set-row", h("span.set-label", "造型"), h("span.set-right", outfit)) : null);
 }

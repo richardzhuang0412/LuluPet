@@ -162,7 +162,7 @@
 ## 10. 一键更新（v0.14）
 
 - 纯加：两个本地键 `updateLastCheck` / `updateSkipped`（第 1 节表格），没有新的远端字段，没有迁移，老版本忽略。
-- 来源：GitHub Releases `richardzhuang0412/LuluPet` 的 `releases/latest`（不带 token，`User-Agent: LuluPet/<版本>`），按名字找资产 `LuluPet.zip`；`tag_name` 写成 `v0.14.0` 或 `0.14.0` 都行；草稿 / 预发布 / 没有该资产 = 当作没有新版本。**发版时资产名必须是 `LuluPet.zip`（`scripts/build_app.sh` 的产物，原样上传）。**
+- 来源：GitHub Releases `richardzhuang0412/LuluConnect` 的 `releases/latest`（不带 token，`User-Agent: LuluPet/<版本>`），按名字找资产 `LuluPet.zip`；`tag_name` 写成 `v0.14.0` 或 `0.14.0` 都行；草稿 / 预发布 / 没有该资产 = 当作没有新版本。**发版时资产名必须是 `LuluPet.zip`（`scripts/build_app.sh` 的产物，原样上传）。**
 - **签名（prelaunch D）**：每个 release 还有第二个资产 **`LuluPet.zip.sig`**（`LuluPet.zip` 的原始字节的 Ed25519 签名，base64 文本，由 `scripts/release.sh` 用 `scripts/update_signing_key.sh sign` 生成并上传）。App 内置对应的公钥（`Sources/LuluCore/UpdateKey.swift`），下载后**先验签、再解压**；没有 `.sig`、签名不对、或这个 build 里的公钥还是占位符 → 一律拒绝（「更新包签名不对，已取消（为了安全）」）。**v0.15.6 及以前的老 App 不认识 `.sig`**，照旧只按名字找 `LuluPet.zip`，所以第一个带签名的版本老 App 仍然能一键更新上去；从那一版起新 App 要求签名（所有以后的 release 都必须带 `.sig`）。资产名 `LuluPet.zip.sig` 和公钥一样是冻结的约定；换密钥见 README「开发者 → 发布签名」。
 - **下载地址白名单**：资产 / 页面 URL 必须是 `https`，主机只能是 `github.com`、`objects.githubusercontent.com`、`release-assets.githubusercontent.com`（GitHub 目前把 release 下载 302 到最后一个），重定向的每一跳也检查；发布页只在 `https://github.com` 时才会被打开。`--update-feed` 只接受 `https` 或指向本机（`127.0.0.1` / `localhost` / `::1`）的 `http`；重启时所有 `--update-*` 参数都会被去掉。更新脚本如果等了约 2 分钟旧进程还没退出，就放弃、不替换、保留旧 App。
 - 检查：一天一次（`HousekeepingTask.updateCheck`，挂在已有的 housekeeping 一次性计时器上，没有新的重复计时器；启动后至少 20 秒才查），另有菜单「检查更新…」和更新日志窗口里的按钮。找到新版本：我自己的桌宠冒卡片「有新版本 vX · 更新」（「更新」/「以后再说」），菜单多一行「有新版本 vX」，TA 升级提醒气泡多一个「一键更新」。
@@ -174,7 +174,7 @@
 
 - 研究：docs/research/weather-accuracy.md。纯加字段 / 加键，没有迁移，老版本忽略全部新东西；presence 的 `place` 格式不变（自动定位出来的城市也只是一个取整到两位小数的 `WeatherPlace`，TA 看不出区别，也不会收到精确位置）。
 - 新的本地键：`myPlaceAuto`、`nwsLookups`（见第 1 节表格）。`weatherCache`（`WeatherSnapshot`）格式不变。
-- 网络：除 Open-Meteo 外，**美国坐标**还会访问 `api.weather.gov`（`/points`、`/gridpoints/…/stations`、`/stations/<id>/observations?limit=3`；`User-Agent: LuluPet/<版本> (github.com/richardzhuang0412/LuluPet)`，无 key）。点到站的查询每个地点缓存 7 天，平时每次刷新只多 1 个观测请求（最多 3 个：最近的站没有可用读数时依次试下一个）；中国等明显不在美国的坐标从不请求；`/points` 返回 404 = 不在美国，同样缓存 7 天，服务器报错不缓存。读数要求有温度、不超过 90 分钟、站点在 25 公里内，不满足就退回 Open-Meteo；温度站没有天气描述 / 云层时，再多请求 1 次最近的机场站（K 开头、25 公里内、90 分钟内）借它的天气，都没有才用 Open-Meteo 的；最高 / 最低温一直来自 Open-Meteo。Open-Meteo 的 `current` 多请求一个 `cloud_cover`，WMO 3 只有云量 ≥ 85 才算「阴」，否则是「多云」。
+- 网络：除 Open-Meteo 外，**美国坐标**还会访问 `api.weather.gov`（`/points`、`/gridpoints/…/stations`、`/stations/<id>/observations?limit=3`；`User-Agent: LuluPet/<版本> (github.com/richardzhuang0412/LuluConnect)`，无 key）。点到站的查询每个地点缓存 7 天，平时每次刷新只多 1 个观测请求（最多 3 个：最近的站没有可用读数时依次试下一个）；中国等明显不在美国的坐标从不请求；`/points` 返回 404 = 不在美国，同样缓存 7 天，服务器报错不缓存。读数要求有温度、不超过 90 分钟、站点在 25 公里内，不满足就退回 Open-Meteo；温度站没有天气描述 / 云层时，再多请求 1 次最近的机场站（K 开头、25 公里内、90 分钟内）借它的天气，都没有才用 Open-Meteo 的；最高 / 最低温一直来自 Open-Meteo。Open-Meteo 的 `current` 多请求一个 `cloud_cover`，WMO 3 只有云量 ≥ 85 才算「阴」，否则是「多云」。
 - 定位（默认关，用户在设置里打开）：`NSLocationUsageDescription` / `NSLocationWhenInUseUsageDescription` 写进 Info.plist（`scripts/build_app.sh`）；`CLLocationManager.requestLocation()` 一次性、公里级精度；授权弹窗只会在用户点「使用我现在的位置」时出现，后台刷新遇到没决定的授权当作没授权，不弹窗。反查城市名：macOS 26 用 `MKReverseGeocodingRequest`，更早用 `CLGeocoder`，都用 zh_CN。刷新时机：启动、唤醒（至少隔 5 分钟）、距上次 3 小时（新的 `HousekeepingTask.location`，挂在已有的 housekeeping 一次性计时器上，没有新计时器；只在 `myPlaceAuto` 为 true 时才有）；位置移动超过 3 公里才重新反查城市名。手动选 / 清除城市会把 `myPlaceAuto` 关掉。精确坐标不落盘、不上传，只有取整后的城市存进 `myPlace`。
 - 隐藏测试参数（不碰真实定位权限）：`--fake-location ok|denied|fail`、`--demo-my-place-auto`、`--demo-location-status denied|failed|locating`。
 
@@ -355,3 +355,8 @@
 - **`fake_firebase.py`**：`/groups/` 下面的流按 Firebase 的行为也推更深一层的改动和删除；别的路径的流和以前完全一样。监听队列从 5 调到 128（并发请求不再被重置）。
 - **客户端（P1 实施时遵守）**：群的配置**单独存**——Mac 新的 UserDefaults 键 `groupConfig`，网页 / Windows `localStorage["lulupet.group"]`——**不能**放进 `config` / `lulupet.config`（老版本保存配置时会丢掉不认识的键，降级再升级群就没了）。群消息不进 `Message`（它的 `from` 只认 `lulu` / `lumei`），用新的 `GroupMessage`，记录存单独的文件 / IndexedDB store，`history.jsonl` 不变。
 - **P1（Mac / 网页 / Windows 客户端）也固定下来的**（改了不同版本的人看到的客厅就不一样；都在 `relay/spec/group-room.json`，两边的测试都对着它）：8 种颜色的色值、表情 token 和气泡（`happy` 🎉 / `wave` 👋 / `react` 😆 / `quiet` 🤫 / `sleep` 💤）、没有位置时按位置号的默认站位、集合站位公式、门的位置 0.93、走路速度、离开电脑 = `activeAt` 超过 10 分钟。心跳内层多了 `activeAt`（这台设备最后一次键鼠输入，毫秒，加密），用来决定一个人的几台设备里谁写位置（[group-protocol.md §4b](group-protocol.md)）；没有 `activeAt` 的心跳按「不知道在不在用」处理（谁都可以接手），所以老 P1 预览版不会卡住。Windows 在群里的设备 id 是 `win-…`（配对里还是 `web-…`）。
+- **没发出去的群消息 / 自建 Firebase 的清理（v0.24 之后，只加不改）**：线上格式不变。本地新增：Mac 在群记录旁边多一个
+  `groups/<路由 id>/unsent.json`（没确认送到的消息 id）、UserDefaults 键 `groupHousekeptAt`；网页 / Windows 在
+  `lulupet.groupState.*` 下多了 `outbox`、`cleanedAt`、`rid`（这些小状态属于哪个群；换了群就清空，老版本不认识也不读）。
+  「重发」发的是一条**新**消息（新 ts、新 key），不会改写旧 key。自建 Firebase 上一年以前的群消息由在线成员删除（规则不变）；
+  流里会出现 `null` 子节点（删除）：新客户端跳过；v0.24 的 Mac 会把它多计一个「解不开的信封」（只是计数，什么都不显示）。

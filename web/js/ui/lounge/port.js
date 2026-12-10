@@ -13,7 +13,7 @@
 
 export const LOUNGE_CHANNEL = "lulupet-lounge";
 export const VIEW_TO_CONTROLLER = Object.freeze(["hello", "bye", "ping", "collapse", "drag", "drop", "emote", "text", "sticker", "poke",
-  "gather", "gatherReply", "openSettings", "popout", "input"]);
+  "gather", "gatherReply", "openSettings", "popout", "input", "resend"]);
 export const CONTROLLER_TO_VIEW = Object.freeze(["state", "room", "enter", "leave", "bubble", "wave", "act"]);
 
 const clone = (m) => (typeof structuredClone === "function" ? structuredClone(m) : JSON.parse(JSON.stringify(m)));

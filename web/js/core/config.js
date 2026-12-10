@@ -10,6 +10,7 @@ export { normalizePairCode, isValidPairCode };
 
 /** What goes into localStorage `lulupet.config` for a normalized config (hosted: no relay address). */
 export function storedConfig(config) {
+  if (config?.server === "solo") return { server: "solo", character: config.character };
   return config?.server === "hosted"
     ? { server: "hosted", pairCode: config.pairCode, seat: config.seat }
     : { databaseURL: config.databaseURL, pairCode: config.pairCode, seat: config.seat };
@@ -53,9 +54,16 @@ export function validateDatabaseURL(s) {
  *   self-hosted: {databaseURL, pairCode, seat}  (stored and returned exactly as before)
  *   噜噜中转:    stored {server: "hosted", pairCode: "R1…", seat} → {server: "hosted", databaseURL: <relay>, pairCode:
  *                "R1" + 24 chars, seat}. The relay address is never stored (hosted.js RELAY_URL / dev override).
+ *   一个人用:    stored {server: "solo", character} → {server: "solo", character, seat: character} — no pair at all (web /
+ *                Windows without a partner, e.g. only for a group). `seat` is just the character, so code that names
+ *                "my side" keeps working; nothing that talks to a pair runs (core/solo.js).
  */
 export function validateConfig(cfg, { relayURL: relay = () => RELAY_URL } = {}) {
   if (cfg === null || typeof cfg !== "object") return { ok: false, reason: "还没有设置" };
+  if (cfg.server === "solo") {
+    if (!SEATS.includes(cfg.character)) return { ok: false, reason: "请选择角色" };
+    return { ok: true, config: { server: "solo", character: cfg.character, seat: cfg.character } };
+  }
   if (cfg.server === "hosted") {
     const secret = parseHostedCode(cfg.pairCode ?? "");
     if (!secret) return { ok: false, reason: "噜噜中转的配对码应为 R1- 开头，后面 24 位（字母和数字，不含 0 / O / 1 / I）" };

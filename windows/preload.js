@@ -89,6 +89,10 @@ contextBridge.exposeInMainWorld("luluDesktop", {
     ipcRenderer.send("desktop:setLoungeBadge", Number(n) || 0);
   },
   // 在不在群里：托盘 / 右键菜单在群里显示「打开客厅」，不在群里显示「群…」（去设置里建群 / 加入），和 Mac 一样
+  // 群的系统通知（@我 / 开黑集合，客厅窗口没开时）：主进程弹，点了打开客厅窗口
+  notifyGroup(note = {}) {
+    ipcRenderer.send("desktop:notifyGroup", { title: String(note.title ?? ""), body: String(note.body ?? "") });
+  },
   setInGroup(on) {
     ipcRenderer.send("desktop:setInGroup", !!on);
   },

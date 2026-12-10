@@ -21,6 +21,7 @@ SUPPORT = os.path.expanduser("~/Library/Application Support/LuluPet")
 
 backend = sys.argv[1] if len(sys.argv) > 1 else "relay"
 shots = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
+keep_logs = sys.argv[sys.argv.index("--keep-logs") + 1] if "--keep-logs" in sys.argv else None   # copy the instances' logs there
 work = tempfile.mkdtemp(prefix="lulu-grp-")
 procs, server = {}, None
 results = []
@@ -40,6 +41,13 @@ def cleanup(*_):
     for p in list(procs.values()) + ([server] if server else []):
         try: p.kill()
         except Exception: pass
+    if keep_logs:
+        os.makedirs(keep_logs, exist_ok=True)
+        logs = os.path.expanduser("~/Library/Logs/LuluPet")
+        for f in (os.listdir(logs) if os.path.isdir(logs) else []):
+            if any(prof in f for prof in ALL): shutil.copy(os.path.join(logs, f), keep_logs)
+        for f in os.listdir(work):
+            if f.endswith(".log"): shutil.copy(os.path.join(work, f), os.path.join(keep_logs, "stderr-" + f))
     for prof in ALL:
         subprocess.run(["defaults", "delete", "lulupet." + prof], capture_output=True)
         try: os.remove(os.path.expanduser(f"~/Library/Preferences/lulupet.{prof}.plist"))
@@ -74,6 +82,11 @@ for prof in ALL:
     subprocess.run(["defaults", "write", d, "soundEnabled", "-bool", "false"])
     subprocess.run(["defaults", "write", d, "autoHideFullscreen", "-bool", "false"])
     subprocess.run(["defaults", "write", d, "bgmEnabled", "-bool", "false"])
+    if prof == PROFILES[2]:
+        # 可可 lives alone (一个人 mode, no pair channel) so her desktop pet is there: the 客厅 cues come from it
+        solo = json.dumps({"role": "lumei", "pairCode": "ABCDEFGHJKLMNPQRSTUVWXYZ", "databaseURL": "http://127.0.0.1:%d" % FAKE_PORT,
+                           "mode": "solo", "character": "lumei"}).encode()
+        subprocess.run(["defaults", "write", d, "config", "-data", solo.hex()])
     path = os.path.join(work, prof + ".ctl")
     open(path, "w").close()
     ctl[prof] = path
@@ -122,12 +135,15 @@ try:
     r = cmd(A, f"create {server_kind} {db_arg} 小王 lulu 0 周五开黑小分队")
     ok(r.get("ok") and r.get("code", "").startswith("G1-") and r.get("slot") == "m1", f"[{backend}] create → G1 code, slot m1 ({r.get('error', '')})")
     code = r.get("code", "")
+    cmd(A, "open")   # 小王's 客厅 is open while the others join: their 「加入了群」 lines arrive before their member records
     rb = cmd(B, f"join {code} {server_kind} {db_arg} 阿梅 lumei 2")
     rc = cmd(C, f"join {code} {server_kind} {db_arg} 可可 lumei 4")
     ok(rb.get("slot") == "m2" and rc.get("slot") == "m3", f"[{backend}] join ×2 → m2, m3 ({rb.get('error', '')}{rc.get('error', '')})")
     for p in PROFILES: cmd(p, "open")
     ok(wait(lambda: all(len(state(p).get("online", [])) == 3 for p in PROFILES)), f"[{backend}] presence: every instance sees 3 online")
     ok(all(state(p).get("members") == {"m1": "小王", "m2": "阿梅", "m3": "可可"} for p in PROFILES), f"[{backend}] members (nicks decrypted) on all three")
+    ok(wait(lambda: state(A).get("formerLines") == [] and sum("加入了群" in l for l in state(A).get("logLines", [])) == 3, timeout=10),
+       f"[{backend}] gap 4: the new members' 「加入了群」 lines are in their colour once the members are known (not grey) {state(A).get('formerLines')}")
     ok(wait(lambda: all(set(state(p).get("shown", {}).keys()) == {"m1", "m2", "m3"} for p in PROFILES)), f"[{backend}] three pets in every 客厅")
     # A second Mac of 阿梅 joins as the same member: no new slot, one pet, only the device with the newest input writes.
     rd = cmd(DEV2, f"rejoin {code} {server_kind} {db_arg} m2")
@@ -193,7 +209,59 @@ try:
     cmd(A, "text all 快上线")
     ok(wait(lambda: state(C).get("unread", 0) >= 1 and state(C).get("lounge") == "collapsed"), f"[{backend}] collapsed: the pill counts the new message")
     if shots: cmd(C, f"snapshot {shots}/lounge-pill.png")
+    # gap 2: the desktop pet speaks up while the 客厅 is closed — only for @me (and 集合), not for a line to 大家
+    ok(state(C).get("petCues") == [], f"[{backend}] gap 2: a message to 大家 brings no pet cue {state(C).get('petCues')}")
+    cmd(A, "text m3 可可快来开黑")
+    ok(wait(lambda: any("小王 @了你：可可快来开黑" == t for t in state(C).get("petCues", [])), timeout=8),
+       f"[{backend}] gap 2: @可可 while her 客厅 is collapsed → a notice from her desktop pet {state(C).get('petCues')}")
+    if shots: cmd(C, f"snapshot {shots}/pet-cue.png cue")
     cmd(C, "open")
+    n_cues = len(state(C).get("petCues", []))
+    cmd(A, "text m3 在客厅里就不用叫了")
+    time.sleep(2)
+    ok(len(state(C).get("petCues", [])) == n_cues, f"[{backend}] gap 2: with the 客厅 open there is no pet cue")
+    cmd(C, "close")
+    cmd(B, "gather")
+    ok(wait(lambda: "阿梅喊大家开黑！🎮" in state(C).get("petCues", []) and state(C).get("lounge") == "open", timeout=8),
+       f"[{backend}] gap 2: 开黑集合 while closed → the 客厅 pops open and the pet says so {state(C).get('petCues')}")
+
+    # gap 1: a message that does not go out is marked in the record, and 重发 sends it
+    cmd(B, "sendfault on")
+    cmd(B, "text all 这句没发出去 LYCHEE-3")
+    ok(wait(lambda: any("LYCHEE-3" in l for l in state(B).get("unsentLines", [])), timeout=10),
+       f"[{backend}] gap 1: a failed send shows 「没发出去 · 重发」 in the sender's record {state(B).get('unsentLines')}")
+    if shots: cmd(B, f"snapshot {shots}/lounge-unsent.png")
+    ok(not any("LYCHEE-3" in m["text"] for m in state(A).get("log", [])), f"[{backend}] gap 1: …and it really did not arrive anywhere")
+    cmd(B, "sendfault off")
+    r = cmd(B, "resend")
+    ok(r.get("ok") and wait(lambda: any("LYCHEE-3" in m["text"] for m in state(A).get("log", [])) and not state(B).get("unsent"), timeout=10),
+       f"[{backend}] gap 1: 重发 → it arrives, the mark goes {state(B).get('unsent')}")
+    ok(sum("LYCHEE-3" in l for l in state(B).get("logLines", [])) == 1, f"[{backend}] gap 1: one line after 重发 (the failed copy left the record)")
+
+    # gap 6: own Firebase has no server-side housekeeping — a member deletes messages older than a year (the relay does it)
+    if backend == "firebase":
+        sec = code[3:].replace("-", "").encode()
+        prk = hmac.new(b"lulupet-hosted-v1", sec, hashlib.sha256).digest()
+        rid = base64.b32encode(hmac.new(prk, b"lulupet/group-route/v1\x01", hashlib.sha256).digest()[:20]).decode().lower()
+        day = 86_400_000
+        now_ms = int(time.time() * 1000)
+        def put_raw(key, ts):
+            req = urllib.request.Request(f"{base_url}/groups/{rid}/messages/{key}.json", method="PUT",
+                                         data=json.dumps({"from": "m1", "ts": ts, "kind": "sealed", "v": 2, "p": "m", "n": "x", "c": "y"}).encode())
+            urllib.request.urlopen(req).read()
+        for i in range(3): put_raw(f"-old{i}", now_ms - 400 * day - i)
+        put_raw("-young", now_ms - 300 * day)
+        cmd(A, "housekeep")
+        keys = lambda: set((json.loads(urllib.request.urlopen(f"{base_url}/groups/{rid}/messages.json?shallow=true").read() or b"null") or {}).keys())
+        ok(wait(lambda: state(A).get("housekept") == 3 and not any(k.startswith("-old") for k in keys()) and "-young" in keys(), timeout=10),
+           f"[{backend}] gap 6: messages older than a year are cleaned by a member; younger ones stay ({state(A).get('housekept')})")
+        urllib.request.urlopen(urllib.request.Request(f"{base_url}/groups/{rid}/messages/-young.json", method="DELETE")).read()
+        time.sleep(1)
+        ok(all(state(p).get("dropped", 0) == 0 for p in PROFILES), f"[{backend}] gap 6: the deletions reach the streams as deletions, not as broken messages")
+    else:
+        cmd(A, "housekeep")
+        time.sleep(1)
+        ok(state(A).get("housekept") == -1, f"[{backend}] gap 6: on the relay the server cleans; the app sends no cleaning query")
 
     # Leave
     r = cmd(C, "leave")

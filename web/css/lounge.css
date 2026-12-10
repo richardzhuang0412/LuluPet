@@ -86,6 +86,9 @@
 .lg-log div { margin: 2px 0; overflow-wrap: anywhere; }
 .lg-log .sys { color: var(--lg-muted); }
 .lg-log .to-me { background: #fff3d6; border-radius: 6px; padding: 0 4px; }
+.lg-log .failed { opacity: 0.85; }
+.lg-retry { margin-left: 6px; border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: #d64545; cursor: pointer; text-decoration: underline; }
+.lg-retry:focus-visible { outline: 2px solid #3d8bfd; outline-offset: 2px; }
 .lg-capsule { display: inline-flex; align-items: center; gap: 4px; background: #fff; border: 0; border-radius: 999px; padding: 8px 14px;
   box-shadow: 0 4px 14px #0002; cursor: pointer; font: inherit; color: var(--lg-ink); }
 .lg-capsule[hidden] { display: none; }

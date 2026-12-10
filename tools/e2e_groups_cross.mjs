@@ -164,22 +164,23 @@ const macState = async (key) => (await mac(key, "state")).state ?? {};
 
 // ---------------------------------------------------------------- browsers: web members and the Windows client
 const pageErrors = [];
-async function browserMember(name, { desktop = false } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 760, height: 900 }, deviceScaleFactor: 2, locale: "zh-CN", serviceWorkers: "block" });
+async function browserMember(name, { desktop = false, minimal = false, group = null, viewport = { width: 760, height: 900 } } = {}) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, locale: "zh-CN", serviceWorkers: "block" });
   const pairCode = Array.from({ length: 24 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
   const pair = BACKEND === "relay" ? { server: "hosted", pairCode: "R1" + pairCode, seat: "lulu" } : { databaseURL: baseURL, pairCode, seat: "lulu" };
-  await ctx.addInitScript(({ relayURL, pair }) => {
+  await ctx.addInitScript(({ relayURL, pair, minimal, group }) => {
     try {
       if (sessionStorage.getItem("seeded")) return;
       sessionStorage.setItem("seeded", "1");
       if (relayURL) localStorage.setItem("lulupet.devRelayURL", relayURL);
       localStorage.setItem("lulupet.config", JSON.stringify(pair));
       localStorage.setItem("lulupet.layout", JSON.stringify("panel"));
-      localStorage.setItem("lulupet.minimal", JSON.stringify({ on: false }));
+      localStorage.setItem("lulupet.minimal", JSON.stringify({ on: minimal }));
       localStorage.setItem("lulupet.panelTab", JSON.stringify("lounge"));
-      localStorage.setItem("lulupet.devGroup", JSON.stringify({ heartbeatMs: 4000, noWander: true }));
+      localStorage.setItem("lulupet.devGroup", JSON.stringify({ heartbeatMs: 4000, noWander: true, logNotes: true }));
+      if (group) localStorage.setItem("lulupet.group", JSON.stringify(group));   // a second device of that member
     } catch { /* storage blocked */ }
-  }, { relayURL: BACKEND === "relay" ? baseURL : null, pair });
+  }, { relayURL: BACKEND === "relay" ? baseURL : null, pair, minimal, group });
   if (desktop) {
     // the Windows main renderer's window.luluDesktop (preload.js), as far as groups use it
     await ctx.addInitScript(() => {
@@ -199,7 +200,7 @@ async function browserMember(name, { desktop = false } = {}) {
   page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) pageErrors.push(`${name}: ${m.text()}`); });
   page.on("dialog", (d) => d.accept(page.nextPrompt ?? undefined));
   await page.goto(site.url + "/index.html");
-  await page.waitForSelector(".tabbar", { timeout: 20_000 });
+  await page.waitForSelector(minimal ? "#minimal-view:not([hidden]) .mi-head" : ".tabbar", { timeout: 20_000 });
   await page.keyboard.press("Escape").catch(() => {});
   return page;
 }
@@ -306,12 +307,16 @@ async function main() {
   }
   ok(await waitFor(() => win.evaluate(() => window.__lounge.inGroup === true), { timeout: 5000 }), "Windows: the app tells the tray it is in a group (「打开客厅」 instead of 「群…」)");
   for (const k of ["A", "B"]) await mac(k, "open");
-  const lw = await win.ctx.newPage();   // the Windows 客厅 window (no server of its own)
-  await lw.setViewportSize({ width: 540, height: 400 });
   const loungeRequests = [];
-  lw.on("request", (r) => loungeRequests.push(r.url()));
-  lw.on("pageerror", (e) => pageErrors.push(`Windows 客厅 window: ${e}`));
-  await lw.goto(site.url + "/desktop-bridge/lounge.html");
+  async function openLoungeWindow() {
+    const p = await win.ctx.newPage();   // the Windows 客厅 window (no server of its own)
+    await p.setViewportSize({ width: 540, height: 400 });
+    p.on("request", (r) => loungeRequests.push(r.url()));
+    p.on("pageerror", (e) => pageErrors.push(`Windows 客厅 window: ${e}`));
+    await p.goto(site.url + "/desktop-bridge/lounge.html");
+    return p;
+  }
+  let lw = await openLoungeWindow();
 
   const st = await waitFor(async () => { const s = await macState("A"); return Object.keys(s.members ?? {}).length === 4 && (s.online ?? []).length === 4 && s; }, { timeout: 30_000 });
   ok(st, "4 members online, seen by Mac A", JSON.stringify((await macState("A")).members));
@@ -368,12 +373,60 @@ async function main() {
     "Windows 客厅 window: no page scroll, the record scrolls inside", JSON.stringify(await lw.evaluate(() => [document.scrollingElement.scrollHeight, innerHeight])));
   await mac("B", `poke ${slot.jie}`);
   ok(await waitFor(async () => (await viewText(jie, ".lg-log")).includes("戳了戳 我"), { timeout: 8000 }), "Mac poke @阿杰 arrives on the web (戳了戳 我)");
+
+  // ---- gap 3: the record reads like a chat on the web / Windows too (as the Mac): newest at the bottom, followed while
+  // at the bottom, left alone while scrolled up
+  const logInfo = (page) => page.$eval(".lg-log", (e) => ({ top: e.scrollTop, max: e.scrollHeight - e.clientHeight, last: e.lastElementChild?.textContent ?? "", n: e.childElementCount }));
+  ok(await waitFor(async () => { const i = await logInfo(jie), w = await logInfo(lw); return i.last.includes("戳了戳 我") && w.last.includes("戳了戳") && i.top >= i.max - 2 && w.top >= w.max - 2; }, { timeout: 4000 }),
+    "gap 3: newest line at the bottom, scrolled to it (web and Windows window)", JSON.stringify([await logInfo(jie), await logInfo(lw)]));
+  await mac("A", "text all 再来一句 FIG-1");
+  await mac("A", "text all 再来一句 FIG-2");
+  ok(await waitFor(async () => (await logInfo(jie)).max > 20, { timeout: 6000 }), "gap 3: the record overflows its box (setup)", JSON.stringify(await logInfo(jie)));
+  await jie.$eval(".lg-log", (e) => { e.scrollTop = 0; });
+  await mac("A", "text all 往上翻的时候来的 PLUM-9");
+  ok(await waitFor(async () => (await logInfo(jie)).last.includes("PLUM-9"), { timeout: 8000 }) && (await logInfo(jie)).top <= 2 && (await logInfo(lw)).top >= (await logInfo(lw)).max - 2,
+    "gap 3: scrolled up to read, a new line does not pull the record down; at the bottom it follows", JSON.stringify([await logInfo(jie), await logInfo(lw)]));
+  await jie.$eval(".lg-log", (e) => { e.scrollTop = e.scrollHeight; });
+
+  // ---- gap 1: a web send that does not go out says so (also after a reload), and 重发 sends it
+  const dropPuts = (route) => (route.request().method() === "PUT" ? route.abort("internetdisconnected") : route.continue());
+  await jie.route(/\/groups\/[a-z2-7]{32}\/messages\/[^/?]+\.json/, dropPuts);
+  await jie.fill(".lg-say", "这句没发出去 MELON-4");
+  await jie.press(".lg-say", "Enter");
+  const failedLine = (page) => page.$eval(".lg-log", (e) => [...e.children].filter((d) => d.textContent.includes("MELON-4")).map((d) => ({ text: d.textContent, retry: !!d.querySelector(".lg-retry") }))).catch(() => []);
+  ok(await waitFor(async () => (await failedLine(jie)).some((l) => l.retry && l.text.includes("没发出去 · 重发")), { timeout: 10_000 }),
+    "gap 1: web — a failed send stays in the record as 「没发出去 · 重发」", JSON.stringify(await failedLine(jie)));
+  await jie.reload();
+  await jie.waitForSelector(".tabbar", { timeout: 20_000 });
+  await jie.click('[role=tab][data-tab="lounge"]').catch(() => {});
+  ok(await waitFor(async () => (await failedLine(jie)).some((l) => l.retry), { timeout: 10_000 }), "gap 1: …still there after a reload (kept in localStorage)", JSON.stringify(await failedLine(jie)));
+  ok(!(await macState("A")).log?.some((m) => m.text.includes("MELON-4")), "gap 1: …and it really did not arrive");
+  const nickColor = () => jie.$eval(".lg-log", (e) => [...e.children].find((d) => d.textContent.includes("MELON-4"))?.querySelector("b")?.style.color ?? "").catch(() => "");
+  ok(await waitFor(async () => /^rgb\(61, 139, 253\)$/.test(await nickColor()), { timeout: 8000 }),
+    "gap 4 (web): after the reload my line gets my colour once the members are known, not a former member's grey", await nickColor());
+  if (SHOTS) await jie.screenshot({ path: join(SHOTS, `${BACKEND}-06-没发出去-网页.png`), clip: await (await jie.$(".lounge")).boundingBox() });
+  await waitFor(async () => Object.keys(await viewXs(jie)).length === 4, { timeout: 15_000 });   // back in the room before going on
+  await jie.unroute(/\/groups\/[a-z2-7]{32}\/messages\/[^/?]+\.json/, dropPuts);
+  await jie.click(".lg-retry");
+  ok(await waitFor(async () => (await macState("A")).log?.some((m) => m.text === "这句没发出去 MELON-4") && (await failedLine(jie)).length === 1 && !(await failedLine(jie))[0].retry, { timeout: 10_000 }),
+    "gap 1: 重发 → it arrives on the Mac; one line left on the web, no mark", JSON.stringify(await failedLine(jie)));
+  // the same from the Windows 客厅 window (its 「重发」 goes over the BroadcastChannel to the main renderer, which sends)
+  await win.route(/\/groups\/[a-z2-7]{32}\/messages\/[^/?]+\.json/, dropPuts);
+  await lw.fill(".lg-say", "Windows 没发出去 QUINCE-6");
+  await lw.press(".lg-say", "Enter");
+  const winLine = () => lw.$eval(".lg-log", (e) => [...e.children].filter((d) => d.textContent.includes("QUINCE-6")).map((d) => !!d.querySelector(".lg-retry"))).catch(() => []);
+  ok(await waitFor(async () => (await winLine()).includes(true), { timeout: 10_000 }), "gap 1: Windows 客厅 window — 「没发出去 · 重发」", JSON.stringify(await winLine()));
+  await win.unroute(/\/groups\/[a-z2-7]{32}\/messages\/[^/?]+\.json/, dropPuts);
+  await lw.click(".lg-retry");
+  ok(await waitFor(async () => (await macState("A")).log?.some((m) => m.text === "Windows 没发出去 QUINCE-6") && JSON.stringify(await winLine()) === "[false]", { timeout: 10_000 }),
+    "gap 1: …重发 in the Windows window → it arrives", JSON.stringify(await winLine()));
   // emotes: the same bubble over the sender in every room
   await (await lw.$(".lg-pet.mine")).click();
   await lw.waitForSelector(".lg-emotes:not([hidden])");
   await lw.click('.lg-emotes button[aria-label="开心"]');
   ok(await waitFor(async () => (await macState("A")).bubbles?.includes(slot.mei)
-    && (await jie.$eval(`.lg-pet[data-slot="${slot.mei}"] .lg-bubble`, (e) => !e.hidden && e.textContent)) === "🎉", { timeout: 6000 }), "Windows emote 开心: 🎉 over 小美 on the web, a bubble on the Mac");
+    && (await jie.$eval(`.lg-pet[data-slot="${slot.mei}"] .lg-bubble`, (e) => !e.hidden && e.textContent)) === "🎉", { timeout: 6000 }), "Windows emote 开心: 🎉 over 小美 on the web, a bubble on the Mac",
+    JSON.stringify({ mac: (await macState("A")).bubbles, web: await jie.$eval(`.lg-pet[data-slot="${slot.mei}"] .lg-bubble`, (e) => [e.hidden, e.textContent]).catch((e) => String(e).slice(0, 80)), pets: await viewXs(jie) }));
   await mac("A", "emote wave");
   ok(await waitFor(async () => (await jie.$eval(`.lg-pet[data-slot="${slot.wang}"] .lg-bubble`, (e) => !e.hidden && e.textContent)) === "👋"
     && (await lw.$eval(`.lg-pet[data-slot="${slot.wang}"] .lg-bubble`, (e) => !e.hidden && e.textContent)) === "👋", { timeout: 6000 }), "Mac emote wave: 👋 over 小王 on the web and in the Windows window");
@@ -463,6 +516,47 @@ async function main() {
   await mac("A", "gather");
   ok(await waitFor(async () => (await win.evaluate(() => window.__lounge.badges.at(-1) ?? 0)) > 0, { timeout: 8000 })
     && (await win.evaluate(() => window.__lounge.opened.length)) === 0, "Windows behind a fullscreen app: no 客厅 window, a tray badge");
+
+  // ---- gap 2 (Windows): @me / 集合 while the 客厅 window is closed → a (silent) system notification; not behind a
+  // fullscreen app, not for a line to 大家
+  const notes = () => win.evaluate(() => (window.__groupNotes ?? []).map((n) => `${n.title} | ${n.body}`));
+  ok((await notes()).length === 0, "gap 2: Windows — no notification for the 集合 behind a fullscreen app", JSON.stringify(await notes()));
+  await lw.close();
+  await sleep(800);
+  await win.evaluate(() => { window.__lounge.fullscreen = false; });
+  await mac("B", `text ${slot.mei} 小美在吗 PEACH-1`);
+  await mac("B", "text all 给大家的 PEACH-2");
+  ok(await waitFor(async () => (await notes()).some((n) => n.includes(`${P.keke} @了你`) && n.includes("PEACH-1")), { timeout: 8000 }),
+    "gap 2: Windows — @小美 with the 客厅 window closed → a system notification 「可可 @了你」", JSON.stringify(await notes()));
+  ok(!(await notes()).some((n) => n.includes("PEACH-2")), "gap 2: …none for a line to 大家");
+  await win.evaluate(() => { window.__lounge.fullscreen = true; });
+  await mac("B", `text ${slot.mei} 全屏的时候 PEACH-3`);
+  await sleep(2500);
+  ok(!(await notes()).some((n) => n.includes("PEACH-3")), "gap 2: …none behind a fullscreen app", JSON.stringify(await notes()));
+  await win.evaluate(() => { window.__lounge.fullscreen = false; });
+  lw = await openLoungeWindow();
+
+  // ---- gap 5: 极简模式 has the group too — one plain row 「🏠 客厅 · N 人在」 with the unread count; a click opens the
+  // 客厅 (a sheet here: no Document PiP in this browser). A second device of 阿杰 in 极简模式.
+  const jieGroup = await jie.evaluate(() => JSON.parse(localStorage.getItem("lulupet.group")));
+  const mini = await browserMember(P.jie + "（极简）", { minimal: true, group: jieGroup, viewport: { width: 420, height: 680 } });
+  const row = () => mini.$eval(".mi-lounge", (e) => (e.hidden ? null : e.textContent)).catch(() => null);
+  ok(await waitFor(async () => /^🏠 客厅 · [34] 人在$/.test((await row()) ?? ""), { timeout: 15_000 }), "gap 5: 极简模式 — the 客厅 row 「🏠 客厅 · N 人在」", await row());
+  ok(await mini.$$eval(".mi-lounge canvas, .mi-lounge .lg-pet", (els) => els.length) === 0, "gap 5: …no pets, nothing animated in the row");
+  await mac("A", "text all 极简模式也看得到 KIWANO-5");
+  ok(await waitFor(async () => (await row())?.endsWith("1 条新消息"), { timeout: 8000 }), "gap 5: a new message → 「1 条新消息」 on the row", await row());
+  if (SHOTS) { await mini.screenshot({ path: join(SHOTS, `${BACKEND}-07-极简模式-客厅一行.png`) }); log("📸 07"); }
+  await mini.evaluate(() => { Object.defineProperty(window, "documentPictureInPicture", { value: undefined, configurable: true }); });
+  await mini.click(".mi-lounge");
+  ok(await waitFor(async () => (await mini.$$(".sheet .lounge .lg-pet")).length >= 3 && !(await row())?.includes("新消息"), { timeout: 10_000 }),
+    "gap 5: a click opens the 客厅 (pets, record) and the unread count goes", await row());
+  ok((await viewText(mini, ".sheet .lg-log")).includes("KIWANO-5"), "gap 5: …with the record");
+  if (SHOTS) { await sleep(1200); await mini.screenshot({ path: join(SHOTS, `${BACKEND}-08-极简模式-打开客厅.png`) }); log("📸 08"); }
+  await mini.keyboard.press("Escape");
+  await sleep(600);
+  await mac("A", "text all 关上以后又来一句 KIWANO-6");
+  ok(await waitFor(async () => (await row())?.endsWith("1 条新消息"), { timeout: 8000 }), "gap 5: closed again → new messages count again", await row());
+  await mini.ctx.close();
 
   // ---- rename / profile / leave / recode
   win.nextPrompt = TEXT.rename;

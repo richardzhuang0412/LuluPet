@@ -156,7 +156,7 @@ public final class GroupClient: Sendable {
 
     func open(children: [String: Any]) -> [GroupMessage] {
         var out: [GroupMessage] = []
-        for (key, value) in children {
+        for (key, value) in children where !(value is NSNull) {   // null = deleted (old messages cleaned on own Firebase)
             if let m = GroupMessage.open(key: key, value: value, sealer: sealer) { out.append(m) } else { dropped.add("group message") }
         }
         return out.sorted { $0.ts == $1.ts ? $0.id < $1.id : $0.ts < $1.ts }
@@ -174,6 +174,28 @@ public final class GroupClient: Sendable {
         case (1, let d as [String: Any]): return (open(children: [parts[0]: d]), false)
         default: return nil   // deletions and nested field writes: nothing to show
         }
+    }
+
+    /// Own-Firebase housekeeping (group-protocol §7; the relay does it server-side): deletes messages with
+    /// `ts ≤ before`, oldest first, `limit` per round (`orderBy="ts"&endAt=…&limitToFirst=…`, then one PATCH of nulls).
+    /// Only the outer `ts` is read, nothing is opened. Returns how many went.
+    @discardableResult
+    public func deleteMessages(before: Int64, limit: Int = 200, rounds: Int = 5) async throws -> Int {
+        var n = 0
+        for _ in 0..<rounds {
+            let v = try await room.request("GET", "messages", query: "orderBy=%22ts%22&endAt=\(before)&limitToFirst=\(limit)", timeout: Self.timeout)
+            let keys = ((v as? [String: Any]) ?? [:]).compactMap { key, value -> String? in
+                guard let ts = ((value as? [String: Any])?["ts"] as? NSNumber)?.int64Value, ts <= before else { return nil }
+                return key
+            }
+            if keys.isEmpty { break }
+            var body: [String: Any] = [:]
+            for k in keys { body[k] = NSNull() }
+            try await room.request("PATCH", "messages", json: body, timeout: Self.timeout)
+            n += keys.count
+            if keys.count < limit { break }
+        }
+        return n
     }
 
     // MARK: Read cursor, leaving, deleting

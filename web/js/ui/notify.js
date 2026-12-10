@@ -32,6 +32,7 @@ export async function requestPermission() {
  * - "own-remind": {title, body, remind, comply} → buttons 喝了 (好的) / 等会儿
  * - "eyedrops": {title, body, slot} → buttons 滴了 / 等会儿; tag "eyedrops" (the 2nd / 3rd nag replaces it)
  * - "pomodoro": {title, body} → no buttons
+ * - "group": {title, body, key} → no buttons, silent (Windows: @me / 开黑集合 while the 客厅 is closed; a click opens it)
  * My own reminders make the system sound (they fire in 勿扰 / 专注 too — user decision); TA's messages are silent.
  */
 export async function notify(kind, { title, body, key, remind, comply, slot, icon: iconURL }) {
@@ -48,7 +49,7 @@ export async function notify(kind, { title, body, key, remind, comply, slot, ico
   try {
     await r.showNotification(title, {
       body, icon, badge: icon, actions, silent: !own, tag, renotify: own,
-      requireInteraction: kind !== "message" && kind !== "pomodoro",
+      requireInteraction: kind !== "message" && kind !== "pomodoro" && kind !== "group",
       data: { kind, key: key ?? null, remind: remind ?? null, slot: slot ?? null },
     });
     return true;

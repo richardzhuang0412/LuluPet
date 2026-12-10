@@ -291,8 +291,29 @@ func runGroupCoreTests() {
     check(h2.all() == h.all() && h2.newestTs == now + 2000 && h2.fileURL.lastPathComponent == "history.jsonl", "group history: survives a reload")
     check(GroupHistoryStore.directory(profile: "x", routingId: keys.routingId).path.hasSuffix("LuluPet/x/groups/\(keys.routingId)"),
           "group history: <profile>/groups/<routingId>/history.jsonl")
+    h2.markUnsent(t.id)
+    h2.markUnsent(g.id)
+    check(h2.clearUnsent([g.id, "nope"]) == [g.id] && GroupHistoryStore(directory: dir).unsent == [t.id], "group history: unsent ids, kept in unsent.json")
+    h2.remove(ids: [t.id])
+    let h3 = GroupHistoryStore(directory: dir)
+    check(h3.all().map(\.id).sorted() == [g.id, r2.id].sorted() && h3.merge([t]).count == 1, "group history: remove rewrites the file (the id may come again)")
     h2.deleteAll()
-    check(!FileManager.default.fileExists(atPath: dir.path), "group history: deleteAll")
+    check(!FileManager.default.fileExists(atPath: dir.path) && h2.unsent.isEmpty, "group history: deleteAll (unsent too)")
+
+    // MARK: The desktop pet's cue while the 客厅 is closed (@me / 开黑集合)
+    let wang = GroupMember(slot: "m2", k: "a2b3c4d5e6f7g2h3", at: 1, profile: GroupProfile(nick: "小王", character: .lulu, color: 0), joinedAt: 1)
+    check(GroupCue.atMe(GroupMessage.make(.text, from: wang, ts: 1, to: "m1", extra: ["text": .string("今晚来吗")]), stickerLabel: { _ in nil }) == "小王 @了你：今晚来吗",
+          "cue: @me text")
+    check(GroupCue.atMe(GroupMessage.make(.sticker, from: wang, ts: 1, to: "m1", extra: ["stickerId": .string("flower")]), stickerLabel: { _ in "送你花" }) == "小王 @了你：[表情] 送你花"
+          && GroupCue.atMe(GroupMessage.make(.poke, from: wang, ts: 1, to: "m1"), stickerLabel: { _ in nil }) == "小王 戳了戳你 👉"
+          && GroupCue.atMe(GroupMessage.make(.gather, from: wang, ts: 1), stickerLabel: { _ in nil }) == nil, "cue: sticker / poke; not for other kinds")
+    let long = GroupCue.atMe(GroupMessage.make(.text, from: wang, ts: 1, to: "m1", extra: ["text": .string(String(repeating: "长", count: 60))]), stickerLabel: { _ in nil }) ?? ""
+    check(long.count == GroupCue.maxChars && long.hasSuffix("…") && GroupCue.gather(nick: "小王") == "小王喊大家开黑！🎮", "cue: clipped; 集合 line")
+    check(GroupCue.allowed(dnd: false, focus: false, fullscreen: false, loungeOpen: false)
+          && !GroupCue.allowed(dnd: true, focus: false, fullscreen: false, loungeOpen: false)
+          && !GroupCue.allowed(dnd: false, focus: true, fullscreen: false, loungeOpen: false)
+          && !GroupCue.allowed(dnd: false, focus: false, fullscreen: true, loungeOpen: false)
+          && !GroupCue.allowed(dnd: false, focus: false, fullscreen: false, loungeOpen: true), "cue: never during 勿扰 / 专注 / fullscreen, or with the room open")
 }
 
 private extension NSDictionary {

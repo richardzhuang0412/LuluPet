@@ -12,7 +12,7 @@ public struct NWSClient: Sendable {
     private let fetch: Fetch
 
     public static func userAgent(version: String?) -> String {
-        "LuluPet/\(version ?? "dev") (github.com/richardzhuang0412/LuluPet)"
+        "LuluPet/\(version ?? "dev") (github.com/richardzhuang0412/LuluConnect)"
     }
 
     public init(userAgent: String, session: URLSession = WeatherClient.sharedSession) {
