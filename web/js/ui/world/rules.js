@@ -40,6 +40,10 @@ export const CLICK_CHANCE = reactions.CLICK_CHANCE;
 export const parseReactions = (obj) => reactions.parseReactions(obj);
 export const reactionFor = (table, kind, stickerId) => reactions.reactionFor(table, kind, stickerId ?? null);
 export const visitorClips = (reaction, character) => reactions.visitorClips(reaction, character);
+export const isPrank = (reaction) => reactions.isPrank(reaction);
+export const prankClips = (reaction, sender, receiver) => reactions.prankClips(reaction, sender, receiver);
+export const prankPick = (pool, seed) => reactions.prankPick(pool, seed);
+export const returnToast = (table, kind, stickerId) => reactions.returnToast(table, kind, stickerId ?? null);
 export const clickClips = (table, character) => reactions.clickClips(table, character);
 export const remindReactionKey = (kind) => reactions.remindReactionKey(kind);
 
@@ -51,7 +55,7 @@ export const VISITS = Object.freeze({
   collisionWinnerAwayMs: visits.COLLISION_WINNER_AWAY * S, collisionLoserAwayMs: visits.COLLISION_LOSER_AWAY * S,
   visitGreeting: visits.VISIT_GREETING, offlineLine: visits.OFFLINE_LINE, offlineQueuedLine: visits.OFFLINE_QUEUED_LINE,
   notPairedLine: visits.NOT_PAIRED_LINE, notPairedQueuedLine: visits.NOT_PAIRED_QUEUED_LINE,
-  focusBounceLine: visits.FOCUS_BOUNCE_LINE, deliveredToast: visits.DELIVERED_TOAST,
+  focusBounceLine: visits.FOCUS_BOUNCE_LINE, deliveredToast: visits.DELIVERED_TOAST, prankReactionDelayMs: visits.PRANK_REACTION_DELAY_MS, prankTimeoutMs: visits.PRANK_TIMEOUT_MS,
   tripCardTitle: visits.TRIP_CARD_TITLE, focusCardTitle: visits.FOCUS_CARD_TITLE, awayCardTitle: "你不在的时候，TA来过～",
   pinnedHeader: visits.PINNED_HEADER, ackTitle: visits.ACK_TITLE,
   /** Web: after 收到 on the visitor's last bubble it lingers this long (hearts), then waves and runs off. */

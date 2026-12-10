@@ -75,5 +75,6 @@
   {"id": "xiayu", "label": "下雨了", "gif": "sticker_xiayu", "group": "season"},
   {"id": "haore", "label": "好热", "gif": "sticker_haore", "group": "season"},
   {"id": "facai", "label": "发财", "gif": "sticker_facai", "group": "season", "keywords": ["新年", "过年"]},
-  {"id": "shengdan", "label": "圣诞快乐", "gif": "sticker_shengdan", "group": "season", "keywords": ["christmas"]}
+  {"id": "shengdan", "label": "圣诞快乐", "gif": "sticker_shengdan", "group": "season", "keywords": ["christmas"]},
+  {"id": "fart", "label": "放个屁", "gif": "sticker_fart", "group": "happy", "keywords": ["放屁", "fangpi", "fp", "噗"]}
 ]

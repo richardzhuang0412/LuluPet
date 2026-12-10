@@ -495,6 +495,10 @@ private struct ComposeView: View {
                         case "send": send()
                         case "heart": onSendHeart()
                         case "water": onSendRemind(.water)
+                        case _ where name.hasPrefix("sticker:"):   // --demo-press sticker:<id>
+                            let id = String(name.dropFirst("sticker:".count))
+                            prefs.use(id)
+                            onSendSticker(id)
                         default: break
                         }
                     }
@@ -673,6 +677,7 @@ private struct ComposeView: View {
         .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.9)))
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(Self.accent.opacity(0.3), lineWidth: 1))
         .contentShape(Rectangle())
+        .demoAnchor("sticker:\(s.id)")
         .onTapGesture { prefs.use(s.id); onSendSticker(s.id) }
         .onLongPressGesture(minimumDuration: 0.6) { toggleQuickBar(s.id) }
         .contextMenu { Button("从快捷栏拿下") { toggleQuickBar(s.id) } }
@@ -787,6 +792,7 @@ private struct ComposeView: View {
         .frame(maxWidth: .infinity, minHeight: Self.cellHeight, maxHeight: Self.cellHeight)
         .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.85)))
         .contentShape(Rectangle())
+        .demoAnchor("sticker:\(s.id)")
         .onTapGesture { prefs.use(s.id); onSendSticker(s.id) }
         .onLongPressGesture(minimumDuration: 0.6) { toggleQuickBar(s.id) }
         .contextMenu {

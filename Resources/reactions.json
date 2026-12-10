@@ -768,5 +768,20 @@
    "lumei": "lumei_happy_01",
    "lulu": "lulu_celebrate_01"
   }
+ },
+ "fart": {
+  "couple": "none",
+  "visitor": {
+   "lulu": "lulu_fart_01",
+   "lumei": "lumei_stomp_3s"
+  },
+  "host": {
+   "lumei": "lumei_stomp_3s",
+   "lulu": [
+    "lulu_shy_02",
+    "lulu_angry_01"
+   ]
+  },
+  "toast": "放完就跑 💨"
  }
 }

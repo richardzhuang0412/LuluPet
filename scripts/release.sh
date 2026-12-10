@@ -293,7 +293,7 @@ for e in json.load(open("assets/changelog.json", encoding="utf-8")):
         print("\n".join("- " + it for it in e["items"]))
         # Install footer (first-time installers land on this page): keep in sync with .claude/skills/release/SKILL.md.
         print("\n---\n第一次安装？先把 LuluPet 拖进「应用程序」，再按 "
-              "[README「安装」第 3 步](https://github.com/richardzhuang0412/LuluConnect#安装3-步)放行"
+              "[README「安装」第 3 步](https://github.com/richardzhuang0412/LuluConnect#mac-安装3-步)放行"
               "（macOS 15 / 26：系统设置 → 隐私与安全性 → 仍要打开）。"
               "Apple 芯片（M1 及以后）、macOS 14+，约 190 MB。")
         import os

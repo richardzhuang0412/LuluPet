@@ -851,6 +851,17 @@ final class PetWindow: NSPanel {
         Effects.hearts(in: petView, from: CGPoint(x: petView.bounds.midX, y: player.spriteTop * 0.72), scale: petScale)
     }
 
+    /// Screen rect of the clip shown right now, as drawn (a reaction clip may be bigger or smaller than idle).
+    var currentSpriteScreenRect: NSRect {
+        let w = player.spriteWidth
+        return NSRect(x: frame.midX - w / 2, y: frame.minY + player.verticalOffset, width: w, height: player.spriteTop)
+    }
+
+    /// v0.25 「放个屁」: a gas puff from behind this pet's bottom, drifting towards the other pet (`GasPuffWindow`).
+    func showGas(towardRight: Bool) {
+        GasPuffWindow.emit(from: self, towardRight: towardRight)
+    }
+
     func showToast(_ text: String) {
         Effects.toast(text, in: petView, at: CGPoint(x: petView.bounds.midX, y: min(player.spriteTop + 12, petView.bounds.height - 14)))
     }

@@ -8,10 +8,11 @@ import { playCouple } from "./couple.js";
 import { nameOf } from "./dom.js";
 import {
   VISITS, PetLocation, coupleMove, keywordCouples, meetingCouple, coupleMirrored, dwellMs, collisionPlan, stayDecision,
-  reactionFor, visitorClips, remindReactionKey, poolPick, meetingKeys, stickerSound,
+  reactionFor, visitorClips, remindReactionKey, poolPick, meetingKeys, stickerSound, isPrank, prankClips, prankPick, returnToast,
 } from "./rules.js";
 import { decodeReply, replyLine, reminderKind, remindBubble } from "../../core/remind.js";
 import { UNKNOWN_KIND_PLACEHOLDER, stickerFallbackLabel } from "../../core/message.js";
+import { emits as gasEmits } from "../../core/gas.js";
 
 const other = (c) => (c === "lumei" ? "lulu" : "lumei");
 const rollOf = (n) => Math.floor(Math.random() * n);
@@ -129,7 +130,7 @@ export class Visits {
     const stickerId = msg.kind === "remind" ? (msg.remind ? remindReactionKey(msg.remind) : null) : msg.stickerId;
     let reaction = reactionFor(this.w.catalog.reactions, msg.kind, stickerId);
     const kw = msg.kind === "text" ? keywordCouples(msg.text) : null;
-    if (kw) reaction = { couples: kw, visitor: reaction?.visitor || {}, sounds: reaction?.sounds || [] };
+    if (kw) reaction = { ...reaction, couples: kw, visitor: reaction?.visitor || {}, sounds: reaction?.sounds || [] };
     const label = msg.kind === "sticker" ? this.w.catalog.stickerById(msg.stickerId)?.label : null;
     const fb = msg.kind === "sticker" ? stickerSound(msg.stickerId) : null;
     return {
@@ -201,6 +202,7 @@ export class Visits {
     this.pendingHearts = e.kind === "poke";
     this.pendingCouples = e.reaction?.couples || [];
     this.pendingVisitorClip = this.pickVisitorClip(e);
+    this.pendingPrank = isPrank(e.reaction) ? { reaction: e.reaction, local: !!e.local, seed: e.msg?.ts ?? 0 } : null;   // 「放个屁」
     this.pendingSounds = e.sounds;
     this.pendingFallback = e.fallback;
     this.pendingDone.push(e);
@@ -275,9 +277,18 @@ export class Visits {
     const name = meetingCouple({ pool: this.pendingCouples, preferred: this.pendingMove, couples: this.w.catalog.couples, policy, last: this.lastCouple, roll: rollOf });
     this.lastCouple = name ?? "none";
     const cc = name ? this.w.catalog.couple(name) : null;
-    this.w.sound(meetingKeys(this.pendingSounds, cc?.sound, this.pendingFallback, name), this.visitorCharacter);
+    // v0.25 prank: no couple clip, no hearts, no happy sound — the prank clip (with its own bound sound) is the meeting.
+    const prank = cc ? null : this.pendingPrank;
+    this.pendingPrank = null;
+    if (!prank) this.w.sound(meetingKeys(this.pendingSounds, cc?.sound, this.pendingFallback, name), this.visitorCharacter);
+    else if (this.pendingSounds.length) this.w.sound(this.pendingSounds, this.visitorCharacter);
     this.pendingSounds = [];
     this.pendingFallback = [];
+    if (prank) {
+      this.pendingVisitorClip = null;   // played now, as the meeting
+      this.prank(prank, this.cur(() => this.stay()));
+      return;
+    }
     if (cc) {
       this.log(`meeting: couple ${name}`);
       this.couple(cc, this.cur(() => this.stay()));
@@ -304,6 +315,37 @@ export class Visits {
         done();
       },
     });
+  }
+
+  /**
+   * Prank meeting (「放个屁」): the sender's pet (the visitor; my own pet for a message I sent while TA's pet is here) plays
+   * its prank clip, the other pet answers a beat later with its `host` clip, picked by the message (`seed` = its ts, same
+   * pick as the Mac: `prankPick`). No clip in the outfit = the plain `react` (no outfit change).
+   */
+  prank({ reaction, local, seed }, done) {
+    const me = this.me, v = this.visitor;
+    const [actor, target] = local ? [me, v] : [v, me];
+    const [actorWho, targetWho] = local ? [this.w.myCharacter, this.visitorCharacter] : [this.visitorCharacter, this.w.myCharacter];
+    const pools = prankClips(reaction, actorWho, targetWho);
+    const act = prankPick(pools.actor.filter((n) => actor.clips?.has(n)), seed);
+    const answer = prankPick(pools.target.filter((n) => target.clips?.has(n)), seed);
+    this.log(`meeting: prank by ${actorWho}: ${act || "react"}, then ${targetWho} answers with ${answer || "react"}`);
+    this.after(VISITS.prankReactionDelayMs, this.cur(() => { if (!(answer && target.playNamed(answer))) target.playAction("react"); }));
+    // A prank clip that is cut short drops its end callback: the meeting still ends when the time is up.
+    let finished = false;
+    const finish = () => { if (!finished) { finished = true; done(); } };
+    this.after(VISITS.prankTimeoutMs, finish);
+    if (act && actor.playNamed(act, finish)) {
+      const key = actor.clips.named(act)?.sound;
+      if (key) this.w.sound([key], actorWho);
+      // v0.25 gas puff: with the fart clip only (its bound sound), at the same moment as 「噗～」, from behind the farting
+      // pet towards the other one. 噜妹's stomp has no gas.
+      if (gasEmits(key)) {
+        const right = target.liveX >= actor.liveX;
+        this.log(`meeting: prank gas puff from ${actorWho}, towards the ${right ? "right" : "left"}`);
+        actor.gas(right);
+      }
+    } else actor.playAction("react", finish);
   }
 
   bothHappy(done) {
@@ -555,8 +597,11 @@ export class Visits {
         this.me.toast(this.homeNotice, 4000);
         this.w.sound(["notHome"], this.w.myCharacter);
       } else {
-        this.me.toast(VISITS.deliveredToast);
-        this.me.hearts();
+        // v0.25: the message's own return toast (reactions.json "toast", 「放完就跑 💨」) comes without hearts.
+        const m = this.tripMessage;
+        const own = m ? returnToast(this.w.catalog.reactions, m.kind, m.stickerId) : null;
+        this.me.toast(own ?? VISITS.deliveredToast);
+        if (!own) this.me.hearts();
         this.w.sound(["goBack"], this.w.myCharacter);
       }
       this.homeNotice = null;

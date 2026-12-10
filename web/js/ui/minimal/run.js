@@ -4,6 +4,7 @@
 // when the pet isn't on screen: trip "local", with the offline / 勿扰 / not-paired lines as small inline notes.
 // TA's messages land in the conversation list; reminders become inline cards; system notifications carry the rest.
 
+import { settleBacklog } from "./backlog.js";
 import { v2, build, msgKey, allowsIntimate, decodeReply, isReplyable, SEATS, dndActive, focusActive, createScheduler, createToolsSync, loadNet, DEV } from "../deps.js";
 import { h, $, setChildren, toast, nameOf } from "../dom.js";
 import { store, deviceId } from "../store.js";
@@ -413,11 +414,12 @@ export async function runMinimal(config, { version }) {
   on("backlog", ({ msgs }) => {
     const all = msgs || [];
     history.add(all);
+    const fresh = settleBacklog(all, me, answered, msgKey);
     for (const m of all.filter((x) => x.from !== me)) {
       if (m.kind === "remind" && !m.ackOf) { pendingReminds.set(msgKey(m), m); remindCard(m); }
       state.unread.set(msgKey(m), m);
     }
-    if (all.some((m) => m.from !== me)) partnerNotify(all.filter((m) => m.from !== me));
+    if (fresh.length) partnerNotify(fresh);
     readSeen();
   });
   on("folded", ({ count }) => { if (count > 0) compose.showNote(`还有 ${count} 条更早的消息，已经算看过了`, 6000); });
@@ -461,6 +463,11 @@ export async function runMinimal(config, { version }) {
   // ---- notification buttons (same contract as the full page) ----
   function handleAction({ action, data }) {
     if (!data) return;
+    // Windows: the main process has already brought this panel up; TA's message → the 传话 box (a browser just focused the tab)
+    if (action === "open") {
+      if (window.luluDesktop?.isDesktop && data.kind === "message") compose.focus();
+      return;
+    }
     if (data.kind === "eyedrops") {
       const slot = typeof data.slot === "string" ? data.slot : eyedrops.showing();
       if (action === "done" && slot) eyedrops.markDone(slot);

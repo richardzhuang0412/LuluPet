@@ -10,6 +10,7 @@ import SwiftUI
 ///     --demo-type "忙完|记得|吃饭呀@1.6+0.33[;…]"   typed into the compose panel's text field chunk by chunk (like
 ///                                      committing an IME candidate): the first at 1.6 s, then every 0.33 s
 ///     --demo-press send@3.1,water@9,heart@1   a real click (mouse down, mouse up) on that compose-panel button
+///                                      (`sticker:<id>@6` = that sticker's cell, wherever the panel shows it)
 ///     --demo-ack-after 1.3             「收到 ❤️」 this long after a text / sticker bubble shows (the button darkens first)
 ///     --demo-reply-after 1.2           the first button (喝了 ✓ / 好的 ✓) this long after a 叫你喝水 bubble shows
 ///     --demo-decode-delay 600          a lazily decoded clip reports "ready" this many ms later (tests: widens the

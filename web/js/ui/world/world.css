@@ -82,6 +82,28 @@
 .lw-hearts { position: absolute; left: 0; transform: translateX(-50%); white-space: nowrap; font-size: 18px; animation: lw-rise 2s ease-out forwards; }
 .lw-hearts span { display: inline-block; margin: 0 2px; }
 .lw-hearts span:nth-child(2) { font-size: 22px; animation-delay: 0.1s; }
+/* v0.25 「放个屁」 gas puff (Actor.gas; numbers in core/gas.js): behind the sprite, click-through */
+.lw-gas { position: absolute; left: 0; bottom: 0; width: 0; height: 0; pointer-events: none; }
+.lw-gas-puff, .lw-gas-line { position: absolute; opacity: 0; animation: lw-gas 1.5s ease-out both; }
+.lw-gas svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.lw-gas-dash { position: absolute; opacity: 0; display: flex; align-items: center; justify-content: center; line-height: 1;
+  animation: lw-gas-dash 1.4s ease-out both; }
+.lw-gas-glyph { display: block; }
+.lw-gas-glyph.lw-mirror { transform: scaleX(-1); }
+@keyframes lw-gas-dash {
+  0% { opacity: 0; transform: translate(-50%, 50%) scale(var(--s0, 1)); }
+  5% { opacity: 1; }
+  15% { transform: translate(calc(-50% + var(--dx) * 0.15), calc(50% + var(--dy) * 0.15)) scale(1); }
+  55% { opacity: 0.85; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(50% + var(--dy))) scale(1.08); }
+}
+@keyframes lw-gas {
+  0% { opacity: 0; transform: translate(-50%, 50%) scale(var(--s0, 1)); }
+  6% { opacity: 0.92; }
+  25% { transform: translate(calc(-50% + var(--dx) * 0.3 + var(--wob)), calc(50% + var(--dy) * 0.3)) scale(calc(var(--s0, 1) + (1 - var(--s0, 1)) * 0.7)); }
+  60% { opacity: 0.8; transform: translate(calc(-50% + var(--dx) * 0.68 - var(--wob)), calc(50% + var(--dy) * 0.68)) scale(calc(var(--s0, 1) + (1 - var(--s0, 1)) * 0.88)); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(50% + var(--dy))) scale(1); }
+}
 .lw-toast {
   position: absolute; left: 0; transform: translateX(-50%); width: max-content; max-width: 210px; padding: 5px 10px;
   background: #fff; border: 1px solid var(--lw-line); border-radius: 12px; box-shadow: 0 3px 10px rgba(140, 80, 30, 0.14);
@@ -177,4 +199,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lw-sprite.lw-bob, .lw-zzz, .lw-zzz span, .lw-flourish, .lw-sky::after { animation: none; }
+  .lw-gas { display: none; }
 }

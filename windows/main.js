@@ -24,6 +24,7 @@ const path = require("path");
 const crypto = require("crypto");
 const updateCheck = require("./update-check");
 const { createFullscreenProbe } = require("./fullscreen");
+const { createNotifier } = require("./notify");
 const isFullscreenNow = createFullscreenProbe({ execFile: require("child_process").execFile });
 
 // ---- 命令行参数解析（同时支持 --key=value 与 --key value，兼容 Electron/Chromium 参数规范） ----
@@ -1105,23 +1106,30 @@ ipcMain.on("desktop:openLounge", (event, opts = {}) => {
   if (!fromApp(event)) return;
   createLoungeWindow({ focus: !(opts && opts.focus === false) });
 });
-// 群的系统通知（客厅窗口没开时有人 @我 / 开黑集合）：由主进程弹，点了打开客厅窗口。
-// 网页 Service Worker 弹的通知（registration.showNotification）在 Electron 里点了不会回到页面（notificationclick 不触发；
-// Windows 虚拟机 v0.24.1 实测），所以这一种不走网页。别的提醒还是网页弹（它们的按钮本来就在网页里处理）。
-const groupNotes = new Set();   // 留着引用：被回收的 Notification 点了就没反应
-ipcMain.on("desktop:notifyGroup", (event, note = {}) => {
-  if (!fromApp(event) || !Notification || !Notification.isSupported()) return;
-  const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
-  const title = text(note && note.title, 80);
-  if (!title) return;
-  const n = new Notification({ title, body: text(note && note.body, 200), silent: true, icon: ICON_PATH });
-  const done = () => groupNotes.delete(n);
-  n.on("click", () => { done(); createLoungeWindow({ focus: true }); });
-  n.on("close", done);
-  n.on("failed", done);
-  groupNotes.add(n);
-  if (groupNotes.size > 20) groupNotes.delete(groupNotes.values().next().value);
-  n.show();
+// 系统通知（windows/notify.js）：网页的通知全部由主进程弹。网页 Service Worker 弹的通知（registration.showNotification）
+// 在 Electron 里点了不会回到页面（notificationclick 不触发；Windows 虚拟机 v0.24.1 实测）。点正文 / 按钮交回主窗口的网页
+// （web/js/ui/notify.js 收到后和浏览器里点通知走同一个处理）；note.show 的点正文先把主窗口叫出来。
+const notifier = createNotifier({
+  Notification,
+  icon: ICON_PATH,
+  onActivate({ action, route, show }) {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    if (show) {
+      if (isPetHiddenByTray) togglePetVisible();
+      if (currentMode !== "pet") {
+        if (mainWin.isMinimized()) mainWin.restore();
+        mainWin.show();
+        mainWin.focus();
+      }
+    }
+    mainWin.webContents.send("desktop:notification", { action, route });
+  },
+});
+ipcMain.on("desktop:notify", (event, note) => {
+  if (fromApp(event)) notifier.show(note);
+});
+ipcMain.on("desktop:closeNotification", (event, tag) => {
+  if (fromApp(event) && typeof tag === "string") notifier.close(tag);
 });
 ipcMain.on("desktop:setInGroup", (event, on) => {
   if (!fromApp(event)) return;

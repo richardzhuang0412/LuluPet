@@ -213,6 +213,10 @@ extension Visits {
 
     /// Toast when the pet is back from a delivery.
     public static let deliveredToast = "送到啦 ❤️"
+    /// v0.25 prank meeting (reactions.json `"host"`): the visited pet answers this long after the prank clip starts.
+    public static let prankReactionDelay: TimeInterval = 0.9
+    /// v0.25: a prank meeting ends by itself after this long even if its clip never reports the end (longest clip: 6.3 s).
+    public static let prankTimeout: TimeInterval = 9
     /// Partner offline, a text / sticker was still sent (queued on the server for them).
     public static let offlineQueuedLine = "TA 不在，先放在 TA 那儿啦"
     /// Partner never came online with this pair code (not set up / not paired yet).

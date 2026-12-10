@@ -120,10 +120,9 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
       if (!desktop || controller?.roomOpen || isQuiet() || await fullscreenNow()) return;
       const note = { title, body, key: "grp-" + id };
       if (dev.logNotes) (globalThis.__groupNotes ??= []).push(note);
-      // the Windows main process shows it and opens the 客厅 window on a click (a page's service-worker notification
-      // never hears its click in Electron); older desktop builds without it: the page's own notification
-      if (desktop.notifyGroup) desktop.notifyGroup(note);
-      else notify.notify("group", note).catch(() => {});
+      // notify.js hands it to the Windows main process (a page's service-worker notification never hears its click in
+      // Electron); the click comes back as kind "group" → onAction above opens the 客厅 window
+      notify.notify("group", note).catch(() => {});
     };
     controller = createLoungeController({
       channel, wander: !dev.noWander,

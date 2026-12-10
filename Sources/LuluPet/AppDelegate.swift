@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var demoOpenHistory = false       // --demo-open-history: open the compose panel on the「记录」tab
         var demoOpenHistoryAt: TimeInterval?  // --demo-open-history-at S: (re)open the panel on the「记录」tab at S s (demo GIFs)
         var demoMoreStickersAt: TimeInterval?  // --demo-more-stickers S: open 「更多表情…」 in the compose panel at S s (demo GIFs, snapshots)
-        var demoStickerQuery: String?          // --demo-sticker-query bb: type that into the compose panel's 「搜表情」 at 1.2 s (snapshots)
+        var demoStickerQuery: String?          // --demo-sticker-query bb: type that into the compose panel's 「搜表情」 at 1.2 s (snapshots); "fp@4.2" = letter by letter from 4.2 s
         var demoHotkeys: [(HotkeyCenter.Action, TimeInterval)] = []   // --demo-hotkey toggle@2,compose@4
         var demoMenu: TimeInterval?       // --demo-menu S: pop up the status menu at S s (snapshots)
         var demoPressCard: TimeInterval?  // --demo-press-card S: press the card's「看看」at S s
@@ -578,6 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         visits.onNoVisitor = { [weak self] e in self?.showOnHomePet(e) }
         // prelaunch-B15: a 喝了 / 等会儿 reply that couldn't ride the return toast (trip reset, bounce, collision)
         // shows as the usual small bubble on the home pet instead of being dropped.
+        visits.returnToast = { [weak self] m in self?.reactions.returnToast(kind: m.kind, stickerId: m.stickerId) }
         visits.onToastLost = { [weak self] line in
             guard let self else { return }
             NSLog("[lulu] remind reply: return toast lost, showing at home: %@", line)
@@ -2528,7 +2529,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             reaction = Reaction(couples: pool, visitors: reaction?.visitor ?? [:], sounds: reaction?.sounds ?? [])
         }
         if let forced = options.forceCouple {
-            reaction = Reaction(couples: [forced], visitors: reaction?.visitor ?? [:], sounds: reaction?.sounds ?? [])
+            var r = reaction ?? Reaction(couples: [])
+            r.couples = [forced]
+            reaction = r
         }
         // Meeting sound (VisitController, `SoundEvent.meetingKeys`): reactions.json "sound", else the couple
         // clip's own bound sound (couples.json "sound"), else the built-in sticker sound (angry / cry / happy),
@@ -2536,7 +2539,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let stickerSound = [SoundEvent.forSticker(m.stickerId)?.rawValue].compactMap { $0 }
         return .init(kind: m.kind, bubble: item, move: Visits.coupleMove(for: m.kind, text: m.text, label: label), live: live,
                      reaction: reaction, sounds: reaction?.sounds ?? [], fallbackSounds: stickerSound,
-                     outfit: local ? nil : (m.outfit ?? channel?.partnerPresence?.outfit), local: local)   // v0.14.2: no outfit on the message → what TA wears now
+                     outfit: local ? nil : (m.outfit ?? channel?.partnerPresence?.outfit), local: local,   // v0.14.2: no outfit on the message → what TA wears now
+                     seed: m.ts)
     }
 
     /// No visitor sprites: the v0.1 behaviour, on the home pet.
@@ -3388,7 +3392,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.compose?.setMoreStickers(expanded: true) }
         }
         if let q = options.demoStickerQuery {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.compose?.setStickerQuery(q) }
+            // "bb" = all at once at 1.2 s (snapshots); "fp@4.2" = typed letter by letter from 4.2 s (recordings).
+            if let at = q.lastIndex(of: "@"), let t0 = TimeInterval(q[q.index(after: at)...]) {
+                let text = String(q[..<at])
+                for n in 1...max(1, text.count) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t0 + Double(n - 1) * 0.3) { [weak self] in
+                        self?.compose?.setStickerQuery(String(text.prefix(n)))
+                    }
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.compose?.setStickerQuery(q) }
+            }
         }
         if let t = options.demoOpenHistoryAt {
             DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.openCompose(tab: .history) }

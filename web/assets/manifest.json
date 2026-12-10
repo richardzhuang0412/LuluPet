@@ -1794,6 +1794,17 @@
    "delays": [1.0],
    "seq": [0]
   },
+  "c8138594dbc044c3-h240": {
+   "file": "sprites/c8138594dbc044c3-h240.17a56f4ee6.webp",
+   "frames": 29,
+   "cells": 29,
+   "cols": 8,
+   "w": 146,
+   "h": 240,
+   "src": [217, 357],
+   "delays": [0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125],
+   "seq": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+  },
   "c957c649e57b4e0b-h240": {
    "file": "sprites/c957c649e57b4e0b-h240.60c006952a.webp",
    "frames": 36,
@@ -2024,6 +2035,17 @@
    "src": [229, 317],
    "delays": [1.0],
    "seq": [0]
+  },
+  "e1d0c044b4689226-h240": {
+   "file": "sprites/e1d0c044b4689226-h240.c487f6c323.webp",
+   "frames": 30,
+   "cells": 30,
+   "cols": 8,
+   "w": 191,
+   "h": 240,
+   "src": [211, 265],
+   "delays": [0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1, 0.1, 0.1125, 0.1],
+   "seq": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
   },
   "e278325ef61182c8-h240": {
    "file": "sprites/e278325ef61182c8-h240.f0a9f33fb9.webp",
@@ -2295,7 +2317,8 @@
       "baidu_069",
       "tool_S08",
       "tool_F01",
-      "lulu_comein_01"
+      "lulu_comein_01",
+      "lulu_fart_01"
      ],
      "named": {
       "lulu_blink_01": "4bc3a70df39e615c-h240",
@@ -2317,10 +2340,12 @@
       "baidu_069": "2ea8200ce5f1ea5e-h240",
       "tool_S08": "e64bed58675566b1-h240",
       "tool_F01": "7fb9a31a9010da22-h240",
-      "lulu_comein_01": "3bbf3e803a8a1b36-h240"
+      "lulu_comein_01": "3bbf3e803a8a1b36-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
      "clipSounds": {
-      "lulu_comein_01": "lulu_comein"
+      "lulu_comein_01": "lulu_comein",
+      "lulu_fart_01": "fart"
      }
     },
     "bear": {
@@ -2343,12 +2368,17 @@
      "stay": [
       "costume_lulu_bear_fidget_01"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
       "costume_lulu_bear_fidget_01": "598a452b445bb8e6-h240",
-      "costume_lulu_bear_fidget_02": "97769fea4f87e4f1-h240"
+      "costume_lulu_bear_fidget_02": "97769fea4f87e4f1-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     },
     "panda": {
      "label": "熊猫",
@@ -2370,12 +2400,17 @@
      "stay": [
       "costume_lulu_panda_fidget_01"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
       "costume_lulu_panda_fidget_01": "a08b2e30ee7f0314-h240",
-      "costume_lulu_panda_fidget_02": "0505304e24b1670e-h240"
+      "costume_lulu_panda_fidget_02": "0505304e24b1670e-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     },
     "bee": {
      "label": "小蜜蜂",
@@ -2395,11 +2430,16 @@
      "stay": [
       "costume_lulu_bee_fidget_01"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
-      "costume_lulu_bee_fidget_01": "b2696128b0abba88-h240"
+      "costume_lulu_bee_fidget_01": "b2696128b0abba88-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     },
     "cherry": {
      "label": "樱桃奶油帽",
@@ -2426,16 +2466,21 @@
       "costume_lulu_cherry_stay_01",
       "costume_lulu_cherry_stay_02"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
       "costume_lulu_cherry_fidget_01": "9d7e37d13d49d72e-h240",
       "costume_lulu_cherry_fidget_02": "6e5d2880450c2846-h240",
       "costume_lulu_cherry_fidget_03": "540044d9bdf1a9f7-h240",
       "costume_lulu_cherry_fidget_04": "271802a228725bb2-h240",
       "costume_lulu_cherry_stay_01": "77670c75f92c41c0-h240",
-      "costume_lulu_cherry_stay_02": "4f3c4ce15ed0ce46-h240"
+      "costume_lulu_cherry_stay_02": "4f3c4ce15ed0ce46-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     },
     "xingshi": {
      "label": "醒狮新年",
@@ -2457,12 +2502,17 @@
      "stay": [
       "costume_lulu_xingshi_fidget_01"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
       "costume_lulu_xingshi_fidget_01": "3f98225135439dbe-h240",
-      "costume_lulu_xingshi_fidget_02": "759c211c76f9198e-h240"
+      "costume_lulu_xingshi_fidget_02": "759c211c76f9198e-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     },
     "pajama": {
      "label": "印花睡衣",
@@ -2484,12 +2534,17 @@
      "stay": [
       "lulu_wave_02"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
       "lulu_think_02": "724d053a5342fa96-h240",
-      "lulu_wave_02": "b65c53315d50894e-h240"
+      "lulu_wave_02": "b65c53315d50894e-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     },
     "caishen": {
      "label": "八方来财",
@@ -2511,12 +2566,17 @@
      "stay": [
       "costume_lulu_caishen_fidget_02"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
       "costume_lulu_caishen_fidget_01": "1bf6dd17a807c938-h240",
-      "costume_lulu_caishen_fidget_02": "29dcd3269be621df-h240"
+      "costume_lulu_caishen_fidget_02": "29dcd3269be621df-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     },
     "xmastree": {
      "label": "圣诞树",
@@ -2536,11 +2596,16 @@
      "stay": [
       "costume_lulu_xmastree_fidget_01"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
-      "costume_lulu_xmastree_fidget_01": "08d9f0f721dcdeba-h240"
+      "costume_lulu_xmastree_fidget_01": "08d9f0f721dcdeba-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     },
     "dog": {
      "label": "小狗帽",
@@ -2560,12 +2625,17 @@
      "stay": [
       "costume_lulu_dog_idle_01"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
       "costume_lulu_dog_fidget_01": "af1020665fcabccd-h240",
-      "costume_lulu_dog_idle_01": "1d37e6623aadbf50-h240-94dd1d"
+      "costume_lulu_dog_idle_01": "1d37e6623aadbf50-h240-94dd1d",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     },
     "yellowhat": {
      "label": "小黄帽",
@@ -2585,11 +2655,16 @@
      "stay": [
       "costume_lulu_yellowhat_fidget_01"
      ],
-     "extras": [],
+     "extras": [
+      "lulu_fart_01"
+     ],
      "named": {
-      "costume_lulu_yellowhat_fidget_01": "d6ee6785dd6d5511-h240"
+      "costume_lulu_yellowhat_fidget_01": "d6ee6785dd6d5511-h240",
+      "lulu_fart_01": "e1d0c044b4689226-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {
+      "lulu_fart_01": "fart"
+     }
     }
    },
    "weather": {
@@ -2722,7 +2797,8 @@
       "lumei_eat_01",
       "lumei_icecream_01",
       "tool_W04",
-      "tool_W06"
+      "tool_W06",
+      "lumei_stomp_3s"
      ],
      "named": {
       "lumei_spin_01": "4dbce79b119124fd-h240-5a814c",
@@ -2733,7 +2809,8 @@
       "lumei_eat_01": "0099ef245b6be53b-h240",
       "lumei_icecream_01": "c9613cc1ad5a5b1e-h240",
       "tool_W04": "7db9b726c955b18a-h240",
-      "tool_W06": "3a35392f55edba2b-h240"
+      "tool_W06": "3a35392f55edba2b-h240",
+      "lumei_stomp_3s": "c8138594dbc044c3-h240"
      },
      "clipSounds": {}
     },
@@ -3943,6 +4020,21 @@
     "lumei": "lumei_happy_01",
     "lulu": "lulu_celebrate_01"
    }
+  },
+  "fart": {
+   "couple": "none",
+   "visitor": {
+    "lulu": "lulu_fart_01",
+    "lumei": "lumei_stomp_3s"
+   },
+   "host": {
+    "lumei": "lumei_stomp_3s",
+    "lulu": [
+     "lulu_shy_02",
+     "lulu_angry_01"
+    ]
+   },
+   "toast": "放完就跑 💨"
   }
  },
  "toolClips": {
@@ -5099,6 +5191,25 @@
    "keywords": [
     "christmas"
    ]
+  },
+  {
+   "id": "fart",
+   "label": "放个屁",
+   "group": "happy",
+   "intimate": false,
+   "file": "stickers/fart.dcc17f9033.webp",
+   "w": 200,
+   "h": 200,
+   "frames": 30,
+   "thumb": 77,
+   "pinyin": "fang ge pi",
+   "initials": "fgp",
+   "keywords": [
+    "放屁",
+    "fangpi",
+    "fp",
+    "噗"
+   ]
   }
  ],
  "stickerGroups": [
@@ -5132,10 +5243,10 @@
   }
  ],
  "thumbs": {
-  "file": "stickers/thumbs.d80808e35a.webp",
+  "file": "stickers/thumbs.49086e35fd.webp",
   "size": 72,
   "cols": 10,
-  "count": 77
+  "count": 78
  },
  "defaultFavorites": [
   "missyou",
@@ -5164,6 +5275,78 @@
   "wink"
  ],
  "changelog": [
+  {
+   "version": "0.24.1",
+   "date": "2026-12-09",
+   "items": [
+    "网页版和 Windows 不用配对也能用了：第一次打开选「一个人用 / 只加群」，选好角色就能进；有群邀请的话粘贴进去，直接进客厅",
+    "群消息没发出去会标「没发出去 · 重发」，点一下就重发，重启以后也还在",
+    "客厅关着的时候有人 @你或者喊开黑：Mac 的宠物旁边会冒一条提示，Windows 弹系统通知，点一下就进客厅；勿扰、专注、全屏时不打扰",
+    "客厅记录改成最新的在最下面；极简模式里也多了一行「客厅」，看得到几个人在、几条新消息",
+    "用自己 Firebase 的群，一年以前的群消息会自动清掉；GitHub 仓库改名为 LuluConnect，旧链接会自动跳转"
+   ]
+  },
+  {
+   "version": "0.24.0",
+   "date": "2026-12-09",
+   "items": [
+    "新增「群」：2–8 个朋友可以建一个群，Mac、网页版、Windows 都能加入；你和 TA 的配对照旧，互不影响",
+    "新增「客厅」小窗：群里在线的人的宠物都站在一个带边框的小房间里，穿各自选的角色和造型，每个人看到的位置都一样；可以拖自己的宠物、点它发表情",
+    "在客厅里可以发给大家或 @某一个人，也能发表情和戳一下；话从发的那只宠物头上冒出来，群记录和你们俩的记录分开存",
+    "新增「开黑集合」：一点大家的客厅都会打开，回「来了」的宠物走到中间跳一跳；开着勿扰、专注或全屏时只亮个红点，不打扰",
+    "建群：Mac 上 🍊 →「群…」，网页版和 Windows 在 设置 →「群」；可以放在噜噜中转或自己的 Firebase（自建的要按 docs/firebase-setup.md 更新一下规则）。群聊要大家都是 0.24.0 及以后的版本"
+   ]
+  },
+  {
+   "version": "0.23.0",
+   "date": "2026-12-08",
+   "items": [
+    "新增「噜噜中转」：两个人用不用再建 Firebase 了。一个人点「生成配对码」，把 R1- 开头的码发给 TA，TA 点「粘贴」就连上了；新配对默认用它",
+    "端到端加密：文字、表情、提醒和回话、城市、造型、心情、眼药水打卡，都在你的设备上加密后才发出去，作者和服务器都读不到；中转能看到的只有 IP、什么时候在线、什么时候发了消息、勿扰到几点（详见 README「隐私」）",
+    "Mac、网页版、Windows 可以混着用同一个 R1- 配对码；网页版有了公共地址 app.richzlulupet.com，不用自己部署",
+    "新增 Windows 安装包：在 GitHub 发布页下载，双击安装，不用再装 Node.js；第一次打开时 Windows 会提示「已保护你的电脑」，点「更多信息」→「仍要运行」",
+    "设置里可以「删除我们在中转上的数据」；配对码改为打码显示，点「复制配对码」或「改配对码…」时才用到完整的码",
+    "已经在用自己 Firebase 的不受影响，什么都不用改。噜噜中转要两边都是 0.23.0 及以后的版本，TA 版本太旧时会提示「叫 TA 升级」；用中转时暂时没有手机和后台推送"
+   ]
+  },
+  {
+   "version": "0.22.1",
+   "date": "2026-12-08",
+   "items": [
+    "点「偷看」不会再没反应了：按下去马上提示「去看看 TA…」；旁边有没点掉的对话气泡时，会提示先点掉气泡再偷看",
+    "Windows 版：托盘菜单里的「偷看 TA」和「去找 TA」在还没打开过 🍊 菜单时也能用了"
+   ]
+  },
+  {
+   "version": "0.22.0",
+   "date": "2026-12-08",
+   "items": [
+    "收到消息的气泡里多了「回复」：直接打一句话回给 TA，TA 那边会看到你回的是哪一句",
+    "「记录」页底下可以直接聊天：发文字、表情和爱心，面板不用关；点 📌 可以把面板固定住",
+    "设置里新增「存储」页：看云端和本机占了多少空间，可以清理旧日志、90 天前的本机记录，以及 30 天前双方都已读的「喝了 / 等会儿」回执",
+    "设置 → 通用里可以打开「始终显示在全屏应用上层」（默认关；打开后投屏、演示时也会被看到）",
+    "新增 Windows 版（社区贡献、实验性）：说明见仓库里的 windows/README.md，可以和 Mac、网页版互相串门",
+    "感谢 @castlerz1124-hue 和 @1rubbishyuan 贡献代码"
+   ]
+  },
+  {
+   "version": "0.21.3",
+   "date": "2026-12-02",
+   "items": [
+    "修好了反应动画有时不出来的问题：宠物去串门送完东西后的反应、番茄钟休息时的动作，以前偶尔只听到声音、看不到动作",
+    "动画加载的那一小会儿里再点宠物，不会把正要播的动作顶掉了"
+   ]
+  },
+  {
+   "version": "0.21.2",
+   "date": "2026-12-01",
+   "items": [
+    "两只的默认造型都不会中途换衣服了：噜妹的跳舞、嘟嘴、鼓掌和一个喝水动作，噜噜戴渔夫帽、背背包的喝水和站立提醒，都换成了平时那身的动作或拿掉了",
+    "噜妹收到难过类的表情，抱完会安静地站着；收到生气类的表情会跺脚",
+    "噜噜穿蓝短裤的那段搞怪动作拿掉了：点他偶尔会害羞一下，他去送爱心时改成比个心",
+    "又去掉了一条太短的哭声"
+   ]
+  },
   {
    "version": "0.21.1",
    "date": "2026-12-01",
@@ -5514,5 +5697,5 @@
    ]
   }
  ],
- "totalBytes": 55259840
+ "totalBytes": 55864324
 }

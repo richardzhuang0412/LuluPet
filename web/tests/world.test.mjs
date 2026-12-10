@@ -41,6 +41,66 @@ test("catalog: outfits, named clips, weather, couples, reactions, tool pools fro
   }
 });
 
+test("放个屁: a prank sticker — no couple clip, the sender's clip + the host's answer, its own return toast", async () => {
+  const ST = await import("../js/core/stickers.js");
+  const RX = await import("../js/core/reactions.js");
+  const s = manifest.stickers.find((x) => x.id === "fart");
+  assert.ok(s, "the web manifest has the sticker (rerun tools/build_web_assets.py)");
+  assert.equal(s.label, "放个屁");
+  assert.equal(s.group, "happy");
+  assert.ok(!s.intimate && !ST.DEFAULT_FAVORITES.includes("fart"));
+  for (const q of ["放个屁", "放屁", "屁", "fp", "fangpi", "pi"]) assert.ok(ST.searchStickers(q, manifest.stickers).includes("fart"), q);
+  assert.equal(ST.searchStickers("放个屁", manifest.stickers)[0], "fart");
+
+  const r = R.reactionFor(cat.reactions, "sticker", "fart");
+  assert.ok(R.isPrank(r));
+  assert.deepEqual(r.couples, ["none"]);
+  assert.equal(R.returnToast(cat.reactions, "sticker", "fart"), "放完就跑 💨");
+  assert.equal(R.returnToast(cat.reactions, "sticker", "hug"), null);
+  assert.equal(R.returnToast(cat.reactions, "poke", null), null);
+  assert.ok(!R.isPrank(R.reactionFor(cat.reactions, "sticker", "hug")) && !R.isPrank(null));
+  const answers = ["lulu_shy_02", "lulu_angry_01"];   // the farted-at 噜噜: hides his face or folds his arms
+  assert.deepEqual(R.prankClips(r, "lulu", "lumei"), { actor: ["lulu_fart_01"], target: ["lumei_stomp_3s"] });
+  assert.deepEqual(R.prankClips(r, "lumei", "lulu"), { actor: ["lumei_stomp_3s"], target: answers });
+  assert.deepEqual(R.prankClips(r, "lulu", "lulu"), { actor: ["lulu_fart_01"], target: answers });
+  assert.deepEqual(R.prankClips(r, "lumei", "lumei"), { actor: ["lumei_stomp_3s"], target: ["lumei_stomp_3s"] });
+  // picked by the message ts, the same as the Mac (Reaction.prankPick): even → shy, odd → angry
+  assert.equal(R.prankPick(answers, 1765000000000), "lulu_shy_02");
+  assert.equal(R.prankPick(answers, 1765000000001), "lulu_angry_01");
+  assert.equal(R.prankPick(answers, -3), "lulu_angry_01");
+  assert.equal(R.prankPick([], 4), null);
+  assert.equal(R.prankPick(["x"], 99), "x");
+  // 噜妹's stomp is cut to its first 3 s (the full 6.3 s stomp stays for 生气)
+  const lace = cat.outfit("lumei", "lace");
+  const dur = (n) => lace.named(n)?.clip?.delays?.reduce((a, b) => a + b, 0) ?? 0;
+  assert.ok(dur("lumei_stomp_3s") > 2.9 && dur("lumei_stomp_3s") < 3.1, String(dur("lumei_stomp_3s")));
+  assert.ok(dur("lumei_stomp_01") > 6, String(dur("lumei_stomp_01")));
+  assert.ok(R.VISITS.prankReactionDelayMs > 0 && R.VISITS.prankTimeoutMs > 6500);
+  // every 噜噜 outfit can play the prank clip (with its bound sound); the default looks have the answers
+  for (const o of manifest.characters.lulu.order) assert.equal(cat.outfit("lulu", o).named("lulu_fart_01")?.sound, "fart", o);
+  assert.ok(cat.outfit("lulu", "classic").has("lulu_shy_02") && cat.outfit("lulu", "classic").has("lulu_angry_01")
+    && cat.outfit("lumei", manifest.characters.lumei.order[0]).has("lumei_stomp_3s"));
+  // other outfits have neither answer: they answer with their own react (no outfit change)
+  for (const o of manifest.characters.lulu.order.filter((x) => x !== "classic")) {
+    assert.ok(!cat.outfit("lulu", o).has("lulu_shy_02") && !cat.outfit("lulu", o).has("lulu_angry_01"), o);
+  }
+  // the fart clip is named by this sticker only (never click / poke / another message): the v0.21.2 off-look rule
+  const users = Object.entries(manifest.reactions).filter(([, e]) => JSON.stringify([e.visitor ?? null, e.host ?? null]).includes("lulu_fart_01")).map(([k]) => k);
+  assert.deepEqual(users, ["fart"]);
+  const stompUsers = Object.entries(manifest.reactions).filter(([, e]) => JSON.stringify([e.visitor ?? null, e.host ?? null]).includes("lumei_stomp_3s")).map(([k]) => k);
+  assert.deepEqual(stompUsers, ["fart"]);
+  assert.ok(![...R.clickClips(cat.reactions, "lulu"), ...R.clickClips(cat.reactions, "lumei")].some((n) => n === "lulu_fart_01" || n === "lumei_stomp_3s"));
+  for (const c of ["lulu", "lumei"]) for (const o of manifest.characters[c].order) {
+    const out = cat.outfit(c, o);
+    const idle = [...out.fidgets, ...out.stays].map((x) => x.name);
+    assert.ok(!idle.includes("lulu_fart_01") && !idle.includes("lumei_stomp_3s"), `${c}/${o}: never a fidget / stay pose`);
+  }
+  // parser: host only per character, empty toast ignored, old entries keep their exact shape (shared vectors)
+  const p = RX.parseReactions({ a: { host: "x", toast: "" }, b: { toast: "t" }, c: { couple: "hug" }, d: { host: { lulu: ["x", "x", ""] } } });
+  assert.deepEqual(p, { b: { couples: [], visitor: {}, sounds: [], toast: "t" }, c: { couples: ["hug"], visitor: {}, sounds: [] },
+    d: { couples: [], visitor: {}, sounds: [], host: { lulu: ["x"] } } });
+});
+
 test("catalog: manifest v1 shape still works (no couples / weather / named)", () => {
   const v1 = { version: 1, clips: { a: { file: "a.webp", w: 10, h: 20, cols: 1, frames: 1, src: [10, 20] } },
     characters: { lulu: { order: ["classic"], outfits: { classic: { actions: { idle: "a" }, fidgets: ["a", "missing"] } } } } };

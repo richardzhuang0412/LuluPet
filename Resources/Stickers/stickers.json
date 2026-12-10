@@ -516,5 +516,17 @@
   "keywords": [
    "christmas"
   ]
+ },
+ {
+  "id": "fart",
+  "label": "放个屁",
+  "file": "fart.gif",
+  "group": "happy",
+  "keywords": [
+   "放屁",
+   "fangpi",
+   "fp",
+   "噗"
+  ]
  }
 ]

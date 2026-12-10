@@ -100,22 +100,8 @@
   }
 
   // ---- 系统通知 ----
-  // 网页用 Service Worker 的 registration.showNotification（带「马上 / 等会儿」按钮）；Electron 不支持 Service Worker 通知，
-  // 调用既不弹出也不返回。换成普通的 Notification（Windows 通知上没有这些按钮）；点通知把藏起来的桌宠叫出来。
-  if (window.ServiceWorkerRegistration && window.Notification) {
-    const shownByTag = new Map();
-    ServiceWorkerRegistration.prototype.showNotification = function showNotification(title, opts = {}) {
-      const tag = opts.tag || undefined;
-      const n = new Notification(title, { body: opts.body, icon: opts.icon, silent: !!opts.silent, tag });
-      if (tag) { shownByTag.get(tag)?.close(); shownByTag.set(tag, n); }
-      n.onclick = () => { if (petHiddenByTray) api.windowControl("hide"); n.close(); };
-      n.onclose = () => { if (tag && shownByTag.get(tag) === n) shownByTag.delete(tag); };
-      return Promise.resolve();
-    };
-    ServiceWorkerRegistration.prototype.getNotifications = function getNotifications(filter = {}) {
-      return Promise.resolve([...shownByTag].filter(([t]) => !filter.tag || t === filter.tag).map(([, n]) => n));
-    };
-  }
+  // 全部由主进程弹（web/js/ui/notify.js → luluDesktop.notify → windows/notify.js）：网页自己弹的通知（Service Worker 的
+  // showNotification 或 new Notification）在 Electron / Windows 上点了不会回到页面，按钮也没有。
 
   // ---- 1. 原子批处理 window.resizeTo + window.moveTo ----
   let pendingBounds = null;

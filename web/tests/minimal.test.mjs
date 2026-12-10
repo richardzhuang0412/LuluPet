@@ -86,3 +86,18 @@ test("minimal: the 小工具 strip", () => {
   assert.equal(M.toolBits({ pomo: { phase: "shortBreak", left: 300, paused: true } })[0].text, "🍅 休息 05:00 暂停");
   assert.equal(M.toolBits({ eye: { on: true, done: 2, total: 4, showing: true } })[0].text, "👁️ 该滴了");
 });
+
+test("minimal: a backlog never re-raises a reminder I already answered (here or on another device)", async () => {
+  const { settleBacklog } = await import("../js/ui/minimal/backlog.js");
+  const key = (m) => `${m.from}:${m.ts}`;
+  const remindA = { from: "lumei", ts: 1, kind: "remind", remind: "water" };
+  const remindB = { from: "lumei", ts: 2, kind: "remind", remind: "stand" };
+  const text = { from: "lumei", ts: 3, kind: "text", text: "hi" };
+  const myAck = { from: "lulu", ts: 4, kind: "text", ackOf: key(remindA) };
+  const answered = new Set();
+  const fresh = settleBacklog([remindA, remindB, text, myAck], "lulu", answered, key);
+  assert.deepEqual(fresh, [remindB, text]);
+  assert.ok(answered.has(key(remindA)));
+  // answered earlier in this browser (stored set) → also skipped
+  assert.deepEqual(settleBacklog([remindB], "lulu", new Set([key(remindB)]), key), []);
+});

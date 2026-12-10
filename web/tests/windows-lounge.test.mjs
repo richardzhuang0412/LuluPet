@@ -233,26 +233,18 @@ test("notification clicks: one fixed toast activator CLSID, set before ready and
   assert.match(fn, /String\(have\.toastActivatorClsid \|\| ""\)\.toUpperCase\(\) === want\.toastActivatorClsid/, "an old shortcut with another CLSID is rewritten");
 });
 
-test("group notification (@我 / 集合 while the 客厅 window is closed): shown by the main process, silent; a click opens the 客厅 window (Windows VM v0.24.1)", () => {
-  const notifyGroup = rec.ipcOn.get("desktop:notifyGroup");
-  assert.ok(notifyGroup, "IPC handler registered");
-  notifyGroup(foreign, { title: "x", body: "y" });
-  notifyGroup(fromApp, { title: "", body: "no title" });
-  notifyGroup(fromApp, { title: 42 });
+test("group notification (@我 / 集合 while the 客厅 window is closed): shown by the main process through the general desktop:notify, silent (windows-notify.test.mjs has the routing)", () => {
+  const notify = rec.ipcOn.get("desktop:notify");
+  assert.ok(notify, "IPC handler registered");
+  notify(foreign, { title: "x", body: "y" });
+  notify(fromApp, { title: "", body: "no title" });
+  notify(fromApp, { title: 42 });
   assert.equal(rec.notes.length, 0, "only from the app's pages, only with a title");
-  notifyGroup(fromApp, { title: "🏠 小王 @了你", body: "今晚来吗" + "啊".repeat(400) });
+  notify(fromApp, { title: "🏠 小王 @了你", body: "今晚来吗" + "啊".repeat(400), silent: true, show: false, route: '{"kind":"group"}' });
   assert.equal(rec.notes.length, 1);
   const n = rec.notes[0];
   assert.equal(n.shown, true);
   assert.equal(n.opts.title, "🏠 小王 @了你");
   assert.equal(n.opts.silent, true);
   assert.ok(n.opts.body.length <= 200, "bounded");
-  const before = rec.windows.length;
-  for (const w of rec.windows) { w.destroyed = true; w.events.closed?.(); }
-  n.ev.click();
-  assert.equal(rec.windows.length, before + 1, "the click opened the 客厅 window");
-  assert.match(rec.windows.at(-1).url, /\/desktop-bridge\/lounge\.html$/);
-  assert.match(readFileSync(join(WIN, "preload.js"), "utf8"), /notifyGroup\(note = \{\}\) \{\s*ipcRenderer\.send\("desktop:notifyGroup"/);
-  const gf = readFileSync(join(HERE, "../js/ui/lounge/group-feature.js"), "utf8");
-  assert.match(gf, /if \(desktop\.notifyGroup\) desktop\.notifyGroup\(note\);\s*else notify\.notify\("group", note\)/, "the page hands it to the main process");
 });

@@ -147,6 +147,21 @@ test("record lines: @, former members, system lines (same words as the Mac); emo
   assert.equal(describeGroupMessage({ id: "7", ts: 7, kind: "join", from: "m2", nick: "阿杰" }, members).text, "阿杰 加入了群");
 });
 
+test("放个屁 in the 客厅: allowed (not intimate) as a plain sticker bubble; the prank clips never play in the room", () => {
+  const s = manifest.stickers.find((x) => x.id === "fart");
+  assert.ok(s && !s.intimate, "the group picker lists every non-intimate sticker, 放个屁 included");
+  assert.equal(describeGroupMessage({ id: "1", ts: 1, kind: "sticker", from: "m1", nick: "小王", stickerId: "fart" }, { m1: { nick: "小王" } },
+    { stickerLabel: (id) => manifest.stickers.find((x) => x.id === id)?.label }).text, "[表情] 放个屁");
+  const prank = new Set(["lulu_fart_01", "lumei_stomp_3s"].flatMap((n) => ["lulu", "lumei"].flatMap((c) =>
+    Object.values(manifest.characters[c].outfits).map((o) => o.named?.[n]).filter(Boolean))).map((h) => manifest.clips[h]?.file));
+  assert.ok(prank.size > 0);
+  for (const character of ["lulu", "lumei"]) for (const outfit of manifest.characters[character].order) {
+    for (const action of ["idle", "walk", "drag", "happy", "jump", "wave", "react", "sleep", "quiet", "dnd", "focus", "unknown-token", ...EMOTES.map((e) => e.emote)]) {
+      assert.ok(!prank.has(clipFor(manifest, character, outfit, action)?.file), `${character}/${outfit}/${action}`);
+    }
+  }
+});
+
 test("clips: every room action resolves to a clip of the member's own outfit; never a couple clip", () => {
   const coupleFiles = new Set();
   for (const c of Object.values(manifest.couples ?? {})) for (const v of Object.values(c ?? {})) if (typeof v === "string") coupleFiles.add(v);

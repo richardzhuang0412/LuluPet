@@ -4,6 +4,27 @@
 
 import { h, removeLater } from "./dom.js";
 import { SpritePlayer } from "./sprite.js";
+import * as GAS from "../../core/gas.js";
+
+const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");   // (as in minimal/icons.js: not a URL we fetch)
+
+let dashRight = null;
+/** Which way this platform's 💨 blows (Apple's: right; others may differ), measured once on a little canvas. */
+function dashPointsRight(doc) {
+  if (dashRight !== null) return dashRight;
+  dashRight = true;
+  try {
+    const c = doc.createElement("canvas");
+    c.width = c.height = 48;
+    const g = c.getContext("2d");
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.font = "40px sans-serif";
+    g.fillText(GAS.DASH_EMOJI, 24, 24);
+    dashRight = GAS.glyphPointsRight(g.getImageData(0, 0, 48, 48).data, 48);
+  } catch { /* no canvas: assume right */ }
+  return dashRight;
+}
 
 export class Actor {
   /** `world` = {doc, timers, url}; `kind` = "me" | "visitor". */
@@ -204,6 +225,56 @@ export class Actor {
     box.style.bottom = (this.baseH * 0.72).toFixed(0) + "px";
     this.fx.append(box);
     removeLater(box, this.world.timers.win, 2200);
+  }
+
+  /**
+   * v0.25 「放个屁」 gas puff (numbers: core/gas.js): soft cartoon puffs from behind the bottom of the clip shown now,
+   * drifting up `towardRight` (or left) to the other pet, a 💨 and two wavy stink lines. Behind the sprite, click-through;
+   * none with prefers-reduced-motion.
+   */
+  gas(towardRight) {
+    const win = this.world.timers.win, doc = this.world.doc;
+    if (win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    const hgt = parseFloat(this.canvas.style.height) || this.baseH;
+    const wid = parseFloat(this.canvas.style.width) || this.idleWidth;
+    const a = GAS.anchor({ x: -wid / 2, y: 0, w: wid, h: hgt }, towardRight);
+    const box = h(doc, "div.lw-gas", { "aria-hidden": "true" });
+    const node = (tag, attrs, ...kids) => {   // SVG built with createElementNS (no HTML parsing)
+      const el = doc.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      el.append(...kids);
+      return el;
+    };
+    // outline (lobes a bit bigger) under the fill, so only the cloud's outer edge shows; a white highlight on top
+    const lobes = (d) => GAS.LOBES.map(([x, y, r]) => node("circle", { cx: x, cy: 80 - y, r: r + d }));
+    const cloud = () => node("svg", { viewBox: "0 0 100 80" }, node("g", { fill: "#738a24" }, ...lobes(2.5)),
+      node("g", { fill: "#cce361" }, ...lobes(0)),
+      node("g", { fill: "#fff", "fill-opacity": 0.65 }, node("ellipse", { cx: 44, cy: 25, rx: 8, ry: 5 }), node("ellipse", { cx: 58, cy: 21.5, rx: 3, ry: 2.5 })));
+    const line = () => node("svg", { viewBox: "0 0 18 40" }, node("path", { d: "M9 37 C16 32 16 25 9 20 C2 15 2 8 9 3", fill: "none",
+      stroke: "#788f29", "stroke-width": 3, "stroke-linecap": "round" }));
+    const add = (p, art, w, ht, grow, cls) => {
+      const el = h(doc, cls, art);
+      const sx = a.x + p.start.x, sy = a.y + p.start.y;
+      Object.assign(el.style, { left: sx.toFixed(1) + "px", bottom: sy.toFixed(1) + "px", width: w.toFixed(1) + "px", height: ht.toFixed(1) + "px",
+        animationDelay: p.delay + "s", animationDuration: p.duration + "s" });
+      const dx = p.end.x - p.start.x, dy = p.end.y - p.start.y;
+      el.style.setProperty("--dx", dx.toFixed(1) + "px");
+      el.style.setProperty("--dy", (-dy).toFixed(1) + "px");
+      el.style.setProperty("--wob", p.wobble.toFixed(1) + "px");
+      el.style.setProperty("--s0", grow.toFixed(3));
+      box.append(el);
+    };
+    for (const p of GAS.puffs(hgt, towardRight)) add(p, cloud(), p.endSize, p.endSize * 0.8, p.startSize / p.endSize, "div.lw-gas-puff");
+    for (const p of GAS.stinkLines(hgt, towardRight)) add(p, line(), p.endSize * 0.45, p.endSize, 1, "div.lw-gas-line");
+    // the 💨 on top, blowing away from him towards the other pet (mirrored when this platform's glyph blows the other way)
+    const d = GAS.dash(hgt, towardRight);
+    const glyph = h(doc, "span.lw-gas-glyph", GAS.DASH_EMOJI);
+    if (GAS.mirrorDash(towardRight, dashPointsRight(doc))) glyph.classList.add("lw-mirror");
+    glyph.style.fontSize = (d.endSize * 0.78).toFixed(1) + "px";
+    add(d, glyph, d.endSize, d.endSize, d.startSize / d.endSize, "div.lw-gas-dash");
+    this.el.insertBefore(box, this.sprite);   // behind the sprite: the puffs come out from behind him
+    this.world.timers.after(GAS.TOTAL * 1000 + 150, () => box.remove());   // not removeLater: the first puff's animationend bubbles up
+    return box;
   }
 
   /** A small line over the head for a few seconds (「送到啦 ❤️」). */

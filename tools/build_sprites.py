@@ -57,6 +57,11 @@
                           in fidgets / stay; the resource file refers to clips by name.
                           v0.5: an entry may add "sound": "<sounds.json key>" | [<pool>] = the sound
                           played at the meeting instead of the couple clip's (copied as is).
+                          v0.25: "host": {"lulu": <spec>, "lumei": <spec>} = the clip the pet being visited
+                          plays (a prank meeting: no couple clip, no hearts; the visitor's clip is the
+                          meeting), "toast": "<text>" = the sender's return toast for this message; a clip
+                          spec may add "allOutfits": true (built into every outfit of the character, like
+                          a couple clip: the one clip that may be drawn in another look).
                           v0.9: a visitor clip spec may add "sound": "<sounds.json key>" (played as the
                           clip starts; written into the outfit's clips.json / fidgets.json entry), and an
                           entry named "click" (visitor per character) lists funny clips a single click on
@@ -336,7 +341,9 @@ def reaction_names(v, character=None):
         if isinstance(spec, dict):
             assert character, 'visitor clip specs must be given per character'
             reaction_clips.setdefault(character, [])
-            if all(parse_spec(x)[0] != spec['gif'] for x in reaction_clips[character]):
+            # one built clip per name (a spec with its own "name" may cut the same GIF differently, e.g. the
+            # 「放个屁」 stomp cut to 3 s next to the full stomp of 生气)
+            if all(x.get('name', x['gif']) != spec.get('name', spec['gif']) for x in reaction_clips[character]):
                 reaction_clips[character].append(spec)
             spec = spec.get('name', spec['gif'])
         assert isinstance(spec, str), f'bad reaction name {spec!r}'
@@ -346,7 +353,8 @@ def reaction_names(v, character=None):
 
 
 for key, r in reactions.items():
-    assert isinstance(r, dict) and set(r) <= {'couple', 'visitor', 'sound', 'note'}, f'reaction {key}: only "couple" / "visitor" / "sound" (/ "note")'
+    assert isinstance(r, dict) and set(r) <= {'couple', 'visitor', 'host', 'toast', 'sound', 'note'}, \
+        f'reaction {key}: only "couple" / "visitor" / "host" / "toast" / "sound" (/ "note")'
     out = {}
     couple = reaction_names(r.get('couple'))
     if couple:
@@ -367,6 +375,20 @@ for key, r in reactions.items():
     sound = reaction_names(r.get('sound'))
     if sound:
         out['sound'] = sound[0] if len(sound) == 1 else sound
+    # v0.25 「放个屁」: "host" = what the pet being visited plays (per character, same specs as "visitor"; its presence
+    # makes the meeting a prank: no couple clip, no hearts), "toast" = the sender's return toast instead of 「送到啦 ❤️」.
+    if r.get('host') is not None:
+        assert isinstance(r['host'], dict), f'reaction {key}: "host" must be given per character'
+        per = {}
+        for character, spec in r['host'].items():
+            names = reaction_names(spec, character)
+            if names:
+                per[character] = names[0] if len(names) == 1 else names
+        if per:
+            out['host'] = per
+    if r.get('toast'):
+        assert isinstance(r['toast'], str), f'reaction {key}: "toast" must be a string'
+        out['toast'] = r['toast']
     if out:
         compiled_reactions[key] = out
 
@@ -401,7 +423,7 @@ for character, outfits in json.load(open('assets/sprites.json')).items():
         rc_exclude = set(rc.get('exclude', [])) if isinstance(rc, dict) else set()
         actions['clips'] = list(actions.get('clips') or []) + [
             x for x in reaction_clips.get(character, [])
-            if x['gif'] not in have and (x['gif'] in own or (rc and x['gif'] not in rc_exclude))]
+            if x['gif'] not in have and (x['gif'] in own or x.get('allOutfits') or (rc and x['gif'] not in rc_exclude))]
         if 'doze' in actions and 'sleep' not in actions:
             d = actions['doze']
             build_breath(ensure_cutout(d['gif']), f'Resources/Sprites/{character}/{outfit}/sleep', d.get('frame', 0),

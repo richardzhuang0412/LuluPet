@@ -1258,5 +1258,35 @@
     "speed": 0.6
    }
   }
+ },
+ "fart": {
+  "couple": "none",
+  "visitor": {
+   "lulu": {
+    "gif": "lulu_fart_01",
+    "speed": 0.8,
+    "scale": 0.8,
+    "sound": "fart",
+    "allOutfits": true
+   },
+   "lumei": {
+    "gif": "lumei_stomp_01",
+    "name": "lumei_stomp_3s",
+    "speed": 0.8,
+    "frames": [
+     0,
+     28
+    ]
+   }
+  },
+  "host": {
+   "lumei": "lumei_stomp_3s",
+   "lulu": [
+    "lulu_shy_02",
+    "lulu_angry_01"
+   ]
+  },
+  "toast": "放完就跑 💨",
+  "note": "prank meeting (no couple clip, no hearts). lulu_fart_01 is drawn in blue shorts: the one accepted off-look clip, used ONLY here (never click / poke / fidgets), built into every 噜噜 outfit like a couple clip. 噜妹 has no fart art: she stomps instead, cut to the first 3 s (lumei_stomp_3s, frames 0-28 at 0.8x; the full stomp is 6.3 s). The farted-at 噜噜 hides his face or folds his arms, picked by the message ts (same on every screen); both clips are only drawn in classic, other outfits play their own react."
  }
 }

@@ -377,6 +377,39 @@ do {
     let extras = cat.namedClips(.lulu, outfit: "classic", list: .clips)
     check(extras.map(\.name) == ["comein", "plain"] && extras.map(\.sound) == ["lulu_comein", nil], "clip index: optional bound sound")
     check(ClipIndex.parse(#"[{"name":"a","dir":"clip_0"}, "stay_0"]"#.data(using: .utf8)!).allSatisfy { $0.sound == nil }, "clip index: old entries have no sound")
+    // v0.25 prank reactions: "host" (per character) + "toast"; layered like the other fields; old entries unchanged.
+    let pt = ReactionTable(entries: ReactionTable.parse(Data(#"""
+        {"*": {"couple": ["hug"]}, "sticker": {"visitor": "happy"},
+         "fart": {"couple": "none", "visitor": {"lulu": "f", "lumei": "s"}, "host": {"lumei": "s", "lulu": ["shy", "shy", ""]}, "toast": "放完就跑 💨"},
+         "odd": {"host": "s", "toast": ""}, "t": {"toast": "x"}}
+        """#.utf8)))
+    let pr = pt.reaction(kind: .sticker, stickerId: "fart")
+    check(pr?.isPrank == true && pr?.couples == ["none"] && pr?.toast == "放完就跑 💨" && pr?.hostClips(for: .lumei) == ["s"] && pr?.hostClips(for: .lulu) == ["shy"],
+          "prank reaction: host pools per character + toast parsed")
+    check(pt.reaction(kind: .sticker, stickerId: "hug")?.isPrank == false && pt.reaction(kind: .sticker, stickerId: "hug")?.toast == nil
+          && pt.entries["odd"] == nil && pt.entries["t"]?.toast == "x" && pt.entries["t"]?.isPrank == false,
+          "prank reaction: other messages are not pranks; host must be per character; empty toast = none")
+    check(pt.returnToast(kind: .sticker, stickerId: "fart") == "放完就跑 💨" && pt.returnToast(kind: .sticker, stickerId: "hug") == nil
+          && pt.returnToast(kind: .poke, stickerId: nil) == nil, "return toast: the sticker's own, else none (= 送到啦)")
+    if let pr {
+        let a = pr.prankClips(sender: .lulu, receiver: .lumei), b = pr.prankClips(sender: .lumei, receiver: .lulu)
+        let c = pr.prankClips(sender: .lulu, receiver: .lulu), d = pr.prankClips(sender: .lumei, receiver: .lumei)
+        check(a.actor == ["f"] && a.target == ["s"] && b.actor == ["s"] && b.target == ["shy"], "prank: 噜噜 farts → 噜妹 stomps; 噜妹 stomps → 噜噜 shy")
+        check(c.actor == ["f"] && c.target == ["shy"] && d.actor == ["s"] && d.target == ["s"], "prank: same-character pairs (friend mode)")
+    }
+    check(Visits.prankReactionDelay > 0 && Visits.prankReactionDelay < 2 && Visits.prankTimeout > 6.5, "prank: the answer comes a beat later; the meeting ends by itself after the longest clip")
+    // The answer is picked by the message (its ts), so a pair of screens / a re-render shows the same one.
+    let answers = ["lulu_shy_02", "lulu_angry_01"]
+    check(Reaction.prankPick(answers, seed: 1_765_000_000_000) == "lulu_shy_02" && Reaction.prankPick(answers, seed: 1_765_000_000_001) == "lulu_angry_01",
+          "prank pick: ts mod pool size (even → shy, odd → angry)")
+    check(Reaction.prankPick(answers, seed: -3) == "lulu_angry_01" && Reaction.prankPick([], seed: 5) == nil && Reaction.prankPick(["x"], seed: 12345) == "x",
+          "prank pick: negative ts, empty pool (→ react), single clip")
+    check((0..<200).allSatisfy { i in Reaction.prankPick(answers, seed: Int64(i)) == Reaction.prankPick(answers, seed: Int64(i)) }
+          && Set((0..<200).compactMap { Reaction.prankPick(answers, seed: 1_765_000_000_000 + Int64($0 * 37)) }) == Set(answers),
+          "prank pick: deterministic per message, and both answers happen")
+    var prng = SeededRandom(seed: 7)
+    check(Visits.coupleName(pool: pr?.couples ?? [], preferred: .nuzzle, available: ["hug", "nuzzle"], last: nil, using: &prng) == nil,
+          "prank: couple none = no couple clip")
     let ct = ReactionTable(entries: ReactionTable.parse(#"{"click": {"visitor": {"lulu": ["fart"]}}}"#.data(using: .utf8)!))
     check(ct.clickClips(for: .lulu) == ["fart"] && ct.clickClips(for: .lumei).isEmpty && ReactionTable.clickChance > 0 && ReactionTable.clickChance < 1, "click clips pool")
 } catch { check(false, "clip store setup \(error)") }
@@ -1195,21 +1228,148 @@ do {
     check(cat.namedClips(.lumei, outfit: "pinkhood", list: .fidgets).isEmpty && cat.namedClips(.lumei, outfit: "pinkhood", list: .stay).isEmpty
           && cat.namedClips(.lumei, outfit: "pinkbow", list: .fidgets).isEmpty, "partial sets: empty fidgets / stay")
     // Reaction clips (the default costume's) only go to lace / classic, or to outfits made of those GIFs.
-    check(!cat.namedClips(.lumei, outfit: "lace", list: .clips).isEmpty && cat.namedClips(.lulu, outfit: "bear", list: .clips).isEmpty
-          && cat.namedClips(.lumei, outfit: "pinkhood", list: .clips).isEmpty, "reaction clips stay with their costume")
+    // v0.25: the one exception is the 「放个屁」 clip, built into every 噜噜 outfit (like a couple clip).
+    check(!cat.namedClips(.lumei, outfit: "lace", list: .clips).isEmpty && cat.namedClips(.lulu, outfit: "bear", list: .clips).map(\.name) == ["lulu_fart_01"]
+          && cat.namedClips(.lumei, outfit: "pinkhood", list: .clips).isEmpty, "reaction clips stay with their costume (only 噜噜's 放个屁 clip goes everywhere)")
     check(!cat.namedClips(.lumei, outfit: "lace", list: .fidgets).map(\.name).contains("lumei_idle_03"), "lace fidgets without the maid clip")
     // A default outfit never changes clothes (tasks/lessons.md 2026-12-01): none of the clips known to be drawn in
     // another look is among its fidgets / stay poses / reaction clips, nor named by a tool pool. Weather clips excepted.
     let otherLook: [(Role, String, Set<String>)] = [
         (.lumei, "lace", ["lumei_more_07", "lumei_more_08", "lumei_dance_01", "lumei_pout_01", "lumei_clap_01", "lumei_idle_02", "tool_W09"]),
         (.lulu, "classic", ["baidu_019", "tool_W05", "lulu_walk_02", "lulu_walk_03", "tool_S07", "lulu_fart_01"])]
+    // v0.25 the one accepted exception (like the couple clips): lulu_fart_01 (blue shorts) is built as a named reaction
+    // clip, and ONLY the 「放个屁」 sticker may reach it — never a fidget / stay pose, the click pool, the heart (poke)
+    // reaction, a tool pool or any other message.
+    let prankOnly: [Role: Set<String>] = [.lulu: ["lulu_fart_01"]]
     for (ch, o, bad) in otherLook {
-        let names = Set(ClipList.allCases.flatMap { cat.namedClips(ch, outfit: o, list: $0).map(\.name) })
+        let allowed = prankOnly[ch] ?? []
+        let names = Set(ClipList.allCases.flatMap { list in cat.namedClips(ch, outfit: o, list: list).map(\.name).filter { list != .clips || !allowed.contains($0) } })
         check(!names.isEmpty && names.isDisjoint(with: bad), "default outfit \(o): no clip drawn in other clothes (\(names.intersection(bad).sorted()))")
         let tools = Set(ToolClips.Kind.allCases.flatMap { ToolClips.pool($0, for: ch) })
         check(tools.isDisjoint(with: bad), "tool pools of \(ch.rawValue): no clip drawn in other clothes (\(tools.intersection(bad).sorted()))")
     }
     check(cat.namedClips(.lumei, outfit: "lace", list: .stay).map(\.name) == ["lumei_more_01"], "lace stay pose = her idle clip (the other two were another dress / a paler drawing)")
+    let shippedReactions = ReactionTable(url: URL(fileURLWithPath: "Resources/reactions.json"))
+    let fartUsers = shippedReactions.entries.filter { _, r in (Array(r.visitor.values) + Array(r.host.values)).contains { $0.contains("lulu_fart_01") } }.keys.sorted()
+    check(fartUsers == ["fart"], "off-look exception: lulu_fart_01 is named only by the 放个屁 sticker, not click / poke / any other entry (\(fartUsers))")
+    let fart = shippedReactions.entries["fart"]
+    check(fart?.host.values.allSatisfy { $0.allSatisfy { !["lulu_fart_01"].contains($0) } } == true
+          && fart?.visitorClips(for: .lumei) == ["lumei_stomp_3s"] && fart?.hostClips(for: .lumei) == ["lumei_stomp_3s"],
+          "放个屁: the fart clip is only the sender 噜噜's; 噜妹 stomps (the 3 s cut) whether she sends or is farted at")
+    check(fart?.hostClips(for: .lulu) == ["lulu_shy_02", "lulu_angry_01"], "放个屁: the farted-at 噜噜 hides his face or folds his arms (owner's pick)")
+    for o in cat.outfits(for: .lulu) {
+        let e = cat.namedClips(.lulu, outfit: o, list: .clips).first { $0.name == "lulu_fart_01" }
+        check(e?.sound == "fart", "放个屁: every 噜噜 outfit (\(o)) has the prank clip with its bound sound (he wears the shorts for 3 s, like a couple clip)")
+        let fartDur = e?.clip.delays.reduce(0, +) ?? 0
+        check(fartDur > 2.8 && fartDur < 3.6, "放个屁: the fart lasts about 3 s in \(o) (\(fartDur))")
+    }
+    // 噜妹's stomp: the full 6.3 s clip stays for 生气; 放个屁 uses its first 3 s (the bubble comes after them).
+    let laceClips = cat.namedClips(.lumei, outfit: "lace", list: .clips)
+    let stomp3 = laceClips.first { $0.name == "lumei_stomp_3s" }?.clip.delays.reduce(0, +) ?? 0
+    let stompFull = laceClips.first { $0.name == "lumei_stomp_01" }?.clip.delays.reduce(0, +) ?? 0
+    check(stomp3 > 2.9 && stomp3 < 3.1 && stompFull > 6, "放个屁: 噜妹's stomp cut to the first 3 s (\(stomp3) s; 生气 keeps \(stompFull) s)")
+    // The answers are drawn in the default looks only: an outfit without them answers with its own react (no outfit change).
+    let classicNames = Set(cat.namedClips(.lulu, outfit: "classic", list: .clips).map(\.name))
+    check(classicNames.isSuperset(of: ["lulu_shy_02", "lulu_angry_01"]), "放个屁: classic has both answers")
+    for o in cat.outfits(for: .lulu) where o != "classic" {
+        let n = Set(cat.namedClips(.lulu, outfit: o, list: .clips).map(\.name))
+        check(n.isDisjoint(with: ["lulu_shy_02", "lulu_angry_01"]), "放个屁: \(o) has no classic answer clip → its own react (\(n.sorted()))")
+    }
+    for o in cat.outfits(for: .lumei) where o != "lace" {
+        let n = Set(cat.namedClips(.lumei, outfit: o, list: .clips).map(\.name))
+        check(!n.contains("lumei_stomp_3s") || n.contains("lumei_stomp_01"), "放个屁: 噜妹 \(o) stomps only where the stomp is drawn in its look")
+    }
+    // The fart clip (and the 3 s stomp) are never a click / poke / fidget / stay / tool clip, nor any other message's.
+    let prankNames: Set<String> = ["lulu_fart_01", "lumei_stomp_3s"]
+    let otherUsers = shippedReactions.entries.filter { k, r in k != "fart" && (Array(r.visitor.values) + Array(r.host.values)).contains { !Set($0).isDisjoint(with: prankNames) } }.keys.sorted()
+    check(otherUsers.isEmpty, "放个屁: no other reactions entry (click, poke, stickers, remind_*) names its clips (\(otherUsers))")
+    check(Set(shippedReactions.clickClips(for: .lulu) + shippedReactions.clickClips(for: .lumei)).isDisjoint(with: prankNames), "放个屁: never a click clip")
+    for (ch, list) in [(Role.lumei, lumei), (Role.lulu, lulu)] {
+        for o in list {
+            let idle = Set([ClipList.fidgets, .stay].flatMap { l in cat.namedClips(ch, outfit: o, list: l).map(\.name) })
+            check(idle.isDisjoint(with: prankNames), "放个屁: \(ch.rawValue)/\(o) never fidgets / stays with the prank clips")
+        }
+        check(Set(ToolClips.Kind.allCases.flatMap { ToolClips.pool($0, for: ch) }).isDisjoint(with: prankNames), "放个屁: no tool pool names the prank clips")
+    }
+    // Sound: the owner's pick fart_02 「噗～」, the only candidate shipped (nobody has heard it in the app yet).
+    let soundsJSON = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "Resources/Sounds/sounds.json")))) as? [String: Any]
+    check(soundsJSON?["fart"] as? String == "v7/fart_02.m4a" && fm.fileExists(atPath: "Resources/Sounds/v7/fart_02.m4a")
+          && !fm.fileExists(atPath: "Resources/Sounds/v7/fart_01.m4a") && !fm.fileExists(atPath: "Resources/Sounds/v7/fart_03.m4a"),
+          "放个屁: sound fart = v7/fart_02.m4a, the unpicked candidates are not shipped")
+    // v0.25 gas puff: tied to the fart clip's bound sound, so it comes exactly with 「噗～」 — the sender 噜噜's clip in
+    // every outfit lets it out, 噜妹's stomp (no bound sound) never does; no other clip anywhere is bound to that sound.
+    check(GasPuff.emits(boundSound: "fart") && !GasPuff.emits(boundSound: nil) && !GasPuff.emits(boundSound: "lulu_comein") && !GasPuff.emits(boundSound: ""),
+          "gas puff: only with the fart sound")
+    if let fart {
+        for o in cat.outfits(for: .lulu) {
+            let sounds = fart.visitorClips(for: .lulu).map { n in cat.namedClips(.lulu, outfit: o, list: .clips).first { $0.name == n }?.sound }
+            check(!sounds.isEmpty && sounds.allSatisfy { GasPuff.emits(boundSound: $0) }, "gas puff: 噜噜 sending 放个屁 in \(o) lets out gas with his clip")
+        }
+        for o in cat.outfits(for: .lumei) {
+            let pool = fart.visitorClips(for: .lumei) + fart.hostClips(for: .lumei)
+            let sounds = pool.compactMap { n in cat.namedClips(.lumei, outfit: o, list: .clips).first { $0.name == n } }.map(\.sound)
+            check(!sounds.contains { GasPuff.emits(boundSound: $0) }, "gas puff: 噜妹 (\(o)) stomping — sending or farted at — has no gas")
+        }
+        let answers = fart.hostClips(for: .lulu).compactMap { n in cat.namedClips(.lulu, outfit: "classic", list: .clips).first { $0.name == n } }
+        check(answers.count == 2 && !answers.contains { GasPuff.emits(boundSound: $0.sound) }, "gas puff: the farted-at 噜噜 (shy / angry) has no gas")
+    }
+    // No clip but the fart is bound to a gas sound: a click / poke / fidget / stay / tool / weather clip can never let out gas.
+    var gassy: [String] = []
+    for (ch, list) in [(Role.lumei, lumei), (Role.lulu, lulu)] {
+        for o in list {
+            for l in ClipList.allCases {
+                for c in cat.namedClips(ch, outfit: o, list: l) where GasPuff.emits(boundSound: c.sound) && c.name != "lulu_fart_01" { gassy.append("\(o)/\(c.name)") }
+            }
+        }
+    }
+    check(gassy.isEmpty, "gas puff: only lulu_fart_01 is bound to a gas sound (\(gassy))")
+    // Only the prank meeting asks for it, from the fart clip's `started` (where its sound plays): VisitController is the
+    // only caller, inside playPrank; the 客厅 (LoungeWindow / GroupController), clicks and pokes (AppDelegate) never do.
+    let lulupet = "Sources/LuluPet"
+    let callers = ((try? fm.contentsOfDirectory(atPath: lulupet)) ?? []).filter { f in
+        f.hasSuffix(".swift") && f != "GasPuffWindow.swift" && f != "PetWindow.swift"
+            && ((try? String(contentsOfFile: "\(lulupet)/\(f)", encoding: .utf8))?.contains("showGas(") ?? false)
+    }
+    check(callers == ["VisitController.swift"], "gas puff: shown only by VisitController (\(callers))")
+    if let vc = try? String(contentsOfFile: "\(lulupet)/VisitController.swift", encoding: .utf8),
+       let prank = vc.range(of: "private func playPrank("), let next = vc.range(of: "private func bothHappy(") {
+        let body = vc[prank.lowerBound..<next.lowerBound]
+        check(vc.components(separatedBy: "showGas(").count == 2 && body.contains("showGas(") && body.contains("alsoAtStart: gas"),
+              "gas puff: asked for once, in playPrank, at the clip's start (with its sound)")
+    } else { check(false, "gas puff: playPrank found") }
+}
+
+// MARK: v0.25 gas puff geometry
+do {
+    let sprite = CGRect(x: 100, y: 20, width: 200, height: 250)
+    let r = GasPuff.anchor(sprite: sprite, towardRight: true), l = GasPuff.anchor(sprite: sprite, towardRight: false)
+    check(abs(r.x - 268) < 0.001 && abs(l.x - 132) < 0.001 && abs(r.y - 47.5) < 0.001 && r.y == l.y,
+          "gas puff anchor: at his seat (11 % up), 34 % of his width out on the other pet's side")
+    check(r.y < sprite.minY + sprite.height * 0.2 && r.x > sprite.midX && l.x < sprite.midX && r.x < sprite.maxX && l.x > sprite.minX,
+          "gas puff anchor: low, behind him, inside his outline (comes out from behind)")
+    let small = GasPuff.anchor(sprite: CGRect(x: 0, y: 0, width: 100, height: 125), towardRight: true)
+    check(abs(small.x - 84) < 0.001 && abs(small.y - 13.75) < 0.001, "gas puff anchor: scales with the clip as displayed (pet size)")
+    let pr = GasPuff.puffs(height: 200, towardRight: true), pl = GasPuff.puffs(height: 200, towardRight: false)
+    check(pr.count >= 3 && pr.count == pl.count && zip(pr, pl).allSatisfy { $0.end.x == -$1.end.x && $0.end.y == $1.end.y && $0.wobble == -$1.wobble },
+          "gas puffs: mirrored by side")
+    check(pr.allSatisfy { $0.end.x > 0 && $0.end.y > $0.start.y && $0.endSize > $0.startSize }, "gas puffs: grow and drift up towards the other pet")
+    check(pr.first?.delay == 0 && pr.allSatisfy { $0.delay < 0.55 }, "gas puffs: the first one with the sound, all out while 「噗～」 lasts (~0.55 s)")
+    check(pr.allSatisfy { $0.duration >= 1.2 && $0.duration <= 1.8 } && GasPuff.total < 2.2, "gas puffs: each fades out over 1.2–1.8 s")
+    check(GasPuff.opacityValues.first == 0 && GasPuff.opacityValues.last == 0 && GasPuff.opacityValues.allSatisfy { $0 < 0.95 }
+          && (GasPuff.opacityValues.max() ?? 0) >= 0.9 && GasPuff.opacityTimes[1] <= 0.1, "gas puffs: solid-ish at once, still a bit translucent")
+    check(abs((GasPuff.puffs(height: 100, towardRight: true).first?.endSize ?? 0) - 55) < 0.001 && abs((pr.first?.endSize ?? 0) - 110) < 0.001, "gas puffs: sized by the pet (1.45× v1)")
+    check(pr.allSatisfy { $0.startSize >= 0.15 * 200 } && (pr.first?.startSize ?? 0) >= 0.2 * 200, "gas puffs: visible from the first frame, not a dot")
+    // the 💨: with the first puff, at his rear on the other pet's side, grows fast, drifts with the gas, fades with it
+    let dr = GasPuff.dash(height: 200, towardRight: true), dl = GasPuff.dash(height: 200, towardRight: false)
+    check(dr.delay == 0 && dr.start.x > 0 && dl.start.x == -dr.start.x && dr.end.x > dr.start.x && dl.end.x < dl.start.x && dr.end.y > dr.start.y
+          && dr.endSize > dr.startSize && dr.duration >= 1.2 && dr.duration <= 1.8 && dr.duration <= GasPuff.total,
+          "gas 💨: out with the first puff, at the rear on the other pet's side, drifting with the gas")
+    let ds = GasPuff.dashScale(grow: dr.startSize / dr.endSize)
+    check(ds.values.first! < 0.5 && ds.values[1] == 1 && ds.times[1] <= 0.2 && GasPuff.dashOpacityValues.first == 0 && GasPuff.dashOpacityValues.last == 0,
+          "gas 💨: grows to full size quickly, fades out with the gas")
+    check(!GasPuff.mirrorDash(towardRight: true) && GasPuff.mirrorDash(towardRight: false) && GasPuff.mirrorDash(towardRight: true, glyphPointsRight: false),
+          "gas 💨: Apple's glyph blows right — mirrored when he farts to the left, so it always points away from him")
+    check(GasPuff.stinkLines(height: 200, towardRight: true).count == 2, "gas puff: two little stink lines")
 }
 
 // MARK: v0.7 quit shortcut (three actions)
@@ -3309,7 +3469,7 @@ do {
 do {
     let built = StickerCatalog(root: URL(fileURLWithPath: "Resources/Stickers"))
     let ids = built.stickers.map(\.id)
-    check(ids.count == 77 && Set(ids).count == 77, "v0.15 manifest: 77 unique sticker ids (\(ids.count))")
+    check(ids.count == 78 && Set(ids).count == 78, "manifest: 78 unique sticker ids (77 of v0.15 + 放个屁) (\(ids.count))")
     check(ids.prefix(24).elementsEqual(StickerPanel.defaultFavorites), "v0.15 manifest: the original 24 come first, in their old order")
     check(built.stickers.allSatisfy { FileManager.default.fileExists(atPath: built.root.appendingPathComponent($0.file).path) }, "v0.15 manifest: every sticker file exists in Resources")
     let assetsJSON = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "assets/stickers.json")))) as? [[String: Any]] ?? []
@@ -3320,12 +3480,12 @@ do {
     let friend = ContentPolicy(myMode: .friend, partnerMode: .friend, me: .lulu, partner: .lumei)
     let couple = ContentPolicy(myMode: .couple, partnerMode: .couple, me: .lulu, partner: .lumei)
     let friendIDs = built.stickers.filter { friend.allowsSticker(intimate: $0.intimate) }.map(\.id)
-    check(friendIDs.count == 68 && !friendIDs.contains("mwah") && !friendIDs.contains("mwah2") && !friendIDs.contains("anwei"), "v0.15: friend mode hides the 3 new intimate stickers (\(friendIDs.count) left)")
-    check(built.stickers.filter { couple.allowsSticker(intimate: $0.intimate) }.count == 77, "v0.15: couple mode shows all 77")
+    check(friendIDs.count == 69 && !friendIDs.contains("mwah") && !friendIDs.contains("mwah2") && !friendIDs.contains("anwei"), "v0.15: friend mode hides the 3 new intimate stickers (\(friendIDs.count) left)")
+    check(built.stickers.filter { couple.allowsSticker(intimate: $0.intimate) }.count == 78, "v0.15: couple mode shows all 78")
 
     // grouping covers the library once, in group order
     let groups = StickerPanel.grouped(built.stickers)
-    check(groups.map { $0.group } == StickerGroup.allCases.map { Optional($0) } && groups.reduce(0) { $0 + $1.stickers.count } == 77, "v0.15: 更多表情 groups cover all 77")
+    check(groups.map { $0.group } == StickerGroup.allCases.map { Optional($0) } && groups.reduce(0) { $0 + $1.stickers.count } == 78, "v0.15: 更多表情 groups cover all 78")
     check(StickerPanel.grouped([Sticker(id: "x", label: "x", file: "x.gif", group: "future")]).first?.group == nil, "v0.15: unknown group → 其他")
 
     // 常用 ordering
@@ -3382,7 +3542,7 @@ do {
     let rankRecent: [String: Int64] = ["xiaosi": 50, "hug": 40]
     let rk = StickerPanel.ranked(counts: fxCounts, recent: rankRecent, visible: vis)
     check(Array(rk.prefix(4)) == ["chigua", "xiaosi", "hug", "mwah"], "ranking: count desc, ties by recency (xiaosi newer than hug)")
-    check(rk.count == 77 && Set(rk).count == 77, "ranking covers every visible sticker once")
+    check(rk.count == 78 && Set(rk).count == 78, "ranking covers every visible sticker once")
     check(StickerPanel.ranked(counts: [:], recent: [:], visible: vis).prefix(24).elementsEqual(StickerPanel.defaultFavorites), "ranking: no history = default original order")
     check(StickerPanel.ranked(counts: ["hug": 2], recent: [:], visible: friendIDs).first == StickerPanel.defaultFavorites[0] && !StickerPanel.ranked(counts: ["hug": 2], recent: [:], visible: friendIDs).contains("hug"), "ranking: friend filter drops intimate even when most-sent")
     let freq0 = StickerPanel.frequent(quickBar: [], counts: [:], recent: [:], visible: vis)
@@ -4007,7 +4167,7 @@ do {
     let entries = built.stickers.map(StickerSearch.entry(for:))
     let ms = Date().timeIntervalSince(t0) * 1000
     check(ms < 200, "搜表情: pinyin for the whole catalog is cheap (\(Int(ms)) ms)")
-    check(entries.count == 77 && entries.allSatisfy { !$0.pinyin.isEmpty && $0.initials.count == $0.pinyin.split(separator: " ").count },
+    check(entries.count == 78 && entries.allSatisfy { !$0.pinyin.isEmpty && $0.initials.count == $0.pinyin.split(separator: " ").count },
           "搜表情: every sticker has pinyin + initials")
     let manifest = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "web/assets/manifest.json")))) as? [String: Any]
     let web = Dictionary(((manifest?["stickers"] as? [[String: Any]]) ?? []).map { ($0["id"] as? String ?? "", $0) }, uniquingKeysWith: { a, _ in a })
@@ -4026,6 +4186,18 @@ do {
     check(StickerSearch.filter(query: "", stickers: pool) == all && StickerSearch.filter(query: "？！", stickers: pool) == all, "搜表情: empty query = no filtering")
     check(StickerSearch.filter(query: "睡觉", stickers: pool).contains("night"), "搜表情: keywords from stickers.json")
     check(StickerSearch.filter(query: "zzzq", stickers: pool).isEmpty, "搜表情: no match → empty")
+    // v0.25 「放个屁」: found by name, by fp / fangpi (keywords: the label reads "fang ge pi" → initials fgp) and by pi.
+    check(byID["fart"]?.pinyin == "fang ge pi" && byID["fart"]?.initials == "fgp", "放个屁: pinyin fang ge pi")
+    check(["放个屁", "放屁", "屁", "fp", "fangpi", "pi", "fgp", "fanggepi", "噗"].allSatisfy { StickerSearch.filter(query: $0, stickers: pool).contains("fart") },
+          "放个屁: 搜表情 finds it by 放屁 / fp / fangpi / pi")
+    check(StickerSearch.filter(query: "放个屁", stickers: pool).first == "fart" && StickerSearch.filter(query: "fangpi", stickers: pool) == ["fart"], "放个屁: exact name first; fangpi finds only it")
+    let fartSticker = built.stickers.first { $0.id == "fart" }
+    check(fartSticker?.label == "放个屁" && fartSticker?.group == StickerGroup.happy.rawValue && fartSticker?.intimate == false
+          && !StickerPanel.defaultFavorites.contains("fart") && built.stickers.last?.id == "fart",
+          "放个屁: in 更多表情 (开心 · 得意), friend mode too, not in the default 常用 / quick bar")
+    let fartMsg = Message.sticker("fart", from: .lulu, ts: 1, label: fartSticker?.label)
+    check(fartMsg.kind == .sticker && fartMsg.stickerId == "fart" && fartMsg.text == "[表情] 放个屁" && fartMsg.stickerFallbackLabel == "放个屁",
+          "放个屁: an ordinary sticker message; a client without it shows ［表情：放个屁］")
     let friend = ContentPolicy(myMode: .friend, partnerMode: .friend, me: .lulu, partner: .lumei)
     let friendPool = pool.filter { e in built.stickers.first { $0.id == e.id }.map { friend.allowsSticker(intimate: $0.intimate) } ?? false }
     let intimate = Set(built.stickers.filter(\.intimate).map(\.id))

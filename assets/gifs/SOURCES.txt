@@ -893,3 +893,4 @@ sticker_xiayu.gif  cut from sohu_005.gif (library) crop x 0-400 y 0-400 frames 0
 sticker_haore.gif  cut from tenor_233.gif (library) crop x 0-240 y 0-240 frames 0-29, <=360 px wide (v0.15.0 user pick S58, tools/make_sticker_sources.py)
 sticker_facai.gif  cut from vid_16.gif (library) crop x 0-391 y 32-400 frames 0-28, <=360 px wide (v0.15.0 user pick S59, tools/make_sticker_sources.py)
 sticker_shengdan.gif  cut from tenor_180.gif (library) crop x 0-240 y 0-240 frames 0-12, <=360 px wide (v0.15.0 user pick S60, tools/make_sticker_sources.py)
+sticker_fart.gif  cut from lulu_fart_01.gif (gifs) crop x 0-580 y 60-640 frames 0-29, 360 px wide (v0.22 prototype 「放个屁」, same method as tools/make_sticker_sources.py)

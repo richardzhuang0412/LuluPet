@@ -32,6 +32,8 @@ final class VisitController {
         /// v0.6: our own message played as a meeting with the visitor already here (rule 4); never brings
         /// a visitor by itself.
         var local = false
+        /// 「放个屁」: the message's `ts`, so the prank's random choices are the same on every screen (`Reaction.prankPick`).
+        var seed: Int64 = 0
     }
 
     enum VisitorState: String { case absent, entering, meeting, staying, leaving }
@@ -85,6 +87,9 @@ final class VisitController {
     /// reactions.json: couple clip pool for the meeting, and a clip the visitor plays once after it.
     private var pendingCouples: [String] = []
     private var pendingVisitorClip: String?
+    /// v0.25: the message of the next meeting is a prank (reactions.json `"host"`): its reaction, and whether we sent it
+    /// ourselves (a local meeting: our own pet is the one that plays the prank).
+    private var pendingPrank: (reaction: Reaction, local: Bool, seed: Int64)?
     private var pendingSounds: [String] = []
     private var pendingFallbackSounds: [String] = []
     /// v0.3.1: a live message that arrived while the visitor was already here gets its own meeting,
@@ -122,6 +127,8 @@ final class VisitController {
     /// v0.14.4: the partner answered a 叫 TA 喝水 / 起来动动 while our pet was at their desk: the return toast says it
     /// (「TA 说马上喝 💧」…) instead of 「送到啦」. Cleared when used / on the next trip.
     var homeToastOverride: String?
+    /// v0.25: the return toast for the message a trip carried (reactions.json `"toast"`, e.g. 「放完就跑 💨」); nil = 「送到啦 ❤️」.
+    var returnToast: ((Message) -> String?)?
     /// v0.6: the message our current delivery trip carries (the collision plan compares it).
     private var tripMessage: Message?
     /// v0.6 collision dance: the steps still to run, and the partner's message as a meeting.
@@ -306,6 +313,7 @@ final class VisitController {
         pendingHearts = e.kind == .poke
         pendingCouples = e.reaction?.couples ?? []
         pendingVisitorClip = visitorClip(e)
+        pendingPrank = e.reaction.flatMap { $0.isPrank ? ($0, e.local, e.seed) : nil }
         pendingSounds = e.sounds
         pendingFallbackSounds = e.fallbackSounds
     }
@@ -317,13 +325,16 @@ final class VisitController {
 
     /// Plays a reactions.json visitor clip once, with its bound sound (v0.9: the spec's `"sound"`, played
     /// as the clip starts so a voice line stays aligned with the picture).
-    private func playVisitorClip(_ name: String, on visitor: PetWindow, completion: (() -> Void)?) -> Bool {
+    private func playVisitorClip(_ name: String, on visitor: PetWindow, about role: Role? = nil, alsoAtStart: (() -> Void)? = nil,
+                                 completion: (() -> Void)?) -> Bool {
         // The sound starts with the picture (a cold clip is decoded first: tens of ms), and not at all when the
-        // clip is cancelled before it starts (an outfit change, a newer animation).
+        // clip is cancelled before it starts (an outfit change, a newer animation). `alsoAtStart` (the 放个屁 gas
+        // puff) runs at that same moment.
         let started: () -> Void = { [weak self, weak visitor] in
+            alsoAtStart?()
             guard let self, let key = visitor?.namedSound(name) else { return }
             Self.log("visitor reaction sound: \(key)")
-            self.onSound?([key], self.visitorRole)
+            self.onSound?([key], role ?? self.visitorRole)
         }
         return visitor.playNamed(name, started: started, completion: completion)
     }
@@ -430,10 +441,23 @@ final class VisitController {
         let name = Visits.meetingCouple(pool: pendingCouples, preferred: pendingMove, catalog: couples, policy: policy, last: lastCouple, using: &rng)
         lastCouple = name ?? Visits.noCouple
         let clip = name.flatMap { couples.clip(named: $0) }
-        onSound?(SoundEvent.meetingKeys(reaction: pendingSounds, clipSound: clip?.sound, fallback: pendingFallbackSounds, couple: name),
-                 visitorRole)
+        // v0.25 prank (「放个屁」): no couple clip, no hearts, no happy sound — the prank clip is the meeting (its own
+        // bound sound plays as it starts); only a sound the reaction names itself is played here.
+        let prank = name == nil ? pendingPrank : nil
+        pendingPrank = nil
+        if prank == nil {
+            onSound?(SoundEvent.meetingKeys(reaction: pendingSounds, clipSound: clip?.sound, fallback: pendingFallbackSounds, couple: name),
+                     visitorRole)
+        } else if !pendingSounds.isEmpty {
+            onSound?(pendingSounds, visitorRole)
+        }
         pendingSounds = []
         pendingFallbackSounds = []
+        if let prank {
+            pendingVisitorClip = nil   // played now, as the meeting (not again after it)
+            playPrank(prank.reaction, local: prank.local, seed: prank.seed, host: host, visitor: visitor, completion: current { [weak self] in self?.stay() })
+            return
+        }
         let poolText = pendingCouples.isEmpty ? "built-in \(pendingMove.rawValue)" : "pool \(pendingCouples)"
         if let name, let cc = clip {
             Self.log("meeting: picked \(name) from \(poolText)")
@@ -460,6 +484,48 @@ final class VisitController {
             host?.playOnce(.happy)
             completion()
         }
+    }
+
+    /// Prank meeting (「放个屁」): the sender's pet (the visitor; our own pet for a message we sent while the visitor is
+    /// here) plays its prank clip, the other pet answers a beat later with its `host` clip, picked from the pool by the
+    /// message (`seed` = its ts) so every screen shows the same answer. A pet whose outfit has no such clip plays its
+    /// plain `react` (no outfit change). No hearts.
+    private func playPrank(_ r: Reaction, local: Bool, seed: Int64, host: PetWindow, visitor: PetWindow, completion: @escaping () -> Void) {
+        let hostRole = hostCharacter ?? visitorRole.partner
+        let (actor, target) = local ? (host, visitor) : (visitor, host)
+        let (actorRole, targetRole) = local ? (hostRole, visitorRole) : (visitorRole, hostRole)
+        let pools = r.prankClips(sender: actorRole, receiver: targetRole)
+        let act = Reaction.prankPick(pools.actor.filter(actor.hasNamed), seed: seed)
+        let answer = Reaction.prankPick(pools.target.filter(target.hasNamed), seed: seed)
+        Self.log("meeting: prank by \(actorRole.rawValue) (\(local ? "our own pet" : "the visitor")): \(act ?? "react (no prank clip in this outfit)"), "
+                 + "then \(targetRole.rawValue) answers with \(answer ?? "react (no clip in this outfit)")")
+        DispatchQueue.main.asyncAfter(deadline: .now() + Visits.prankReactionDelay, execute: current { [weak target] in
+            guard let target else { return }
+            if let answer, target.playNamed(answer) { return }
+            target.playOnce(.react)
+        })
+        // A prank clip that is cut short (a click on our own pet, an outfit change) drops its completion: the meeting
+        // still ends (the bubble shows) when the time is up.
+        var finished = false
+        let finish: () -> Void = {
+            guard !finished else { return }
+            finished = true
+            completion()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Visits.prankTimeout, execute: current { finish() })
+        // v0.25 gas puff: with the fart clip only (its bound sound, `GasPuff.emits`), as it starts — the moment 「噗～」
+        // plays — from behind the farting pet, drifting towards the other one. 噜妹's stomp has no gas.
+        var gas: (() -> Void)?
+        if let act, GasPuff.emits(boundSound: actor.namedSound(act)) {
+            gas = { [weak actor, weak target] in
+                guard let actor, let target else { return }
+                let right = target.frame.midX >= actor.frame.midX
+                Self.log("meeting: prank gas puff from \(actorRole.rawValue), towards the \(right ? "right" : "left")")
+                actor.showGas(towardRight: right)
+            }
+        }
+        if let act, playVisitorClip(act, on: actor, about: actorRole, alsoAtStart: gas, completion: finish) { return }
+        actor.playOnce(.react, completion: finish)
     }
 
     private func bothHappy(host: PetWindow, visitor: PetWindow, completion: @escaping () -> Void) {
@@ -796,9 +862,10 @@ final class VisitController {
                 Self.log("back home, told \"\(line)\"")
                 self.flushToastOverride()   // B15: the notice has no room for the partner's reply
             } else {
-                let toast = self.homeToastOverride ?? Visits.deliveredToast
+                let own = self.tripMessage.flatMap { self.returnToast?($0) }   // v0.25: the message's own toast, no hearts
+                let toast = self.homeToastOverride ?? own ?? Visits.deliveredToast
                 host.showToast(toast)
-                host.showHearts()
+                if toast != own { host.showHearts() }
                 self.homeSound(.goBack)
                 Self.log("back home, toast \"\(toast)\"")
             }

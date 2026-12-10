@@ -88,11 +88,25 @@ contextBridge.exposeInMainWorld("luluDesktop", {
   setLoungeBadge(n) {
     ipcRenderer.send("desktop:setLoungeBadge", Number(n) || 0);
   },
-  // 在不在群里：托盘 / 右键菜单在群里显示「打开客厅」，不在群里显示「群…」（去设置里建群 / 加入），和 Mac 一样
-  // 群的系统通知（@我 / 开黑集合，客厅窗口没开时）：主进程弹，点了打开客厅窗口
-  notifyGroup(note = {}) {
-    ipcRenderer.send("desktop:notifyGroup", { title: String(note.title ?? ""), body: String(note.body ?? "") });
+  // 系统通知（web/js/ui/notify.js）：主进程弹（windows/notify.js 校验字段），点正文 / 按钮交回这里
+  notify(note = {}) {
+    ipcRenderer.send("desktop:notify", note && typeof note === "object" ? {
+      title: String(note.title ?? ""), body: String(note.body ?? ""), silent: note.silent === true, sticky: note.sticky === true,
+      tag: typeof note.tag === "string" ? note.tag : null, route: String(note.route ?? ""), show: note.show !== false,
+      actions: Array.isArray(note.actions) ? note.actions.slice(0, 2).map((a) => ({ id: String(a?.id ?? ""), title: String(a?.title ?? "") })) : [],
+    } : {});
   },
+  closeNotification(tag) {
+    ipcRenderer.send("desktop:closeNotification", String(tag ?? ""));
+  },
+  onNotification(callback) {
+    const handler = (_event, payload) => {
+      try { callback({ action: String(payload?.action ?? "open"), route: String(payload?.route ?? "") }); } catch (err) { console.error("[desktop-notification]", err); }
+    };
+    ipcRenderer.on("desktop:notification", handler);
+    return () => ipcRenderer.removeListener("desktop:notification", handler);
+  },
+  // 在不在群里：托盘 / 右键菜单在群里显示「打开客厅」，不在群里显示「群…」（去设置里建群 / 加入），和 Mac 一样
   setInGroup(on) {
     ipcRenderer.send("desktop:setInGroup", !!on);
   },

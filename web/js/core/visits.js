@@ -19,6 +19,10 @@ export const COLLISION_LOSER_AWAY = 12;
 export const VISIT_GREETING = "来看看你～想你啦";
 export const OFFLINE_LINE = "TA 现在不在哦，等会儿再去找TA吧";
 export const DELIVERED_TOAST = "送到啦 ❤️";
+/** v0.25 prank meeting: the visited pet answers this long after the prank clip starts (Visits.prankReactionDelay). */
+export const PRANK_REACTION_DELAY_MS = 900;
+/** v0.25: a prank meeting ends by itself after this long even if its clip never reports the end (Visits.prankTimeout). */
+export const PRANK_TIMEOUT_MS = 9000;
 export const OFFLINE_QUEUED_LINE = "TA 不在，先放在 TA 那儿啦";
 export const NOT_PAIRED_LINE = "还没和 TA 配对哦～把配对码发给 TA，TA 填好就能串门啦";
 export const NOT_PAIRED_QUEUED_LINE = "还没和 TA 配对哦～消息先存着，TA 配好就能收到";

@@ -892,6 +892,12 @@ async function run(config) {
   // ---- notification buttons ----
   function handleAction({ action, data }) {
     if (!data) return;
+    // Windows: a click on TA's message opens 传话, like the tray's 「打开传话」 (the main process has already brought a
+    // hidden pet back; a reminder's bubble with its buttons is on the pet). In a browser the click just focused this tab.
+    if (action === "open") {
+      if (desktopBridge && data.kind === "message" && can.compose) showPanel("compose", { compact: true });
+      return;
+    }
     if (data.kind === "eyedrops") {
       const slot = typeof data.slot === "string" ? data.slot : eyedrops.showing();
       if (action === "done" && slot) eyedrops.markDone(slot);
