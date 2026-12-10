@@ -106,6 +106,7 @@ export function createPetMode({ world, panel, compose, selectTab, backdrop, scal
     doc.head.replaceChildren();
     doc.head.append(Object.assign(doc.createElement("meta"), { name: "viewport", content: "width=device-width, initial-scale=1" }));
     cssLink(doc, "css/app.css");
+    cssLink(doc, "css/lounge.css");   // the 客厅 tab and settings 「群」 (as index.html)
     doc.body.replaceChildren(panel, h("div#toasts.toasts", { "aria-live": "polite" }));
     doc.body.classList.add("panel-window");
     applyMode(mode, doc);

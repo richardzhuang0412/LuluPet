@@ -1,5 +1,7 @@
 // Checks relay/spec/e2e-vectors.json with CryptoKit (the Mac app's crypto), so the design is proven on both sides
 // before phase 2:  swift relay/spec/check_vectors.swift relay/spec/e2e-vectors.json
+// Groups (docs/group-protocol.md): swift relay/spec/check_vectors.swift relay/spec/group-vectors.json — that file
+// carries its own `routeInfo` / `keyInfo` / `aadPrefix` (pairs: the defaults below).
 import CryptoKit
 import Foundation
 
@@ -42,9 +44,12 @@ let salt = Data("lulupet-hosted-v1".utf8)
 func hkdf(_ info: String, _ n: Int) -> SymmetricKey {
     HKDF<SHA256>.deriveKey(inputKeyMaterial: secret, salt: salt, info: Data(info.utf8), outputByteCount: n)
 }
-let rid = hkdf("lulupet/route/v1", 20).withUnsafeBytes { base32lower(Array($0)) }
+let routeInfo = v["routeInfo"] as? String ?? "lulupet/route/v1"
+let keyInfo = v["keyInfo"] as? String ?? "lulupet/e2e/v1"
+let aadPrefix = v["aadPrefix"] as? String ?? "lulupet/e2e/v1"
+let rid = hkdf(routeInfo, 20).withUnsafeBytes { base32lower(Array($0)) }
 guard rid == v["routingId"] as! String else { fail("routingId \(rid)") }
-let key = hkdf("lulupet/e2e/v1", 32)
+let key = hkdf(keyInfo, 32)
 guard key.withUnsafeBytes({ hex($0) }) == v["keyHex"] as! String else { fail("key") }
 
 for case let c as [String: Any] in v["cases"] as! [Any] {
@@ -54,7 +59,7 @@ for case let c as [String: Any] in v["cases"] as! [Any] {
     let ct = unb64url(outer.removeValue(forKey: "c") as! String)
     let canon = canonical(outer)
     guard canon == c["aadOuter"] as! String else { fail("canonical \(path): \(canon)") }
-    let aad = Data("lulupet/e2e/v1\n\(rid)\n\(path)\n\(canon)".utf8)
+    let aad = Data("\(aadPrefix)\n\(rid)\n\(path)\n\(canon)".utf8)
     // decrypt what WebCrypto sealed
     let box = try! AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: n), ciphertext: ct.dropLast(16), tag: ct.suffix(16))
     let pt = try! AES.GCM.open(box, using: key, authenticating: aad)
@@ -65,7 +70,7 @@ for case let c as [String: Any] in v["cases"] as! [Any] {
     guard b64url(again.ciphertext + again.tag) == b64url(ct) else { fail("ciphertext \(path)") }
     guard hex(n) == c["nonceHex"] as! String else { fail("nonce \(path)") }
     // tampering: the same envelope at another path must not open
-    let wrong = Data("lulupet/e2e/v1\n\(rid)\n\(path)x\n\(canon)".utf8)
+    let wrong = Data("\(aadPrefix)\n\(rid)\n\(path)x\n\(canon)".utf8)
     if (try? AES.GCM.open(box, using: key, authenticating: wrong)) != nil { fail("moved envelope opened \(path)") }
     print("ok \(path)")
 }

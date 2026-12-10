@@ -173,12 +173,24 @@ public struct Sealer: Sendable, CustomStringConvertible, CustomReflectable {
     }
 
     public static let padBuckets = [128, 256, 512, 1024, 2048, 4096]
-    static let aadPrefix = "lulupet/e2e/v1"
+    /// AAD prefix of a pair (`/pairs/<id>/`); groups use `GroupKeys.aadPrefix` (docs/group-protocol.md §1).
+    public static let pairAADPrefix = "lulupet/e2e/v1"
 
-    public let keys: PairKeys
-    public var routingId: String { keys.routingId }
+    /// The room's routing id (a pair's or a group's), bound into every envelope's AAD.
+    public let routingId: String
+    /// First line of the AAD: which kind of room this sealer is for. A group envelope can never open as a pair's.
+    public let aadPrefix: String
+    let key: SymmetricKey
 
-    public init(keys: PairKeys) { self.keys = keys }
+    /// A hosted pair's sealer (unchanged wire format).
+    public init(keys: PairKeys) { self.init(routingId: keys.routingId, key: keys.key, aadPrefix: Self.pairAADPrefix) }
+
+    /// Any room: the routing id, key and AAD prefix of its kind (pairs: `pairAADPrefix`, groups: `GroupKeys`).
+    init(routingId: String, key: SymmetricKey, aadPrefix: String) {
+        self.routingId = routingId
+        self.key = key
+        self.aadPrefix = aadPrefix
+    }
 
     public var description: String { "Sealer(<redacted>)" }
     public var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
@@ -196,7 +208,7 @@ public struct Sealer: Sendable, CustomStringConvertible, CustomReflectable {
     }
 
     public func aad(path: String, outer: [String: OuterValue]) throws -> Data {
-        Data("\(Self.aadPrefix)\n\(routingId)\n\(path)\n\(try Self.canonical(outer))".utf8)
+        Data("\(aadPrefix)\n\(routingId)\n\(path)\n\(try Self.canonical(outer))".utf8)
     }
 
     /// Trailing ASCII spaces up to the next bucket (valid JSON whitespace); over 4096 bytes: unpadded.
@@ -207,7 +219,7 @@ public struct Sealer: Sendable, CustomStringConvertible, CustomReflectable {
 
     /// The envelope `{...outer, n, c}` for `plaintext` (JSON bytes) at `path` (relative to `/pairs/<id>/`).
     public func seal(path: String, outer: [String: OuterValue], plaintext: Data, nonce: AES.GCM.Nonce = AES.GCM.Nonce()) throws -> [String: Any] {
-        let box = try AES.GCM.seal(Self.padded(plaintext), using: keys.key, nonce: nonce, authenticating: try aad(path: path, outer: outer))
+        let box = try AES.GCM.seal(Self.padded(plaintext), using: key, nonce: nonce, authenticating: try aad(path: path, outer: outer))
         var env = outer.mapValues(\.json)
         env["n"] = Base64URL.encode(Data(nonce))
         env["c"] = Base64URL.encode(box.ciphertext + box.tag)
@@ -230,7 +242,7 @@ public struct Sealer: Sendable, CustomStringConvertible, CustomReflectable {
         do { aad = try self.aad(path: path, outer: outer) } catch { throw Failure.malformed }
         do {
             let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ct.dropLast(16), tag: ct.suffix(16))
-            return try AES.GCM.open(box, using: keys.key, authenticating: aad)
+            return try AES.GCM.open(box, using: key, authenticating: aad)
         } catch {
             throw Failure.auth
         }

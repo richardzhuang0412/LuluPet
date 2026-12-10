@@ -18,6 +18,26 @@ export const DEFAULT_LIMITS = Object.freeze({
   keepAliveMs: 25_000,               // SSE keep-alive (clients reconnect after 90 s of silence)
 });
 
+/**
+ * Groups (/groups/<id>/, docs/group-protocol.md §6): ≤ 8 members × a few devices, room positions at ≤ 2 Hz while a
+ * pet is dragged, heartbeats every 45 s. Override with `limits.groups` (createRelay).
+ */
+export const GROUP_LIMITS = Object.freeze({
+  requestsPerMin: 1800,
+  requestBurst: 600,
+  writesPerMin: 1200,       // 8 members dragging at 2 Hz at once = 960 / min
+  writeBurst: 400,
+  messagesPerMin: 120,
+  messageBurst: 60,
+  presencePerMinPerSlot: 240,   // presence/<slot> writes of one member (all devices): 2 Hz room + heartbeats + slack
+  presenceBurstPerSlot: 60,
+  maxStreams: 48,           // 8 members × 3 devices × 2 streams (messages + presence)
+  maxPairBytes: 20 * 1024 * 1024,
+  maxMessages: 40_000,
+  idleTtlMs: 180 * 86_400_000,
+  messageRetentionMs: 365 * 86_400_000,  // group messages older than a year are pruned (no read-cursor condition)
+});
+
 export class Buckets {
   constructor(now) {
     this.now = now;

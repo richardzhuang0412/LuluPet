@@ -23,6 +23,7 @@ import { createOutfits } from "./ui/outfits.js";
 import { createHistoryTab } from "./ui/history-tab.js";
 import { createToolsTab } from "./ui/tools-tab.js";
 import { createSettingsTab } from "./ui/settings-tab.js";
+import { createGroupFeature } from "./ui/lounge/group-feature.js";
 import { openMenu, closeMenu } from "./ui/menu.js";
 import { openSheet, openTodos, openChangelog, setupTodos, whatsNew, isStandalone, setSheetDoc, canInstall, onInstallable, promptInstall, installHow } from "./ui/sheets.js";
 import { createBackdrop } from "./ui/backdrop.js";
@@ -55,7 +56,7 @@ const view = {
   composeBtn: $("#compose-btn"),
   tabbar: $("#tabbar"),
 };
-const TABS = ["compose", "history", "tools", "settings"];
+const TABS = ["compose", "history", "lounge", "tools", "settings"];
 const HIDE_FOR = [{ label: "5 分钟", ms: 5 * 60_000 }, { label: "30 分钟", ms: 30 * 60_000 }, { label: "1 小时", ms: 60 * 60_000 }];
 const VISIT_COOLDOWN_MS = 10_000;
 const PRESENCE_CHECK_MS = 1500;   // PairChannel.refreshPartnerPresence(timeout: 1.5)
@@ -274,8 +275,21 @@ async function run(config) {
   const yieldNote = h("div.yield-note", { hidden: true }, "家里的 Mac 在线，TA 看到的是 Mac 上的状态");
   const history = createHistoryTab({ config, me, partnerName: taName });
   const tools = createToolsTab({ pomodoro, reminders, eyedrops, onSettingsChange: () => refreshUi() });
+  // ---- 群 / 客厅 (separate from the pair: own config, channel, lock and record) ----
+  const desktopBridge = window.luluDesktop?.isDesktop ? window.luluDesktop : null;
+  const group = createGroupFeature({
+    deviceId: deviceId(),
+    isQuiet: () => dnd.isOn() || pomodoro.focusing(),
+    // 开黑集合 opens the room by itself (Windows: the 客厅 window, without taking the keyboard focus)
+    openRoom: (o = {}) => (desktopBridge?.openLounge ? desktopBridge.openLounge({ focus: !o.gather }) : showPanel("lounge")),
+    onBadge: (n) => { view.tabbar.querySelector('[data-tab="lounge"]')?.classList.toggle("has-badge", n > 0); desktopBridge?.setLoungeBadge?.(n); },
+    openSettings: () => showPanel("settings"),
+    desktop: desktopBridge,
+    look: () => groupLook(),
+  });
+  const groupLook = () => ({ pose: dnd.isOn() ? "dnd" : pomodoro.focusing() ? "focus" : state.worldPose, dnd: dnd.status(), focus: pomodoro.focus() });
   const settings = createSettingsTab({
-    config, me,
+    config, me, groupSection: (rerender) => group.settingsSection(rerender),
     seatInfo: () => ({ character: myCharacter(), mode: myMode(), place: state.mine?.place }),
     editConnection: () => openSheet({ icon: "🔗", title: "连接", body: createSetup({ current: config, onSave: () => location.reload() }).el }),
     // 噜噜中转 data deleted: like the Mac (back to the welcome window), this tab leaves the pair. The channel stops
@@ -296,9 +310,11 @@ async function run(config) {
     intimate,
     modeSection: () => (isPhone() ? null : modeSection({ minimal: false })),
   });
+  const loungePane = h("div.pane-lounge-inner");
   const panes = {
     compose: h("div.pane-stack", compose.el, yieldNote, away.el, weather.el),
     history: history.el,
+    lounge: loungePane,
     tools: tools.el,
     settings: settings.el,
   };
@@ -320,6 +336,7 @@ async function run(config) {
     if (t === "history") history.open();
     if (t === "tools") tools.show(); else tools.hide();
     if (t === "settings") settings.show(); else settings.hide();
+    group.paneVisibility();
   }
   view.tabbar.addEventListener("click", (e) => { const b = e.target.closest("[role=tab]"); if (b) selectTab(b.dataset.tab); });
   view.tabbar.addEventListener("keydown", (e) => {
@@ -328,6 +345,9 @@ async function run(config) {
     selectTab(TABS[(i + TABS.length) % TABS.length]);
     view.tabbar.querySelector(`[data-tab="${tab}"]`).focus();
   });
+  group.mountPane(loungePane, () => tab === "lounge");
+  group.onChange(() => { settings.render(); desktopBridge?.setInGroup?.(!!group.config); });   // Windows: 「打开客厅」 or 「群…」 in the tray
+  group.start().catch(console.error);
   selectTab(tab);
 
   // ---- 桌宠模式 / where the panel shows ----
@@ -638,6 +658,7 @@ async function run(config) {
     channel.setLook?.({ outfit: outfits.yielding() ? undefined : outfits.current(), pose });
     channel.setDnd?.(dnd.status());
     channel.setFocus?.(pomodoro.focus());
+    group.setLook(groupLook());
   }
   setInterval(renderMood, 60_000);   // the 🍅 minutes under the pet
 

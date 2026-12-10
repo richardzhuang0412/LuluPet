@@ -1,0 +1,27 @@
+PUT http://127.0.0.1:8787/pairs/<rid>/messages/-OdQ7AbCdEfGhIjKlMz1.json
+  {"from":"lulu","inner":{"from":"lulu","kind":"text","text":"今晚吃火锅吗？🍲","ts":1765000000000,"v":1},"kind":"sealed","p":"m","ts":1765000000000,"v":2}
+PUT http://127.0.0.1:8787/pairs/<rid>/messages/-OdQ7AbCdEfGhIjKlMz3.json
+  {"from":"lulu","inner":{"from":"lulu","kind":"sticker","stickerId":"hug","ts":1765000000100,"v":1},"kind":"sealed","p":"m","ts":1765000000100,"v":2}
+PUT http://127.0.0.1:8787/pairs/<rid>/messages/-OdQ7AbCdEfGhIjKlMz4.json
+  {"from":"lulu","inner":{"from":"lulu","kind":"poke","ts":1765000000200,"v":1},"kind":"sealed","p":"m","ts":1765000000200,"v":2}
+PUT http://127.0.0.1:8787/pairs/<rid>/messages/-OdQ7AbCdEfGhIjKlMz6.json
+  {"from":"lulu","inner":{"from":"lulu","kind":"remind","remind":"water","ts":1765000000400,"v":1},"kind":"sealed","p":"r","ts":1765000000400,"v":2}
+PUT http://127.0.0.1:8787/pairs/<rid>/messages/-OdQ7AbCdEfGhIjKlMz7.json
+  {"from":"lulu","inner":{"ackOf":"-R","answer":"later","from":"lulu","kind":"remind","remind":"stand.later","ts":1765000000500,"v":1},"kind":"sealed","p":"a","ts":1765000000500,"v":2}
+PUT http://127.0.0.1:8787/pairs/<rid>/presence/lulu.json
+  {"device":"1E2D3C4B-5A69-4788-9900-AABBCCDDEEFF","inner":{"app":"0.23.0","character":"lulu","dnd":{"mood":"busy","until":0},"focus":{"phase":"focus","until":1765000100000},"mode":"couple","outfit":"classic","pose":"idle"},"lastSeen":"<now>","q":0}
+PUT http://127.0.0.1:8787/pairs/<rid>/presence/lulu.json
+  {"device":"D","inner":{"app":"0.23.0","character":"lulu","mode":"couple","outfit":"classic"},"lastSeen":0}
+GET http://127.0.0.1:8787/pairs/<rid>/read/lulu.json
+PUT http://127.0.0.1:8787/pairs/<rid>/read/lulu.json
+  {"at":"<now>","device":"D","ts":1765000000700}
+PUT http://127.0.0.1:8787/pairs/<rid>/devices/lulu/1E2D3C4B-5A69-4788-9900-AABBCCDDEEFF.json
+  {"activeAt":1765000000800,"at":"<now>","kind":"mac"}
+PUT http://127.0.0.1:8787/pairs/<rid>/tools/lulu/eyedrops/settings.json
+  {"inner":{"at":"<now>","device":"","enabled":false,"notify":false,"times":["08:00","20:00"]}}
+PUT http://127.0.0.1:8787/pairs/<rid>/tools/lulu/eyedrops/days/2026-12-08/0800.json
+  {"inner":{"device":"D","done":1765000000000}}
+GET http://127.0.0.1:8787/pairs/<rid>/messages.json?orderBy=%22ts%22&startAt=1765000000001 [text/event-stream]
+GET http://127.0.0.1:8787/pairs/<rid>/presence.json [text/event-stream]
+DELETE http://127.0.0.1:8787/pairs/<rid>.json
+stream events: keep-alive null | presence keep-alive null

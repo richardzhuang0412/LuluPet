@@ -49,6 +49,24 @@ let toastDoc = null;
 /** Toasts go to this document while the panel has its own window (null = the main page). */
 export function setToastDoc(doc) { toastDoc = doc; }
 
+/**
+ * Copies text. On Windows through the desktop bridge (the Electron pages have no clipboard permission); in a browser
+ * with the clipboard of the window the person is in: the panel's own window while it has one (桌宠模式) — the main
+ * page is not focused then and its clipboard refuses the write (Windows VM run 2: 「复制邀请」 said 「没复制上」
+ * every time).
+ */
+export async function copyText(text) {
+  // Windows (Electron): the page has no clipboard permission at all; the main process writes it.
+  const desktop = globalThis.luluDesktop;
+  if (typeof desktop?.copyText === "function") {
+    if (await desktop.copyText(String(text)) !== true) throw new Error("copy refused");
+    return;
+  }
+  const docs = [toastDoc, typeof document !== "undefined" ? document : null].filter(Boolean);
+  const doc = docs.find((d) => d.hasFocus?.()) ?? docs[0];
+  return (doc?.defaultView ?? globalThis).navigator.clipboard.writeText(text);
+}
+
 /** Short toast at the bottom of the main page (or the panel window). */
 export function toast(text, ms = 3500) {
   const host = $("#toasts", toastDoc || document) || $("#toasts");

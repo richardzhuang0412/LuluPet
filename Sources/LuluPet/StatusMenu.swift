@@ -57,6 +57,23 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let goVisitItem = NSMenuItem(title: "去找TA 🏃", action: #selector(goVisit), keyEquivalent: "")
     private let peekItem = NSMenuItem(title: "偷看 TA 👀", action: #selector(peek), keyEquivalent: "")
     private let composeItem = NSMenuItem(title: "传话…", action: #selector(compose), keyEquivalent: "")
+    /// groups P1: 「🏠 客厅」「🎮 开黑集合」 while in a group; 「群…」 always (create / join).
+    private let loungeItem = NSMenuItem(title: "🏠 客厅", action: #selector(lounge), keyEquivalent: "")
+    private let gatherItem = NSMenuItem(title: "🎮 开黑集合", action: #selector(gather), keyEquivalent: "")
+    private let groupSettingsItem = NSMenuItem(title: "群…", action: #selector(groupSettings), keyEquivalent: "")
+    var onLounge: (() -> Void)?
+    var onGather: (() -> Void)?
+    var onGroupSettings: (() -> Void)?
+
+    func setGroup(_ inGroup: Bool) {
+        loungeItem.isHidden = !inGroup
+        gatherItem.isHidden = !inGroup
+        groupSettingsItem.title = inGroup ? "群设置…" : "群…"
+    }
+
+    @objc private func lounge() { onLounge?() }
+    @objc private func gather() { onGather?() }
+    @objc private func groupSettings() { onGroupSettings?() }
     private let hideItem = NSMenuItem(title: "隐藏", action: nil, keyEquivalent: "")
     private let showItem = NSMenuItem(title: "显示", action: #selector(show), keyEquivalent: "")
     private var hideOptionItems: [HideOption: NSMenuItem] = [:]
@@ -141,6 +158,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         peekItem.target = self
         peekItem.isEnabled = false
         menu.addItem(peekItem)
+        for item in [loungeItem, gatherItem, groupSettingsItem] {   // groups P1
+            item.target = self
+            menu.addItem(item)
+        }
+        setGroup(false)
         menu.addItem(.separator())
         let hideMenu = NSMenu()
         hideMenu.autoenablesItems = false

@@ -15,7 +15,7 @@ const SHELL = "lulupet-shell-v2";
 const ASSETS = "lulupet-assets-v2";
 const PENDING = "lulupet-pending";
 const PENDING_URL = new URL("pending-action", self.registration.scope).href;
-const SHELL_FILES = ["./", "index.html", "css/app.css", "css/pip.css", "css/minimal.css", "js/app.js", "manifest.webmanifest",
+const SHELL_FILES = ["./", "index.html", "css/app.css", "css/pip.css", "css/minimal.css", "css/lounge.css", "js/app.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/favicon-32.png", "icons/bell-32.png", "icons/bell-192.png"];
 
 const scopePath = new URL(self.registration.scope).pathname;

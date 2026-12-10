@@ -17,13 +17,13 @@ export class FirebaseError extends Error {
   }
 }
 
-/** `<base>/pairs/<code>/<path>.json?<query>`; `query` must already be percent-encoded. */
-export function buildURL(databaseURL, pairCode, path, query) {
+/** `<base>/<root>/<code>/<path>.json?<query>`; `query` must already be percent-encoded. root: "pairs" | "groups". */
+export function buildURL(databaseURL, pairCode, path, query, root = "pairs") {
   let base = String(databaseURL ?? "").trim();
   while (base.endsWith("/")) base = base.slice(0, -1);
   if (!/^https?:\/\/[^/?#]+$/.test(base)) throw new FirebaseError("badURL");
   const segs = String(path).split("/").filter(Boolean).map(encodeURIComponent).join("/");
-  let s = `${base}/pairs/${encodeURIComponent(pairCode)}/${segs}.json`;
+  let s = `${base}/${root}/${encodeURIComponent(pairCode)}/${segs}.json`;
   if (query) s += "?" + query;
   return s;
 }
@@ -55,13 +55,14 @@ export function misconfigurationReason(err) {
  *   openEventSource(path, query)             → EventSource
  * Errors are FirebaseError.
  */
-export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventSource: ESImpl } = {}) {
+export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventSource: ESImpl, root = "pairs" } = {}) {
   const doFetch = fetchImpl ?? globalThis.fetch?.bind(globalThis);
   const ES = ESImpl ?? globalThis.EventSource;
-  const url = (path, query) => buildURL(databaseURL, pairCode, path, query);
+  const url = (path, query) => buildURL(databaseURL, pairCode, path, query, root);
 
-  async function request(method, path, { body, query, timeoutMs = PRESENCE_TIMEOUT_MS, keepalive = false } = {}) {
-    const u = path === null ? buildURL(databaseURL, pairCode, "", "").replace(/\/\.json$/, ".json") : url(path, query);
+  // `headers` (groups only): extra request headers, e.g. {"if-match": "null_etag"} for a conditional slot claim.
+  async function request(method, path, { body, query, timeoutMs = PRESENCE_TIMEOUT_MS, keepalive = false, headers } = {}) {
+    const u = path === null ? buildURL(databaseURL, pairCode, "", "", root).replace(/\/\.json$/, ".json") : url(path, query);
     const init = {
       method,
       cache: "no-store",
@@ -74,6 +75,7 @@ export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventS
       init.headers = { "Content-Type": "application/json" };
       init.body = JSON.stringify(body);
     }
+    if (headers) init.headers = { ...(init.headers ?? {}), ...headers };
     let res, text;
     try {
       res = await doFetch(u, init);

@@ -341,3 +341,17 @@
 - **Windows**：`windows/renderer/desktop-seat.js` 的身份规则不变：`device` 是明文外层字段，规则 1（presence 是 Mac 写的）照样成立；读设备表走 pair-db（中转上一般没有，结果就是「还不知道」→ 先照抄）。导出接口没变，`windows/overrides.json` 不用改。`desktop-early.js`：`--demo-code=R1-…` 时写托管配置，并把 `--demo-db` 当本地中转地址写进 `lulupet.devRelayURL`。
 - **版本提示**：选座位时一行红字、连上以后提示一次。
 - **删除数据之后**：这个标签页先停掉同步（不再心跳、关页面时也不写下线），再删掉 `lulupet.config`、回到连接页（要重新配对）——否则它会马上把自己的 presence 写回刚清空的房间。本机的聊天记录（IndexedDB）不动。
+
+## 24. 群（噜噜客厅）的线上格式（P0：协议 + 服务器；P1：Mac / 网页 / Windows 客户端）
+
+完整规格：[group-protocol.md](group-protocol.md)。全部是**新增**：新的顶层路径 `/groups/<路由 id>/`，配对的路径、规则、限额、格式一个字节不变；中转和 Firebase 上都是**同一种**线上格式，所有记录都用群钥匙端到端加密。
+
+- **冻结的东西**（改了就和已经建好的群对不上，要改只能出 `G2-` 并保留读老格式）：前缀 `G1`、字符表（同 `R1`）、salt `lulupet-hosted-v1`、info `lulupet/group-route/v1` / `lulupet/group-e2e/v1`、AAD 格式 `"lulupet/group-e2e/v1\n" + 路由 id + "\n" + 路径 + "\n" + canonical(外层)`、补齐桶、成员位 `m1`…`m8`（位 = 线上的成员 id，8 个位 = 人数上限）、认领键 `k`（16 个 `[a-z2-7]`）、各路径和外层字段（`members/<位>` = `{k, at, n, c}`；`presence/<位>` = `{lastSeen, device?, n, c, room?}`，`room` = `{n, c}`；`messages/<key>` = `{from: <位>, ts, kind: "sealed", v: 2, p, n, c}`；`read/<位>` 明文 `{ts, device?, at?}`；`meta/name` = `{at, n, c}`；`meta/closed` 明文 `{at}`）。向量：`relay/spec/group-vectors.json`（`relay/test/group-vectors.test.mjs`、`swift relay/spec/check_vectors.swift relay/spec/group-vectors.json` 都逐字节通过）。
+- **`to`（发给谁）在密文里**：服务器看不到一条群消息是发给谁的。
+- **认领位置**：`PUT members/<位>.json` + `if-match: null_etag`（Firebase REST 的条件写入），`412` = 被别人先拿了，换下一个位。外加规则：已有人的位只能用同一个 `k` 改。中转和 `tools/fake_firebase.py` 都实现了 ETag（`X-Firebase-ETag: true` → `ETag` 头；PUT / DELETE 的 `if-match`；PATCH / POST 带 `if-match` = 400）。老客户端从来不发这两个头，所以对它们没有任何变化。
+- **老版本**：`G1-` 码 30 位、含 `1` 和 `-`，老版本粘不进去；`R1` 解析器不认 `G1`，`G1` 解析器不认 `R1`。老中转对 `/groups/…` 回 404；没贴群规则的自建 Firebase 对 `/groups/…` 回「没有权限」（根默认锁着）——新客户端各自给提示，不会连到一半出错。
+- **自己的 Firebase**：群规则是 `firebase-setup.md` 里**另加**的一段 `groups`，`pairs` 那段不变；不贴就只是不能用群。
+- **中转**：每个群一个 Durable Object（名字 `g:<路由 id>`，和配对的对象永远分开）；Node 版里群的行存在 `g:<路由 id>` 下。群消息超过 **1 年**就清（不看已读游标），180 天没人写的群整个删除。限额是群自己的（48 条流、每分钟 120 条消息……），配对的限额不变。CORS 多允许了 `If-Match` / `X-Firebase-ETag` 请求头、多暴露了 `ETag`。
+- **`fake_firebase.py`**：`/groups/` 下面的流按 Firebase 的行为也推更深一层的改动和删除；别的路径的流和以前完全一样。监听队列从 5 调到 128（并发请求不再被重置）。
+- **客户端（P1 实施时遵守）**：群的配置**单独存**——Mac 新的 UserDefaults 键 `groupConfig`，网页 / Windows `localStorage["lulupet.group"]`——**不能**放进 `config` / `lulupet.config`（老版本保存配置时会丢掉不认识的键，降级再升级群就没了）。群消息不进 `Message`（它的 `from` 只认 `lulu` / `lumei`），用新的 `GroupMessage`，记录存单独的文件 / IndexedDB store，`history.jsonl` 不变。
+- **P1（Mac / 网页 / Windows 客户端）也固定下来的**（改了不同版本的人看到的客厅就不一样；都在 `relay/spec/group-room.json`，两边的测试都对着它）：8 种颜色的色值、表情 token 和气泡（`happy` 🎉 / `wave` 👋 / `react` 😆 / `quiet` 🤫 / `sleep` 💤）、没有位置时按位置号的默认站位、集合站位公式、门的位置 0.93、走路速度、离开电脑 = `activeAt` 超过 10 分钟。心跳内层多了 `activeAt`（这台设备最后一次键鼠输入，毫秒，加密），用来决定一个人的几台设备里谁写位置（[group-protocol.md §4b](group-protocol.md)）；没有 `activeAt` 的心跳按「不知道在不在用」处理（谁都可以接手），所以老 P1 预览版不会卡住。Windows 在群里的设备 id 是 `win-…`（配对里还是 `web-…`）。

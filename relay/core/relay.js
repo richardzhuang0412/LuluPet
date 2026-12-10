@@ -5,7 +5,7 @@
 //   const relay = createRelay({ store, mode: "hosted" | "compat" });
 //   const res = await relay.fetch(request, { ip });
 //
-// Supported (paths are /pairs/{id}/<path>.json):
+// Supported (paths are /pairs/{id}/<path>.json and /groups/{id}/<path>.json — docs/group-protocol.md):
 //   GET     subtree or null; on `messages`: orderBy="ts" & startAt / endAt (numbers, inclusive) & limitToFirst /
 //           limitToLast; anywhere: shallow=true
 //   GET + Accept: text/event-stream   SSE: `put` {path:"/", data:<snapshot>}, then `put` / `patch` per change below
@@ -13,21 +13,53 @@
 //   PUT     store, echo the body (null = delete)          PATCH  merge children, echo the body
 //   POST    on `messages` only: server push key → {"name": key}
 //   DELETE  a node; on the pair itself (/pairs/{id}.json) = 「删除我们的数据」: everything of the pair
-// Not supported (never used by the clients): ETag / if-match, print=, writes to `messages/<key>/<field>`, writes
-// to a whole section, query parameters outside `messages`.
+//   ETag    GET with `X-Firebase-ETag: true` → `ETag` header; PUT / DELETE with `if-match: <etag>` (or
+//           `null_etag` = "only if nothing is there") → 412 with the current value and its ETag when it does not match
+// Not supported (never used by the clients): print=, writes to `messages/<key>/<field>`, writes to a whole section,
+// query parameters outside `messages`.
+//
+// Pairs and groups share the store: a group's rows live under the store key "g:<id>" (a pair's under "<id>"), so
+// the two spaces can never see each other's data even with the same id.
 
 import { SqlStore } from "./sqlstore.js";
-import { DEFAULT_LIMITS, Buckets } from "./limits.js";
+import { DEFAULT_LIMITS, GROUP_LIMITS, Buckets } from "./limits.js";
 import {
   HOSTED_ID, PAIR_CODE, SEAT_SECTIONS, SIZE, RuleError, checkPath, validateMessage, validateNode, byteLength,
 } from "./rules.js";
+import { GROUP_NODE_SECTIONS, checkGroupPath, validateGroupMessage, validateGroupNode, checkGroupWrite } from "./group-rules.js";
 
-export { SqlStore, DEFAULT_LIMITS, HOSTED_ID, PAIR_CODE };
+export { SqlStore, DEFAULT_LIMITS, GROUP_LIMITS, HOSTED_ID, PAIR_CODE };
+
+/** Store key prefix of groups. */
+export const GROUP_KEY_PREFIX = "g:";
+const isGroupKey = (rid) => rid.startsWith(GROUP_KEY_PREFIX);
+
+/** ETag of a stored value (not secret, not cryptographic: it only has to change when the value changes). */
+export function etagOf(value) {
+  const s = JSON.stringify(value ?? null);
+  let a = 0x811c9dc5, b = 0x01000193 ^ s.length;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0;
+    b ^= b >>> 15;
+  }
+  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
+}
+const etagMatches = (ifMatch, value) => (ifMatch === "null_etag" ? value === null : ifMatch === etagOf(value));
+
+class PreconditionFailed extends RuleError {
+  constructor(value) {
+    super(412, "Precondition Failed");
+    this.value = value;
+  }
+}
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, PUT, PATCH, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, If-Match, X-Firebase-ETag",
+  "Access-Control-Expose-Headers": "ETag",
   "Access-Control-Max-Age": "600",
 };
 
@@ -139,7 +171,9 @@ export class Relay {
     this.store = store;
     this.mode = mode;
     this.idPattern = idPattern ?? (mode === "hosted" ? HOSTED_ID : PAIR_CODE);
-    this.limits = { ...DEFAULT_LIMITS, ...limits };
+    const { groups: groupLimits = {}, ...pairLimits } = limits;
+    this.limits = { ...DEFAULT_LIMITS, ...pairLimits };
+    this.groupLimits = { ...this.limits, ...GROUP_LIMITS, ...groupLimits };
     this.now = now;
     this.buckets = new Buckets(now);
     this.streams = new Map();   // rid → Set<sink>
@@ -147,6 +181,22 @@ export class Relay {
     this.onWrite = onWrite ?? (() => {});
     this.reject = reject;
     this.stats = { requests: 0, status: {}, streamsOpened: 0, messagesWritten: 0, bytesIn: 0 };
+  }
+
+  /** Rules and limits of a store key's space (pair or group). */
+  space(rid) {
+    if (isGroupKey(rid)) {
+      return {
+        group: true, limits: this.groupLimits, sections: GROUP_NODE_SECTIONS, checkPath: checkGroupPath,
+        validateMessage: (v, now) => validateGroupMessage(v, { now }),
+        validateNode: (section, seat, v) => validateGroupNode(section, seat, v),
+      };
+    }
+    return {
+      group: false, limits: this.limits, sections: SEAT_SECTIONS, checkPath,
+      validateMessage: (v, now) => validateMessage(v, { mode: this.mode, now }),
+      validateNode: (section, _seat, v) => validateNode(section, v, { mode: this.mode }),
+    };
   }
 
   /** Counters only: no ids, no paths, no content (DESIGN §4.5). */
@@ -175,19 +225,25 @@ export class Relay {
     const { rid, segs } = parsed;
     if (this.reject) return err(401, "Permission denied");
 
-    const lim = this.limits;
+    const sp = this.space(rid);
+    const lim = sp.limits;
     if (!this.buckets.take(`r:${rid}`, lim.requestsPerMin, lim.requestBurst)) return err(429, "Too many requests");
     try {
-      const info = checkPath(segs);
+      const info = sp.checkPath(segs);
       const q = parseQuery(url.searchParams);
       const queryOnMessages = info.section === "messages" && info.key === null;
       if (q.ordered && !queryOnMessages) throw new RuleError(400, "Index not defined");
       if (method === "GET" || method === "HEAD") {
         if ((request.headers.get("accept") ?? "").includes("text/event-stream")) return this.openSSE(rid, segs, info, q);
         if (info.section === null && !q.shallow) throw new RuleError(403, "Permission denied (read the pair root)");
-        return json(200, this.read(rid, segs, info, q));
+        const value = this.read(rid, segs, info, q);
+        const wantTag = request.headers.get("x-firebase-etag") === "true" && !q.ordered && !q.shallow;
+        return json(200, value, wantTag ? { ETag: etagOf(value) } : {});
       }
       if (!["PUT", "PATCH", "POST", "DELETE"].includes(method)) return err(405, "Method not allowed");
+      const ifMatch = request.headers.get("if-match");
+      if (ifMatch !== null && !(method === "PUT" || method === "DELETE")) throw new RuleError(400, "if-match is supported on PUT and DELETE only");
+      if (ifMatch !== null && info.section === null) throw new RuleError(400, "if-match on the root");
       if (!this.buckets.take(`w:${rid}`, lim.writesPerMin, lim.writeBurst)) return err(429, "Too many requests");
       let body = null;
       if (method !== "DELETE") {
@@ -199,14 +255,18 @@ export class Relay {
         this.stats.bytesIn += text.length;
         try { body = text === "" ? null : JSON.parse(text); } catch { return err(400, "Invalid data; couldn't parse JSON object."); }
       }
-      return this.write(rid, segs, info, method, body, ip);
+      return this.write(rid, segs, info, method, body, ip, ifMatch);
     } catch (e) {
+      if (e instanceof PreconditionFailed) return json(412, e.value, { ETag: etagOf(e.value) });
       if (e instanceof RuleError) return err(e.status, e.message);
       throw e;
     }
   }
 
-  /** "/pairs/<id>/a/b.json" → {rid, segs: ["a","b"]}; null when it is not a pair path we serve. */
+  /**
+   * "/pairs/<id>/a/b.json" → {rid: "<id>", segs: ["a","b"]}; "/groups/<id>/…" → {rid: "g:<id>", …} (group ids are
+   * always hosted routing ids, in both modes); null when it is not a path we serve.
+   */
   parsePath(pathname) {
     if (!pathname.endsWith(".json")) return null;
     let parts;
@@ -215,7 +275,9 @@ export class Relay {
     } catch {
       return null;
     }
-    if (parts[0] !== "pairs" || parts.length < 2 || !this.idPattern.test(parts[1])) return null;
+    if (parts.length < 2) return null;
+    if (parts[0] === "groups" && HOSTED_ID.test(parts[1])) return { rid: GROUP_KEY_PREFIX + parts[1], segs: parts.slice(2) };
+    if (parts[0] !== "pairs" || !this.idPattern.test(parts[1])) return null;
     return { rid: parts[1], segs: parts.slice(2) };
   }
 
@@ -223,7 +285,7 @@ export class Relay {
 
   /** Value at `segs` below the pair (query applied on `messages`), or null. */
   readPath(rid, segs, q = null) {
-    const info = checkPath(segs);
+    const info = this.space(rid).checkPath(segs);
     return this.read(rid, segs, info, q ?? { ordered: false, shallow: false });
   }
 
@@ -232,7 +294,7 @@ export class Relay {
     if (info.section === null) {
       v = {};
       if (this.store.messageCount(rid) > 0) v.messages = true;
-      for (const s of SEAT_SECTIONS) if (this.store.nodes(rid, s).length) v[s] = true;
+      for (const s of this.space(rid).sections) if (this.store.nodes(rid, s).length) v[s] = true;
       return Object.keys(v).length ? v : null;
     }
     if (info.section === "messages") {
@@ -253,8 +315,10 @@ export class Relay {
 
   // ---- writes ----
 
-  write(rid, segs, info, method, body, ip) {
-    const lim = this.limits;
+  write(rid, segs, info, method, body, ip, ifMatch = null) {
+    const sp = this.space(rid);
+    const lim = sp.limits;
+    const node = (name) => this.store.node(rid, name);
     const now = this.now();
     const changes = [];   // {segs, kind: "put"|"patch", value}
     let result = body;
@@ -272,9 +336,19 @@ export class Relay {
       return err(429, "Too many new pairs from this address");
     }
 
+    if (sp.group && info.section === "presence" && info.seat !== null
+      && !this.buckets.take(`p:${rid}:${info.seat}`, lim.presencePerMinPerSlot, lim.presenceBurstPerSlot)) {
+      return err(429, "Too many presence writes");
+    }
+
     this.store.tx(() => {
+      if (ifMatch !== null) {
+        const current = this.read(rid, segs, info, { ordered: false, shallow: false });
+        if (!etagMatches(ifMatch, current)) throw new PreconditionFailed(current);
+      }
       let delta = 0;
       if (info.section === "messages") {
+        if (sp.group) checkGroupWrite({ node, section: "messages", seat: null, old: null, next: null });
         const writes = [];   // [key, value|null]
         if (info.key === null) {
           if (method === "POST") {
@@ -285,11 +359,11 @@ export class Relay {
           } else if (method === "PATCH") {
             if (!isObj(body)) throw new RuleError(400, "Invalid data; couldn't parse JSON object.");
             for (const [k, v] of Object.entries(body)) {
-              checkPath(["messages", k]);
+              sp.checkPath(["messages", k]);
               writes.push([k, prune(v)]);
             }
             changes.push({ segs: ["messages"], kind: "patch", value: Object.fromEntries(writes) });
-          } else if (method === "PUT" && this.mode === "compat") {
+          } else if (method === "PUT" && this.mode === "compat" && !sp.group) {
             // Firebase allows replacing the whole list (each child still validated); no client does it, test
             // seeding does. The hosted relay refuses it: one bad request would wipe a pair.
             const next = prune(body) ?? {};
@@ -312,7 +386,7 @@ export class Relay {
         }
         const added = writes.filter(([, v]) => v !== null).length;
         if (added && !this.buckets.take(`m:${rid}`, lim.messagesPerMin, lim.messageBurst)) throw new RuleError(429, "Too many messages");
-        for (const [, v] of writes) if (v !== null) validateMessage(v, { mode: this.mode, now });
+        for (const [, v] of writes) if (v !== null) sp.validateMessage(v, now);
         const fresh = writes.filter(([k, v]) => v !== null && this.store.message(rid, k) === null).length;
         if (fresh && this.store.messageCount(rid) + fresh > lim.maxMessages) throw new RuleError(413, "Pair storage full (messages)");
         for (const [k, v] of writes) delta += this.store.setMessage(rid, k, v);
@@ -327,7 +401,7 @@ export class Relay {
           next = old;
           for (const [k, v] of Object.entries(body)) {
             const sub = k.split("/").filter(Boolean);
-            checkPath([info.section, info.seat, ...info.rest, ...sub]);
+            sp.checkPath([info.section, info.seat, ...info.rest, ...sub]);
             next = setIn(next, [...info.rest, ...sub], prune(v));
           }
           changes.push({ segs, kind: "patch", value: body });
@@ -336,11 +410,12 @@ export class Relay {
           next = setIn(old, info.rest, v);
           changes.push({ segs, kind: "put", value: v });
         }
-        validateNode(info.section, next, { mode: this.mode });
+        sp.validateNode(info.section, info.seat, next);
+        if (sp.group) checkGroupWrite({ node, section: info.section, seat: info.seat, old, next });
         delta += this.store.setNode(rid, name, next);
       }
       const pair = this.store.pair(rid);
-      if (delta > 0 && (pair?.bytes ?? 0) + delta > lim.maxPairBytes) throw new RuleError(413, "Pair storage full");
+      if (delta > 0 && (pair?.bytes ?? 0) + delta > lim.maxPairBytes) throw new RuleError(413, sp.group ? "Group storage full" : "Pair storage full");
       if (pair !== null || delta > 0) this.store.touch(rid, now, delta);
     });
 
@@ -364,14 +439,28 @@ export class Relay {
    * rule as the 存储 page's cloud clean-up, upgrade-compat §22). Returns counts.
    */
   housekeep(now = this.now(), rids = null) {
-    const lim = this.limits;
-    let pairs = 0, messages = 0;
-    for (const rid of this.store.idlePairs(now - lim.idleTtlMs)) {
+    let pairs = 0, groups = 0, messages = 0;
+    const idleBefore = Math.max(now - this.limits.idleTtlMs, now - this.groupLimits.idleTtlMs);
+    for (const rid of this.store.idlePairs(idleBefore)) {
       if (rids && !rids.includes(rid)) continue;
+      const last = this.store.pair(rid)?.lastWrite ?? 0;
+      if (last >= now - this.space(rid).limits.idleTtlMs) continue;
       this.deletePair(rid);
-      pairs++;
+      if (isGroupKey(rid)) groups++;
+      else pairs++;
     }
     for (const rid of rids ?? this.store.allPairs()) {
+      if (isGroupKey(rid)) {
+        // Groups: everything older than the retention goes. With up to 8 readers (and members who left or never
+        // come back) an "everyone has read it" condition would keep messages forever.
+        this.store.tx(() => {
+          const { keys, freed } = this.store.pruneMessages(rid, now - this.groupLimits.messageRetentionMs);
+          if (keys.length) this.store.touch(rid, this.store.pair(rid)?.lastWrite ?? now, -freed);
+          messages += keys.length;
+        });
+        continue;
+      }
+      const lim = this.limits;
       const a = this.store.node(rid, "read/lulu")?.ts;
       const b = this.store.node(rid, "read/lumei")?.ts;
       if (typeof a !== "number" || typeof b !== "number") continue;
@@ -382,7 +471,7 @@ export class Relay {
         messages += keys.length;
       });
     }
-    return { pairs, messages };
+    return { pairs, groups, messages };
   }
 
   // ---- streams ----
@@ -404,7 +493,7 @@ export class Relay {
   prepareStream(rid, segs, info, q) {
     if (info.section === null) throw new RuleError(403, "Permission denied (stream the pair root)");
     if (q.shallow || q.first !== null || q.last !== null) throw new RuleError(400, "Streams take orderBy / startAt / endAt only");
-    if (this.streamCount(rid) >= this.limits.maxStreams) throw new RuleError(429, "Too many streams");
+    if (this.streamCount(rid) >= this.space(rid).limits.maxStreams) throw new RuleError(429, "Too many streams");
     this.stats.streamsOpened++;
     return { segs, q: q.ordered ? q : null, snapshot: this.read(rid, segs, info, q) };
   }
@@ -418,9 +507,10 @@ export class Relay {
     const parsed = this.parsePath(url.pathname);
     if (!parsed) return { error: err(404, "Not found") };
     if (this.reject) return { error: err(401, "Permission denied") };
-    if (!this.buckets.take(`r:${parsed.rid}`, this.limits.requestsPerMin, this.limits.requestBurst)) return { error: err(429, "Too many requests") };
+    const sp = this.space(parsed.rid);
+    if (!this.buckets.take(`r:${parsed.rid}`, sp.limits.requestsPerMin, sp.limits.requestBurst)) return { error: err(429, "Too many requests") };
     try {
-      const info = checkPath(parsed.segs);
+      const info = sp.checkPath(parsed.segs);
       const q = parseQuery(url.searchParams);
       if (q.ordered && !(info.section === "messages" && info.key === null)) throw new RuleError(400, "Index not defined");
       return { rid: parsed.rid, ...this.prepareStream(parsed.rid, parsed.segs, info, q) };

@@ -14,7 +14,7 @@
     "test:clients": "cd .. && LULU_BACKEND=relay node --disable-warning=ExperimentalWarning --test web/tests/net.channel.test.mjs web/tests/net.firebase.test.mjs web/tests/net.v2.test.mjs web/tests/windows-overrides.test.mjs",
     "test:worker": "node --test worker/test/*.test.mjs",
     "vectors": "node scripts/make-vectors.mjs",
-    "check:swift": "swift spec/check_vectors.swift spec/e2e-vectors.json"
+    "check:swift": "swift spec/check_vectors.swift spec/e2e-vectors.json && swift spec/check_vectors.swift spec/group-vectors.json"
   },
   "devDependencies": {
     "wrangler": "4.172.1"

@@ -1,0 +1,4 @@
+/* 噜噜客厅窗口（Windows）：普通的带边框窗口，背景就是客厅的墙色，卡片铺满窗口。 */
+html, body.lg-window { margin: 0; height: 100%; background: #fbf4ea; }
+body.lg-window { overflow: auto; }
+.lg-window-wait { padding: 14px 16px; color: #8a7a6a; font: 13px/1.5 "Microsoft YaHei", "PingFang SC", sans-serif; }

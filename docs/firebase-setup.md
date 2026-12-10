@@ -72,6 +72,80 @@
 > 消息字段**只能新增，不能改名或删除**；也不要在规则里加"禁止未知字段"之类的校验，
 > 否则新老版本混用时消息会写不进去。详见 [upgrade-compat.md](upgrade-compat.md)。
 
+### （可选）想用「群 / 噜噜客厅」时的规则
+
+群（2–8 个人的公共客厅）也可以放在自己的 Firebase 上。用之前把上面那段规则**整段换成**下面这段（`pairs` 部分一字不差，只是多了 `groups`），再点一次 **发布**。只用两人配对的话不用换。
+
+```json
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "pairs": {
+      "$code": {
+        ".read": "$code.matches(/^[A-HJ-NP-Z2-9]{24}$/)",
+        ".write": "$code.matches(/^[A-HJ-NP-Z2-9]{24}$/)",
+        "messages": {
+          ".indexOn": ["ts"],
+          "$id": {
+            ".validate": "newData.hasChildren(['from','kind','ts']) && newData.child('ts').isNumber() && newData.child('ts').val() <= now + 86400000 && (!newData.child('text').exists() || (newData.child('text').isString() && newData.child('text').val().length <= 500)) && (!newData.child('stickerId').exists() || (newData.child('stickerId').isString() && newData.child('stickerId').val().length <= 64)) && (!newData.child('outfit').exists() || (newData.child('outfit').isString() && newData.child('outfit').val().length <= 64)) && (!newData.child('remind').exists() || (newData.child('remind').isString() && newData.child('remind').val().length <= 64)) && (!newData.child('answer').exists() || (newData.child('answer').isString() && newData.child('answer').val().length <= 64))"
+          }
+        }
+      }
+    },
+    "groups": {
+      "$gid": {
+        ".read": "$gid.matches(/^[a-z2-7]{32}$/)",
+        ".write": "$gid.matches(/^[a-z2-7]{32}$/) && (!data.child('meta').child('closed').exists() || !newData.exists())",
+        "meta": {
+          "name": {
+            ".validate": "newData.hasChildren(['at','n','c']) && newData.child('at').isNumber() && newData.child('n').isString() && newData.child('c').isString() && newData.child('c').val().length <= 1024"
+          },
+          "closed": {
+            ".validate": "newData.hasChildren(['at']) && newData.child('at').isNumber()"
+          },
+          "$other": { ".validate": false }
+        },
+        "members": {
+          "$slot": {
+            ".validate": "$slot.matches(/^m[1-8]$/) && newData.hasChildren(['k','at','n','c']) && newData.child('k').isString() && newData.child('k').val().matches(/^[a-z2-7]{16}$/) && (!data.exists() || data.child('k').val() === newData.child('k').val()) && newData.child('at').isNumber() && newData.child('n').isString() && newData.child('c').isString() && newData.child('c').val().length <= 4096"
+          }
+        },
+        "presence": {
+          "$slot": {
+            ".validate": "$slot.matches(/^m[1-8]$/) && root.child('groups').child($gid).child('members').child($slot).exists() && newData.hasChildren(['lastSeen','n','c']) && newData.child('lastSeen').isNumber() && newData.child('c').isString() && newData.child('c').val().length <= 4096",
+            "room": {
+              ".validate": "newData.hasChildren(['n','c']) && newData.child('c').isString() && newData.child('c').val().length <= 1024"
+            }
+          }
+        },
+        "read": {
+          "$slot": {
+            ".validate": "$slot.matches(/^m[1-8]$/) && root.child('groups').child($gid).child('members').child($slot).exists() && newData.hasChildren(['ts']) && newData.child('ts').isNumber()"
+          }
+        },
+        "messages": {
+          ".indexOn": ["ts"],
+          "$id": {
+            ".validate": "newData.hasChildren(['from','ts','kind','n','c']) && newData.child('from').isString() && newData.child('from').val().matches(/^m[1-8]$/) && newData.child('kind').val() === 'sealed' && newData.child('ts').isNumber() && newData.child('ts').val() <= now + 86400000 && newData.child('c').isString() && newData.child('c').val().length <= 8192"
+          }
+        },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}
+```
+
+多出来的 `groups` 的意思：
+
+- 群放在 `groups/<路由 id>` 下（32 位小写字母和数字，由群码算出来，**不是**群码本身）；
+- 群里所有内容（昵称、群名、消息、在线状态、客厅里的位置）都是在设备上加密以后才写进来的，数据库里只有密文；
+- 每个成员占一个位置 `m1`…`m8`，所以一个群最多 8 个人；一个位置有人以后，别人不能把它抢过去（`k` 不同就拒绝）；
+- 群换码以后（`meta/closed`），老群只能读、或者整个删掉。
+
+> **给以后改代码的人**：格式见 [group-protocol.md](group-protocol.md)。`pairs` 部分永远不要因为群而改。
+
 ## 第 4 部分：复制数据库网址
 
 1. 点 **数据（Data）** 标签。

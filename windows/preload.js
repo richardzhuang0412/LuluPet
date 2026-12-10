@@ -80,4 +80,24 @@ contextBridge.exposeInMainWorld("luluDesktop", {
   openFirebaseGuide() {
     ipcRenderer.send("desktop:openFirebaseGuide");
   },
+
+  // 噜噜客厅（群）：打开带边框的客厅窗口（focus:false = 集合时自动弹出，不抢焦点）；托盘上的未读数
+  openLounge(opts = {}) {
+    ipcRenderer.send("desktop:openLounge", { focus: !(opts && opts.focus === false) });
+  },
+  setLoungeBadge(n) {
+    ipcRenderer.send("desktop:setLoungeBadge", Number(n) || 0);
+  },
+  // 在不在群里：托盘 / 右键菜单在群里显示「打开客厅」，不在群里显示「群…」（去设置里建群 / 加入），和 Mac 一样
+  setInGroup(on) {
+    ipcRenderer.send("desktop:setInGroup", !!on);
+  },
+  // 前面是不是全屏程序（游戏 / 全屏视频 / 演示）：集合时客厅就不弹，只亮托盘
+  isFullscreen() {
+    return ipcRenderer.invoke("desktop:isFullscreen");
+  },
+  // 复制到系统剪贴板（主进程写；网页的 navigator.clipboard 在桌面版里没有权限）→ true / false
+  copyText(text) {
+    return ipcRenderer.invoke("desktop:copyText", String(text ?? ""));
+  },
 });

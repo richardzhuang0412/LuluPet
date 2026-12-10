@@ -22,13 +22,14 @@ public final class FirebaseClient: Sendable {
     public let sealer: Sealer?
     /// Hosted relay: envelopes that did not open (tampered, another pair's, a plaintext child, junk), dropped.
     public let droppedEnvelopes = DropCounter()
-    private let session: URLSession
+    /// The transport (`/pairs/<code>/…`): URLs, requests, SSE. Shared with groups (`GroupClient`).
+    public let room: SealedRoom
 
     public init(databaseURL: String, pairCode: String, session: URLSession = .shared, sealer: Sealer? = nil) {
         self.databaseURL = databaseURL
         self.pairCode = pairCode
-        self.session = session
         self.sealer = sealer
+        room = SealedRoom(databaseURL: databaseURL, section: SealedRoom.pairs, id: pairCode, sealer: sealer, session: session)
     }
 
     /// The client for a config: its own Firebase (self-hosted), or the hosted relay (`HostedRelay.url`: `--relay-url`,
@@ -47,21 +48,12 @@ public final class FirebaseClient: Sendable {
 
     /// `<normalized databaseURL>/pairs/<code>/<path>.json?<query>`. `query` must already be percent-encoded.
     public static func url(databaseURL: String, pairCode: String, path: String, query: String? = nil) throws -> URL {
-        var base = databaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        while base.hasSuffix("/") { base.removeLast() }
-        let code = pairCode.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pairCode
-        var s = "\(base)/pairs/\(code)/\(path).json"
-        if let query, !query.isEmpty { s += "?" + query }
-        guard base.hasPrefix("https://") || base.hasPrefix("http://"),
-              let url = URL(string: s), url.host != nil else { throw FirebaseError.badURL }
-        return url
+        try SealedRoom.url(databaseURL: databaseURL, section: SealedRoom.pairs, id: pairCode, path: path, query: query)
     }
 
     /// Hosted relay: the pair's whole node, `<relay>/pairs/<routing id>.json` (「删除我们的数据」).
     public static func pairURL(databaseURL: String, pairCode: String) throws -> URL {
-        let u = try url(databaseURL: databaseURL, pairCode: pairCode, path: "x")
-        guard let root = URL(string: String(u.absoluteString.dropLast("/x.json".count)) + ".json") else { throw FirebaseError.badURL }
-        return root
+        try SealedRoom.rootURL(databaseURL: databaseURL, section: SealedRoom.pairs, id: pairCode)
     }
 
     /// Streaming URL for messages newer than `ts`: `orderBy="ts"&startAt=<ts+1>` (numbers are unquoted).
@@ -405,29 +397,7 @@ public final class FirebaseClient: Sendable {
     }
 
     private func eventStream(open: (@Sendable (SSEEvent) -> SSEEvent)?, url makeURL: @escaping @Sendable () throws -> URL) -> AsyncThrowingStream<SSEEvent, Error> {
-        let session = session
-        return AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    var req = URLRequest(url: try makeURL())
-                    req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    req.timeoutInterval = 120
-                    let (bytes, response) = try await session.bytes(for: req)
-                    try Self.checkStatus(response)
-                    var parser = SSEParser()
-                    var splitter = SSELineSplitter()   // prelaunch-A: `bytes.lines` would also split on U+2028 / U+2029 / U+0085
-                    for try await byte in bytes {
-                        guard let line = splitter.feed(byte), let ev = parser.feed(line: line) else { continue }
-                        if FirebaseDecode.isAuthRevoked(ev) { throw FirebaseError.cancelled }
-                        continuation.yield(open?(ev) ?? ev)
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
+        room.eventStream(open: open, url: makeURL)
     }
 
     // MARK: Helpers
@@ -438,16 +408,7 @@ public final class FirebaseClient: Sendable {
     /// prelaunch-A: a message write that hangs is abandoned and retried (the PUT is idempotent).
     static let sendTimeout: TimeInterval = 20
 
-    private func data(for req: URLRequest) async throws -> Data {
-        let (body, response) = try await session.data(for: req)
-        try Self.checkStatus(response)
-        return body
-    }
-
-    private static func checkStatus(_ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse else { return }
-        guard (200..<300).contains(http.statusCode) else { throw FirebaseError.http(http.statusCode) }
-    }
+    private func data(for req: URLRequest) async throws -> Data { try await room.data(for: req) }
 }
 
 /// Hosted relay: how many envelopes were dropped because they did not open (thread-safe; logged without content).

@@ -317,7 +317,8 @@
           const val = codeInput.value.trim();
           if (!val) return;
           try {
-            await navigator.clipboard.writeText(val);
+            // 桌面版的网页没有剪贴板权限：走主进程（preload copyText）
+            if (!(await window.luluDesktop?.copyText?.(val))) throw new Error("copy refused");
             copyBtn.textContent = "已复制 ✓";
             setTimeout(() => { copyBtn.textContent = "📋 复制配对码"; }, 1800);
           } catch {}

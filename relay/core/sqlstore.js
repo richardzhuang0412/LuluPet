@@ -52,8 +52,9 @@ export class SqlStore {
     return this.db.all("SELECT rid FROM pairs LIMIT ?", limit).map((r) => r.rid);
   }
   totals() {
-    const r = this.db.all("SELECT COUNT(*) AS pairs, COALESCE(SUM(bytes), 0) AS bytes FROM pairs")[0];
-    return { pairs: Number(r.pairs), bytes: Number(r.bytes) };
+    // `pairs` counts every room; `groups` the group rooms among them (store keys "g:<id>", relay.js).
+    const r = this.db.all("SELECT COUNT(*) AS pairs, COALESCE(SUM(bytes), 0) AS bytes, COALESCE(SUM(rid LIKE 'g:%'), 0) AS groups FROM pairs")[0];
+    return { pairs: Number(r.pairs), groups: Number(r.groups), bytes: Number(r.bytes) };
   }
 
   // ---- section/seat nodes ----

@@ -72,8 +72,8 @@ export function unb64url(s) {
   return Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
 }
 
-const hkdfParams = (info) => ({ name: "HKDF", hash: "SHA-256", salt: enc.encode(SALT), info: enc.encode(info) });
-const ikm = (secret) => subtle().importKey("raw", enc.encode(secret), "HKDF", false, ["deriveBits", "deriveKey"]);
+export const hkdfParams = (info) => ({ name: "HKDF", hash: "SHA-256", salt: enc.encode(SALT), info: enc.encode(info) });
+export const ikm = (secret) => subtle().importKey("raw", enc.encode(secret), "HKDF", false, ["deriveBits", "deriveKey"]);
 
 /** Raw HKDF output (routing id; tests compare the key bytes with the vectors through this). */
 export async function hkdfBytes(secret, info, length) {
@@ -100,7 +100,7 @@ export function canonical(outer) {
   }
   return "{" + keys.map((k) => `${JSON.stringify(k)}:${JSON.stringify(outer[k])}`).join(",") + "}";
 }
-export const aadFor = (routingId, path, outer) => enc.encode(`${AAD_PREFIX}\n${routingId}\n${path}\n${canonical(outer)}`);
+export const aadFor = (routingId, path, outer, prefix = AAD_PREFIX) => enc.encode(`${prefix}\n${routingId}\n${path}\n${canonical(outer)}`);
 
 /** Plaintext sizes are padded with ASCII spaces (valid trailing JSON whitespace) up to the next bucket. */
 export const PAD_BUCKETS = Object.freeze([128, 256, 512, 1024, 2048, 4096]);
@@ -114,22 +114,25 @@ export function padded(json) {
 
 const randomNonce = () => globalThis.crypto.getRandomValues(new Uint8Array(12));
 
-/** Seals `inner` (any JSON) at `path` ("messages/<key>", "presence/lulu", "tools/lulu/eyedrops/settings"). */
-export async function seal({ key, routingId }, path, outer, inner, nonce = randomNonce()) {
-  const ct = await subtle().encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadFor(routingId, path, outer), tagLength: 128 },
+/**
+ * Seals `inner` (any JSON) at `path` ("messages/<key>", "presence/lulu", "tools/lulu/eyedrops/settings"). `aad` =
+ * the AAD prefix: absent for pairs; groups (core/group.js) pass "lulupet/group-e2e/v1".
+ */
+export async function seal({ key, routingId, aad }, path, outer, inner, nonce = randomNonce()) {
+  const ct = await subtle().encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadFor(routingId, path, outer, aad), tagLength: 128 },
     key, padded(JSON.stringify(inner)));
   return { ...outer, n: b64url(nonce), c: b64url(new Uint8Array(ct)) };
 }
 
 /** Opens an envelope; throws on any tampering (moved to another path / pair, outer field changed, bytes changed). */
-export async function open({ key, routingId }, path, envelope) {
+export async function open({ key, routingId, aad }, path, envelope) {
   if (!envelope || typeof envelope !== "object" || typeof envelope.n !== "string" || typeof envelope.c !== "string") {
     throw new Error("not an envelope");
   }
   const { n, c, ...outer } = envelope;
   const iv = unb64url(n);
   if (iv.length !== 12) throw new Error("bad nonce");
-  const pt = await subtle().decrypt({ name: "AES-GCM", iv, additionalData: aadFor(routingId, path, outer), tagLength: 128 },
+  const pt = await subtle().decrypt({ name: "AES-GCM", iv, additionalData: aadFor(routingId, path, outer, aad), tagLength: 128 },
     key, unb64url(c));
   const inner = JSON.parse(dec.decode(pt));
   if (path.startsWith("messages/") && (inner?.from !== outer.from || inner?.ts !== outer.ts)) throw new Error("outer/inner mismatch");

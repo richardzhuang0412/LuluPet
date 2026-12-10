@@ -378,6 +378,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var config: AppConfig?
     private var channel: PairChannel?
+    /// groups P1: 噜噜客厅 (its own channel, window and record; never touches the pair).
+    private lazy var groups: GroupController = GroupController(env: .init(
+        store: store, profile: options.profile, sprites: sprites, stickers: stickers,
+        appVersion: { AppVersionSource.current },
+        dnd: { [weak self] in self.flatMap { $0.dnd.status(now: $0.wallClock) } },
+        focus: { [weak self] in self?.toolsStore.pomodoro.focusStatus },
+        fullscreen: { [weak self] in self?.fullscreenWatcher.isFullscreen ?? false },
+        idleSeconds: { PersonalToolsController.idleSeconds() },
+        menuChanged: { [weak self] in self.map { $0.statusMenu?.setGroup($0.groups.inGroup) } }))
     private var statusMenu: StatusMenu!
     private var pet: PetWindow?
     private var petCharacter: Role?
@@ -460,12 +469,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Presence: sign off when the Mac sleeps, report back at once when it wakes.
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.channel?.signOffBlocking() }
+            MainActor.assumeIsolated { self?.channel?.signOffBlocking(); self?.groups.sleep() }
         }
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.checkDNDExpiry(reason: "wake")
                 self?.channel?.resumeAfterSignOff()   // v0.17: the sleep sign-off ended the presence loop; restart it
+                self?.groups.wake()
                 self?.refreshLocation(userInitiated: false, minGap: 300)   // v0.14.1: the Mac may have moved (no-op unless 「使用我现在的位置」 is on)
                 self?.refreshWeather(force: false)   // v0.12: overdue after sleep → fetch now (no-op when nothing needs weather)
             }
@@ -494,6 +504,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.noteActivity("menu")
         }
         statusMenu.onCompose = { [weak self] in self?.composeShortcut() }
+        statusMenu.onLounge = { [weak self] in self?.groups.openLounge() }   // groups P1: 🏠 客厅
+        statusMenu.onGather = { [weak self] in self?.groups.gather() }
+        statusMenu.onGroupSettings = { [weak self] in self.map { GroupSettingsWindow.show(model: $0.groups.settings) } }
         statusMenu.onHide = { [weak self] option in self?.hidePet(option) }
         statusMenu.onShow = { [weak self] in self?.showPetAgain(reason: "menu") }
         statusMenu.setOutfitChangeEnabled(false)
@@ -506,6 +519,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         visits.setPetScale(CGFloat(petScale))
         refreshScaleMenu()
         NSLog("[lulu] pet scale: %.2f (%@)", petScale, options.scale != nil ? "--scale" : "saved or default")
+        groups.start()   // groups P1: 噜噜客厅 (independent of the pair)
+        statusMenu.setGroup(groups.inGroup)
 
         if let limit = options.visitorMaxStay { visits.visitorMaxStay = limit; NSLog("[lulu] visitor max stay: %.0f s (--visitor-max-stay)", limit) }
         bubble.onDismiss = { [weak self] item in
@@ -848,6 +863,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Tell the partner right away that we're gone (otherwise it takes up to 75 s to notice).
         if !usingDummyConfig { channel?.signOffBlocking() }
         channel?.stop()
+        groups.signOff()
         PetNeighbors.unregister()
     }
 
@@ -2851,6 +2867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                              openLocationSettings: { [weak self] in self?.openLocationSettings() }),   // v0.12 / v0.14.1
             stickers: StickerSettingsAccess(model: stickerPrefs, choices: ComposeWindow.choices(stickers, policy: contentPolicy)),   // v0.15.2
             storage: makeStorageAccess(),
+            group: groups.settings,
             deleteHostedData: (config ?? store.load())?.isHosted == true && config?.effectiveMode != .solo
                 ? { [weak self] in self?.deleteHostedData() } : nil)
         let w = SettingsWindow(initial: config ?? store.load(), defaultRole: options.role ?? .lulu, warning: warning, prefs: prefs)

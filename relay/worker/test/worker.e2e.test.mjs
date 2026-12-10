@@ -108,3 +108,29 @@ test("worker (hosted): a sealed message through Worker → Durable Object → SS
   assert.equal(await (await fetch(`${base}/messages.json`)).json(), null);
   es.close();
 });
+
+test("worker (hosted): a group in its own Durable Object — slot claims, presence stream with room position, isolation, delete", { skip }, async () => {
+  const { deriveGroup, generateGroupSecret, claimSlot, newClaimKey, sealMember, sealRoom, sealPresence, openGroup } = await import("../../spec/group-e2e.mjs");
+  const g = await deriveGroup(generateGroupSecret());
+  const base = `${hostedURL}/groups/${g.routingId}`;
+  const rec = (k) => (slot) => sealMember(g, slot, { k, at: Date.now(), nick: "w" });
+  const slots = await Promise.all([1, 2, 3].map(() => claimSlot(fetch, base, rec(newClaimKey()))));
+  assert.deepEqual(slots.sort(), ["m1", "m2", "m3"], "conditional claims inside the object");
+  const got = [];
+  const ES = makeEventSource();
+  const es = new ES(`${base}/presence.json`);
+  es.addEventListener("put", (e) => got.push(JSON.parse(e.data)));
+  es.addEventListener("patch", (e) => got.push(JSON.parse(e.data)));
+  await waitFor(() => got.length === 1, { timeout: 10_000, what: "snapshot" });
+  await fetch(`${base}/presence/m2.json`, { method: "PATCH", body: JSON.stringify(await sealPresence(g, "m2", { lastSeen: Date.now() })) });
+  const pos = { x: 0.5, facing: "r", action: "walk", at: Date.now(), dur: 2000 };
+  await fetch(`${base}/presence/m2/room.json`, { method: "PUT", body: JSON.stringify(await sealRoom(g, "m2", pos)) });
+  await waitFor(() => got.length === 3, { timeout: 10_000, what: "heartbeat + room position" });
+  assert.equal(got[2].path, "/m2/room");
+  assert.deepEqual(await openGroup(g, "presence/m2/room", got[2].data), pos);
+  assert.equal(await (await fetch(`${hostedURL}/pairs/${g.routingId}/presence.json`)).json(), null, "the pair with the same id is another object");
+  assert.equal((await fetch(`${base}/members/m9.json`, { method: "PUT", body: "{}" })).status, 403);
+  assert.equal((await fetch(`${base}.json`, { method: "DELETE" })).status, 200);
+  assert.equal(await (await fetch(`${base}/members.json`)).json(), null);
+  es.close();
+});

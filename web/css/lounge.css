@@ -1,0 +1,117 @@
+/* 噜噜客厅 (js/ui/lounge/view.js): the room card of design/group-mode/mock.html — a framed room with its own
+   background (warm wall, floor, door), never a transparent overlay. Used by the panel tab, the Document PiP window
+   and the Windows 客厅 window. */
+.lounge { container-type: inline-size; --lg-floor: #e9d8c3; --lg-wall: #fbf4ea; --lg-ink: #3b2f25; --lg-muted: #8a7a6a; color: var(--lg-ink);
+  font: 14px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.lounge * { box-sizing: border-box; }
+.lg-card { background: var(--lg-wall); border-radius: 16px; box-shadow: 0 6px 22px #0002; overflow: hidden; position: relative; border: 1px solid #0001; }
+/* a window of its own (Windows 客厅 window, PiP): the card is exactly the window, the record scrolls inside it */
+.lounge.standalone { height: 100vh; display: flex; flex-direction: column; }
+.lounge.standalone > * { flex: none; }
+.lounge.standalone > .lg-card { flex: 1 1 0; min-height: 0; border-radius: 0; box-shadow: none; border: 0; display: flex; flex-direction: column; }
+.lounge.standalone .lg-card > * { flex: none; }
+.lounge.standalone .lg-card > .lg-log { flex: 1 1 0; min-height: 48px; max-height: none; }
+/* sticker pictures (assets.js thumbEl: a sprite-sheet span): the app's .thumb rule, for windows that only load lounge.css */
+.lounge .thumb { display: inline-block; background-repeat: no-repeat; border-radius: 8px; max-width: 100%; vertical-align: middle; }
+.lg-bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: #fff8; border-bottom: 1px solid #0001; }
+.lg-name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.lg-who { white-space: nowrap; flex: none; }
+.lg-bar .lg-btn { flex: none; white-space: nowrap; }
+.lg-bar .lg-btn.primary { padding: 5px 10px; }
+.lg-sizes { display: inline-flex; flex: none; }
+.lg-sizes .lg-btn { padding: 3px 6px; font-size: 12px; }
+@container (max-width: 400px) { .lg-who { display: none; } }
+.lg-who, .lg-muted { color: var(--lg-muted); font-size: 12px; }
+.lg-sp { flex: 1; }
+.lg-btn { border: 0; border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 13px; cursor: pointer; background: #fff;
+  box-shadow: 0 1px 3px #0002; color: var(--lg-ink); }
+.lg-btn.primary { background: #ff9f43; color: #fff; }
+.lg-btn.ghost { background: transparent; box-shadow: none; color: var(--lg-muted); padding: 5px 7px; }
+.lg-btn:active { transform: translateY(1px); }
+.lg-sizes .lg-btn[aria-pressed="true"] { background: var(--lg-ink); color: #fff; }
+.lg-btn:focus-visible, .lg-capsule:focus-visible, .lg-emotes button:focus-visible { outline: 2px solid #3d8bfd; outline-offset: 2px; }
+
+.lg-stage { position: relative; height: 210px; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;
+  background: linear-gradient(var(--lg-wall) 0 72%, var(--lg-floor) 72% 100%); }
+.lounge[data-size="S"] .lg-stage { height: 150px; }
+.lounge[data-size="L"] .lg-stage { height: 262px; }
+.lg-stage::after { content: ""; position: absolute; left: 0; right: 0; top: 72%; height: 2px; background: #d8c3aa; }
+.lg-door { position: absolute; right: 10px; top: 10px; width: 54px; bottom: 28%; border-radius: 8px 8px 0 0; background: #caa47f;
+  box-shadow: inset 0 0 0 4px #b58b63; }
+.lg-door::after { content: ""; position: absolute; left: 8px; top: 48%; width: 6px; height: 6px; border-radius: 50%; background: #f6d36b; }
+.lg-plate { position: absolute; left: 10px; right: 76px; top: 8px; font-size: 11px; color: var(--lg-muted); background: #fff9;
+  border-radius: 8px; padding: 3px 7px; line-height: 1.5; width: max-content; max-width: calc(100% - 96px); }
+.lg-plate div { display: inline-block; margin-right: 9px; }
+.lg-plate i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; background: #9aa0a6; }
+
+.lg-pet { position: absolute; transform: translateX(-50%); text-align: center; cursor: default; transition: opacity .5s;
+  -webkit-tap-highlight-color: transparent; }
+.lg-pet.mine { cursor: grab; }
+.lg-pet.mine:active { cursor: grabbing; }
+.lg-sprite { display: block; margin: 0 auto; pointer-events: none; }
+.lg-tag { display: inline-block; margin-top: 1px; padding: 1px 8px; border-radius: 999px; color: #fff; font-size: 11px; white-space: nowrap;
+  box-shadow: 0 1px 2px #0002; background: #9aa0a6; }
+.lg-state { position: absolute; top: -4px; right: -8px; font-size: 15px; }
+.lg-bubble { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -4px); background: #fff; border-radius: 12px;
+  padding: 5px 10px; font-size: 13px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 2px 8px #0002; animation: lg-pop .25s ease-out; z-index: 50; }
+.lg-bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -6px; border: 6px solid transparent;
+  border-top-color: #fff; border-bottom: 0; }
+.lg-bubble.big { font-size: 26px; padding: 2px 8px; }
+.lg-bubble[hidden] { display: none; }
+@keyframes lg-pop { from { transform: translate(-50%, 6px) scale(.6); opacity: 0; } }
+
+.lg-banner { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; padding: 7px 10px; background: #fff3d6;
+  border-bottom: 1px solid #f1d9a6; font-size: 13px; }
+/* the three answers stay one group on one line (「这次不了」 never breaks inside its button); the text before them
+   gives way first */
+.lg-banner .lg-head { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.lg-banner .lg-timer { white-space: nowrap; flex: none; }
+/* who answered what: takes the room that is left on the first line (cut with …), never pushes the answers down */
+.lg-banner .lg-muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
+.lg-answers { display: inline-flex; gap: 6px; flex: none; margin-left: auto; }.lg-answers .lg-btn { white-space: nowrap; padding: 4px 10px; font-size: 12.5px; }
+.lg-banner[hidden] { display: none; }
+.lg-timer { font-variant-numeric: tabular-nums; font-weight: 600; }
+.lg-emotes { display: flex; gap: 4px; padding: 6px 10px; background: #fff; border-top: 1px solid #0001; flex-wrap: wrap; }
+.lg-emotes[hidden], .lg-stickers[hidden] { display: none; }
+.lg-emotes button { font-size: 22px; border: 0; background: #f6efe6; border-radius: 10px; padding: 2px 8px; cursor: pointer; }
+.lg-row { display: flex; gap: 6px; padding: 7px 10px; align-items: center; flex-wrap: wrap; background: #fff8; border-top: 1px solid #0001; }
+.lg-tolabel { font-size: 12px; color: var(--lg-muted); }
+.lg-to { border: 1px solid #0002; border-radius: 999px; padding: 4px 8px; font: inherit; font-size: 12px; background: #fff; color: var(--lg-ink); }
+.lg-say { flex: 1; min-width: 120px; border: 1px solid #0002; border-radius: 999px; padding: 6px 12px; font: inherit; background: #fff; color: var(--lg-ink); }
+.lg-stickers { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 4px; padding: 6px 10px; max-height: 150px;
+  overflow: auto; background: #fff; border-top: 1px solid #0001; }
+.lg-sticker { border: 0; background: #f6efe6; border-radius: 10px; padding: 3px; cursor: pointer; display: flex; justify-content: center; }
+.lg-log { max-height: 120px; overflow: auto; padding: 6px 12px 10px; font-size: 12.5px; background: #fffdf9; border-top: 1px solid #0001; }
+.lg-log div { margin: 2px 0; overflow-wrap: anywhere; }
+.lg-log .sys { color: var(--lg-muted); }
+.lg-log .to-me { background: #fff3d6; border-radius: 6px; padding: 0 4px; }
+.lg-capsule { display: inline-flex; align-items: center; gap: 4px; background: #fff; border: 0; border-radius: 999px; padding: 8px 14px;
+  box-shadow: 0 4px 14px #0002; cursor: pointer; font: inherit; color: var(--lg-ink); }
+.lg-capsule[hidden] { display: none; }
+.lg-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ff5d5d; margin-left: 4px; }
+.lg-notice { margin: 0 0 8px; padding: 8px 12px; border-radius: 10px; background: #fff3d6; color: #6b4e16; font-size: 13px; }
+.lg-notice[hidden] { display: none; }
+.lg-empty { padding: 18px 12px; text-align: center; color: var(--lg-muted); }
+.lg-empty .lg-btn { margin-top: 10px; }
+.lg-popped { padding: 18px 12px; text-align: center; color: var(--lg-muted); }
+
+/* the panel tab bar: a dot on 客厅 while group lines came in with the room closed */
+.tabbar [role="tab"].has-badge::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #ff5d5d; margin-left: 2px; }
+.lg-members { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
+.lg-mdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.lg-swatches { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+.lg-swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #0002; cursor: pointer; padding: 0; }
+.lg-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--lg-ink, #3b2f25); }
+.lg-profile { display: flex; flex-direction: column; gap: 4px; }
+.code-masked { font-size: 11.5px; letter-spacing: .02em; }
+
+/* the PiP window: the card fills it */
+body.lg-pip { margin: 0; background: var(--lg-wall, #fbf4ea); }
+@media (prefers-reduced-motion: reduce) { .lg-bubble { animation: none; } }
+
+/* settings 「群」 inputs */
+.set-input { border: 1px solid var(--line-2, #0002); border-radius: 10px; padding: 6px 9px; background: var(--card-2, #fff); font: inherit; font-size: 13px; color: inherit; width: 100%; max-width: 260px; }
+textarea.set-input { max-width: none; resize: vertical; }
+.set-input:focus { outline: none; border-color: var(--accent, #e88a4a); }
+.set-input[hidden] { display: none; }

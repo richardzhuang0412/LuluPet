@@ -139,6 +139,8 @@ final class StubProtocol: URLProtocol {
     struct Reply { var status: Int; var body: String; var contentType = "application/json" }
     nonisolated(unsafe) static var replies: [String: Reply] = [:]      // key: "METHOD path"
     nonisolated(unsafe) static var requests: [(method: String, url: URL, body: Data?, accept: String?)] = []
+    /// `If-Match` of each request in `requests` (groups P1: conditional slot claims), nil when absent.
+    nonisolated(unsafe) static var ifMatch: [String?] = []
     static let lock = NSLock()
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -155,6 +157,7 @@ final class StubProtocol: URLProtocol {
         let url = request.url!
         Self.lock.lock()
         Self.requests.append((method, url, body, request.value(forHTTPHeaderField: "Accept")))
+        Self.ifMatch.append(request.value(forHTTPHeaderField: "If-Match"))
         let accept = request.value(forHTTPHeaderField: "Accept")
         // "<METHOD> <path> sse" answers only streaming requests; plain "<METHOD> <path>" answers both.
         let sseReply = accept == "text/event-stream" ? Self.replies["\(method) \(url.path) sse"] : nil
@@ -4149,8 +4152,11 @@ do {
 
 runWebVectors()   // web/tests/vectors/wire.json (WebVectors.swift)
 runHostedCoreTests()   // 噜噜中转 crypto layer (HostedTests.swift)
+runGroupCoreTests()   // 噜噜客厅: group crypto vs relay/spec/group-vectors.json, room rules (GroupTests.swift)
 await runHostedSyncTests()   // 噜噜中转 in LuluSync (HostedSyncTests.swift)
 await runSelfHostedWireRegression()   // own-Firebase wire output unchanged (SelfHostedWire.swift)
+await runHostedWireRegression()   // hosted pair: what is sealed where, unchanged (HostedWire.swift)
+await runGroupSyncTests()   // 噜噜客厅 in LuluSync (GroupSyncTests.swift)
 try? FileManager.default.removeItem(at: tmp)
 // UserDefaults suites leave their plist behind even after removePersistentDomain; delete test ones.
 let prefsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")

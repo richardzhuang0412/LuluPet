@@ -1,7 +1,7 @@
 // 设置 tab (SettingsWindow 通用 / 小工具 / 表情 as sections of one page, spec §3.3): 连接 · 我 · 显示 · 声音 · 表情 ·
 // 通知和活跃检测 · 离线素材 · 待设置 / 更新日志 · 版本. Rendered when shown (cheap; it's text and a few controls).
 
-import { h, setChildren, toast, nameOf } from "./dom.js";
+import { h, setChildren, toast, nameOf, copyText } from "./dom.js";
 import { stickerRules, hostedCode } from "./deps.js";
 import { deleteRelayData } from "./setup.js";
 import { seatRowText } from "../core/seat.js";   // Windows swaps seat.js: no Mac on the seat → just 「噜噜座」
@@ -23,7 +23,7 @@ export function segmented(label, options, value, onPick) {
 }
 
 export function createSettingsTab({ config, me, seatInfo, editConnection, leaveRelay = () => {}, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, onPrefs, downloadAll, intimate,
-  backdrop, layout, canChooseLayout, setLayout, canChooseBackdrop = () => false, modeSection = () => null, minimal = false }) {
+  backdrop, layout, canChooseLayout, setLayout, canChooseBackdrop = () => false, modeSection = () => null, minimal = false, groupSection = () => null }) {
   const el = h("div.settings");
   let visible = false;
   let showAllStickers = false;
@@ -37,7 +37,7 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
       const secret = hostedCode.parse(config.pairCode);
       const shown = hostedCode.format(secret);
       const copy = async () => {
-        try { await navigator.clipboard.writeText(shown); toast("配对码复制好啦"); } catch { toast("没复制上，稍后再试"); }
+        try { await copyText(shown); toast("配对码复制好啦"); } catch { toast("没复制上，稍后再试"); }
       };
       return section("连接",
         row("服务器", "噜噜中转（加密）"),
@@ -178,14 +178,31 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
       h("div.set-version", version()));
   }
 
+  // Background refreshes (heartbeats, presence, group events) rebuild the whole tab; while the person is typing in one
+  // of its fields that would throw the caret out (and anything a field does not keep), so they wait until focus leaves
+  // the tab. Clicks inside the tab re-render at once (`renderNow`, what the sections get).
+  const typing = () => {
+    const a = el.ownerDocument.activeElement;
+    return !!a && el.contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && !/^(button|checkbox|radio|file|color|range|submit)$/.test(a.type)));
+  };
+  let pending = false;
+  el.addEventListener("focusout", (e) => {
+    if (pending && !(e.relatedTarget && el.contains(e.relatedTarget))) { pending = false; renderNow(); }
+  });
   function render() {
+    if (visible && typing()) { pending = true; return; }
+    renderNow();
+  }
+
+  function renderNow() {
     if (!visible) return;
+    pending = false;
     const y = el.scrollTop;
     // 极简模式: no pet, so no size / window / character sounds / sticker pictures / sprite downloads.
-    if (minimal) setChildren(el, modeSection(), perms(), pushSection(render), connection(), meSection(), more());
-    else setChildren(el, connection(), meSection(), modeSection(), windowSection(), display(), sound(), stickers(), perms(), pushSection(render), offline(), more());
+    if (minimal) setChildren(el, modeSection(), perms(), pushSection(renderNow), connection(), meSection(), more());
+    else setChildren(el, connection(), groupSection(renderNow), meSection(), modeSection(), windowSection(), display(), sound(), stickers(), perms(), pushSection(renderNow), offline(), more());
     el.scrollTop = y;
   }
 
-  return { el, show() { visible = true; render(); }, hide() { visible = false; }, render };
+  return { el, show() { visible = true; renderNow(); }, hide() { visible = false; }, render };
 }

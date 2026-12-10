@@ -176,9 +176,9 @@ test("housekeeping: idle pairs are deleted; old messages pruned only once both s
   await call("PUT", P(live, "messages/b"), fakeSealed("lumei", t0 - 4 * day));
   await call("PUT", P(live, "messages/c"), fakeSealed("lulu", t0 - day));
   await call("PUT", P(live, "read/lumei"), { ts: t0 - 4 * day });
-  assert.deepEqual(relay.housekeep(clock.t), { pairs: 0, messages: 0 }, "only one seat's cursor: nothing pruned");
+  assert.deepEqual(relay.housekeep(clock.t), { pairs: 0, groups: 0, messages: 0 }, "only one seat's cursor: nothing pruned");
   await call("PUT", P(live, "read/lulu"), { ts: t0 - day });
-  assert.deepEqual(relay.housekeep(clock.t), { pairs: 0, messages: 2 }, "a and b: old and read by both");
+  assert.deepEqual(relay.housekeep(clock.t), { pairs: 0, groups: 0, messages: 2 }, "a and b: old and read by both");
   assert.deepEqual(Object.keys(await (await call("GET", P(live, "messages"))).json()), ["c"]);
   clock.t += 11 * day;
   await call("PUT", P(live, "presence/lulu"), { lastSeen: clock.t });

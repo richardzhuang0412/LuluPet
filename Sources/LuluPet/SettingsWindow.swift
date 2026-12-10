@@ -51,6 +51,8 @@ final class SettingsWindow: NSWindow {
         var stickers: StickerSettingsAccess? = nil
         /// Cloud storage usage & local/cloud cache cleanup page; nil hides the page.
         var storage: StorageAccess? = nil
+        /// groups P1: the 「群」 page (噜噜客厅).
+        var group: GroupSettingsModel? = nil
         /// 噜噜中转: 「删除我们在中转上的数据…」 (asks first, then deletes and goes back to the welcome window); nil = the
         /// saved config is not on the relay (no button).
         var deleteHostedData: (() -> Void)? = nil
@@ -103,6 +105,7 @@ final class SettingsWindow: NSWindow {
             tools: prefs.tools.map { ToolsPrefsModel($0) },
             stickers: prefs.stickers,
             storage: prefs.storage,
+            group: prefs.group,
             applyMode: prefs.applyMode,
             confirmSeatMove: prefs.confirmSeatMove,
             city: prefs.city,
@@ -162,6 +165,8 @@ private struct SettingsView: View {
     let stickers: StickerSettingsAccess?
     /// Storage & cache cleanup page; nil = no such page.
     let storage: SettingsWindow.StorageAccess?
+    /// groups P1: 「群」 page; nil = no such page.
+    let group: GroupSettingsModel?
     /// v0.11: mode / character picker changed.
     let applyMode: (AppConfig) -> Void
     /// v0.11 couple: changing 我的角色 moves the seat; false = cancelled.
@@ -177,7 +182,7 @@ private struct SettingsView: View {
     @State private var revertingCharacter = false
     @State private var page: Page = SettingsWindow.demoStickersPage ? .stickers : SettingsWindow.demoToolsPage ? .tools : SettingsWindow.demoStoragePage ? .storage : .general
 
-    private enum Page { case general, tools, stickers, storage }
+    private enum Page { case general, tools, stickers, storage, group }
 
     private static let accent = Color(red: 0.91, green: 0.54, blue: 0.29)
 
@@ -186,12 +191,13 @@ private struct SettingsView: View {
     private var petName: String { draft.character.displayName }
 
     var body: some View {
-        if tools != nil || stickers != nil || storage != nil {
+        if tools != nil || stickers != nil || storage != nil || group != nil {
             VStack(alignment: .leading, spacing: 12) {
                 Picker("", selection: $page) {
                     Text("通用").tag(Page.general)
                     if tools != nil { Text("小工具").tag(Page.tools) }
                     if stickers != nil { Text("表情").tag(Page.stickers) }
+                    if group != nil { Text("群").tag(Page.group) }
                     if storage != nil { Text("存储").tag(Page.storage) }
                 }
                 .pickerStyle(.segmented)
@@ -202,6 +208,8 @@ private struct SettingsView: View {
                     ToolsPage(model: tools)
                 } else if page == .stickers, let stickers {
                     StickersPage(model: stickers.model, choices: stickers.choices)
+                } else if page == .group, let group {
+                    GroupSettingsPage(model: group)
                 } else if page == .storage, let storage {
                     StoragePage(access: storage)
                 } else {

@@ -171,7 +171,7 @@ body.first-run .titlebar .ta-line { visibility: hidden; }
 /* ---- panel ------------------------------------------------------------------------------------------------------- */
 .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--paper); }
 .tabbar {
-  flex: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px;
+  flex: none; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px;
   margin: 8px 10px 0; padding: 3px; background: var(--paper-2); border-radius: 12px;
 }
 .tabbar [role="tab"] {
@@ -388,7 +388,7 @@ body.compact-window .sticker-search { top: -8px; }
 .set-section { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .set-title { margin: 0; font-size: 12.5px; font-weight: 800; color: var(--accent-deep); }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 26px; }
-.set-label { font-size: 12.5px; }
+.set-label { font-size: 12.5px; flex: none; white-space: nowrap; }   /* never one character per line (settings 「群」 → 群码 next to a long masked code) */
 .set-right { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12.5px; text-align: right; }
 .set-note { font-size: 11.5px; color: var(--ink-2); }
 .set-actions { display: flex; gap: 6px; flex-wrap: wrap; }

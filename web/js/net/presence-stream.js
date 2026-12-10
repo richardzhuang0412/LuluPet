@@ -17,12 +17,19 @@ const SEATS = ["lulu", "lumei"];
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 export class PresenceStream {
-  constructor({ fb, sched, onSeat, timing = {} }) {
+  /**
+   * Groups reuse it with `seats` = the slots m1…m8 and `nested` = true: a `put` at /<slot>/<child> (the room
+   * position) is merged into that slot's node (pairs never write below a seat, so they keep ignoring deeper paths).
+   */
+  constructor({ fb, sched, onSeat, onSnapshot = null, timing = {}, seats = SEATS, nested = false }) {
+    this.onSnapshot = onSnapshot;   // after each full `put` of the tree (groups: who holds my slot is known)
     this.fb = fb;
+    this.seats = seats;
+    this.nested = nested;
     this.sched = sched;
     this.onSeat = onSeat;
     this.t = { ...PRESENCE_STREAM_TIMING, ...timing };
-    this.nodes = { lulu: null, lumei: null };
+    this.nodes = Object.fromEntries(seats.map((s) => [s, null]));
     this.live = false;
     this.running = false;
     this.gen = 0;
@@ -97,20 +104,25 @@ export class PresenceStream {
       const parts = env.path.split("/").filter(Boolean);
       const changed = new Set();
       const set = (seat, v) => {
-        if (!SEATS.includes(seat)) return;
+        if (!this.seats.includes(seat)) return;
         if (JSON.stringify(this.nodes[seat] ?? null) !== JSON.stringify(v ?? null)) changed.add(seat);
         this.nodes[seat] = v ?? null;
       };
       if (parts.length === 0) {
         const d = isObj(env.data) ? env.data : {};
-        if (name === "put") for (const seat of SEATS) set(seat, d[seat]);
+        if (name === "put") for (const seat of this.seats) set(seat, d[seat]);
         else for (const seat of Object.keys(d)) set(seat, d[seat]);
         if (name === "put") this.live = true;
       } else if (parts.length === 1) {
         set(parts[0], name === "patch" && isObj(env.data) ? { ...(this.nodes[parts[0]] ?? {}), ...env.data } : env.data);
+      } else if (parts.length === 2 && this.nested && this.seats.includes(parts[0])) {
+        const node = { ...(this.nodes[parts[0]] ?? {}) };
+        if (env.data === null) delete node[parts[1]]; else node[parts[1]] = env.data;
+        set(parts[0], Object.keys(node).length ? node : null);
       }
-      // deeper paths: no client writes fields of a presence node
+      // deeper paths (pairs): no client writes fields of a presence node
       for (const seat of changed) this.onSeat?.(seat, this.nodes[seat]);
+      if (parts.length === 0 && name === "put") this.onSnapshot?.();
     };
     es.addEventListener("put", onData("put"));
     es.addEventListener("patch", onData("patch"));

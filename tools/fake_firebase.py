@@ -18,6 +18,15 @@ Supported:
                                           that node gets a `patch` event with path "/")
   POST   <path>.json                      append child with a time-ordered push id -> {"name": id}
   DELETE <path>.json                      remove subtree
+  GET    + X-Firebase-ETag: true          the response carries `ETag: <tag of the value>`
+  PUT / DELETE + if-match: <etag>         conditional write (Firebase REST "conditional requests"): done only when
+                                          the tag matches the current value; `if-match: null_etag` = only if the
+                                          location is empty. Otherwise 412 with the current value and its ETag.
+                                          (if-match on PATCH / POST → 400.) Group slot claiming relies on this.
+  Streams below /groups/ follow Firebase more closely: changes deeper than a direct child (e.g. a PUT of
+  `presence/m2/room` on a `presence` stream, a PATCH of `presence/m2`) and deletions are delivered too (also of the
+  streamed node or a node above it, e.g. the whole group: `put` of null at "/"). Streams
+  elsewhere keep the historical subset (direct children, no deletions) so existing tests are unaffected.
   --reject                                every request gets 401 {"error": "Permission denied"}
   --cors                                  every response carries Access-Control-Allow-Origin: * and OPTIONS
                                           preflights are answered (for the web client served from another port)
@@ -25,6 +34,7 @@ Supported:
                                           so two near-simultaneous sends both leave before either arrives)
 """
 import argparse
+import hashlib
 import json
 import sys
 import threading
@@ -77,6 +87,16 @@ def set_node(parts, value):
         node.pop(parts[-1], None)
     else:
         node[parts[-1]] = value
+
+
+def etag_of(value):
+    """ETag of a value. Not Firebase's algorithm (clients must treat it as opaque), but it changes with the value."""
+    raw = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    return hashlib.sha1(raw).hexdigest()[:20]
+
+
+def etag_matches(if_match, value):
+    return value is None if if_match == "null_etag" else if_match == etag_of(value)
 
 
 def next_push_id():
@@ -154,6 +174,7 @@ class Handler(BaseHTTPRequestHandler):
     def end_headers(self):
         if self.cors:
             self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Expose-Headers", "ETag")
         super().end_headers()
 
     def do_OPTIONS(self):
@@ -162,16 +183,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204)
         if self.cors:
             self.send_header("Access-Control-Allow-Methods", "GET, PUT, PATCH, POST, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, If-Match, X-Firebase-ETag")
             self.send_header("Access-Control-Max-Age", "600")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def send_json(self, status, obj):
+    def send_json(self, status, obj, etag=None):
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if etag is not None:
+            self.send_header("ETag", etag)
         self.end_headers()
         self.wfile.write(body)
 
@@ -206,7 +229,22 @@ class Handler(BaseHTTPRequestHandler):
         if "shallow=true" in query.split("&"):
             # Real Firebase: object children become `true`, primitive values are returned as they are.
             node = {k: (True if isinstance(v, dict) else v) for k, v in node.items()} if isinstance(node, dict) else node
-        self.send_json(200, node)
+        want_tag = (self.headers.get("X-Firebase-ETag") or "").lower() == "true"
+        self.send_json(200, node, etag_of(node) if want_tag else None)
+
+    def precondition(self, parts):
+        """Under `cond`: None when the write may go ahead, else the current value (→ 412)."""
+        if_match = self.headers.get("if-match")
+        if if_match is None:
+            return None
+        current = get_node(parts)
+        return None if etag_matches(if_match, current) else {"value": current}
+
+    def refuse_if_match(self):
+        if self.headers.get("if-match") is not None:
+            self.send_json(400, {"error": "if-match is supported on PUT and DELETE only"})
+            return True
+        return False
 
     def do_PUT(self):
         r = self.start()
@@ -215,10 +253,15 @@ class Handler(BaseHTTPRequestHandler):
         parts, _ = r
         body = self.read_body()
         with cond:
-            set_node(parts, body)
-            if parts:
-                changes.append((len(changes), parts[:-1], parts[-1], body))
-            cond.notify_all()
+            failed = self.precondition(parts)
+            if failed is None:
+                set_node(parts, body)
+                if parts:
+                    changes.append((len(changes), parts[:-1], parts[-1], body))
+                cond.notify_all()
+        if failed is not None:
+            self.send_json(412, failed["value"], etag_of(failed["value"]))
+            return
         self.send_json(200, body)
 
     def do_PATCH(self):
@@ -226,6 +269,8 @@ class Handler(BaseHTTPRequestHandler):
         if r is None:
             return
         parts, _ = r
+        if self.refuse_if_match():
+            return
         body = self.read_body()
         if not isinstance(body, dict):
             self.send_json(400, {"error": "Invalid data; couldn't parse JSON object."})
@@ -242,6 +287,8 @@ class Handler(BaseHTTPRequestHandler):
         if r is None:
             return
         parts, _ = r
+        if self.refuse_if_match():
+            return
         body = self.read_body()
         with cond:
             key = next_push_id()
@@ -256,7 +303,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         parts, _ = r
         with cond:
-            set_node(parts, None)
+            failed = self.precondition(parts)
+            if failed is None:
+                set_node(parts, None)
+                if parts:
+                    changes.append((len(changes), parts[:-1], parts[-1], None))
+                cond.notify_all()
+        if failed is not None:
+            self.send_json(412, failed["value"], etag_of(failed["value"]))
+            return
         self.send_json(200, None)
 
     def sse(self, event, data):
@@ -281,7 +336,14 @@ class Handler(BaseHTTPRequestHandler):
                         cond.wait(deadline - time.monotonic())
                     new = changes[cursor:]
                     cursor = len(changes)
+                full_firebase = bool(parts) and parts[0] == "groups"
                 for _, parent, key, value in new:
+                    if full_firebase:
+                        ev = deep_event(parts, parent, key, value)
+                        if ev is not None:
+                            self.sse(ev[0], ev[1])
+                            deadline = time.monotonic() + KEEPALIVE_SECONDS
+                            continue
                     if key is None:   # PATCH of this very node: one `patch` event with the changed children
                         if parent == parts:
                             data = {k: v for k, v in value.items() if v is None or matches(v, q)}
@@ -301,6 +363,24 @@ class Handler(BaseHTTPRequestHandler):
             log("stream closed %s" % peer)
 
 
+def deep_event(parts, parent, key, value):
+    """Events that real Firebase sends and the historical subset did not (used for streams below /groups/): a change
+    below a direct child, a PATCH below the streamed node, a deletion of a direct child, and a deletion of the streamed
+    node itself or of a node above it (DELETE /groups/<id> = 「删除我们的群数据」: `put` of null at "/")."""
+    if key is None:   # PATCH of node `parent`
+        if len(parent) > len(parts) and parent[: len(parts)] == parts:
+            return ("patch", {"path": "/" + "/".join(parent[len(parts):]), "data": value})
+        return None
+    full = parent + [key]
+    if value is None and len(full) <= len(parts) and parts[: len(full)] == full:
+        return ("put", {"path": "/", "data": None})
+    if len(full) > len(parts) + 1 and full[: len(parts)] == parts:
+        return ("put", {"path": "/" + "/".join(full[len(parts):]), "data": value})
+    if parent == parts and value is None:
+        return ("put", {"path": "/" + key, "data": None})
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8765)
@@ -312,6 +392,7 @@ def main():
     Handler.reject = args.reject
     Handler.cors = args.cors
     Handler.stream_delay = args.stream_delay_ms / 1000
+    ThreadingHTTPServer.request_queue_size = 128   # the default (5) resets bursts of concurrent clients
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     log("fake firebase on http://%s:%d%s%s" % (args.host, args.port, " (rejecting)" if args.reject else "",

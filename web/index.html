@@ -17,6 +17,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/minimal.css">
+  <link rel="stylesheet" href="css/lounge.css">
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
@@ -74,12 +75,14 @@
       <nav id="tabbar" class="tabbar" role="tablist" aria-label="面板">
         <button type="button" role="tab" data-tab="compose" aria-controls="tab-compose" aria-selected="true"><span class="tab-icon" aria-hidden="true">💬</span><span>传话</span></button>
         <button type="button" role="tab" data-tab="history" aria-controls="tab-history" aria-selected="false" tabindex="-1"><span class="tab-icon" aria-hidden="true">🗒️</span><span>记录</span></button>
+        <button type="button" role="tab" data-tab="lounge" aria-controls="tab-lounge" aria-selected="false" tabindex="-1"><span class="tab-icon" aria-hidden="true">🏠</span><span>客厅</span></button>
         <button type="button" role="tab" data-tab="tools" aria-controls="tab-tools" aria-selected="false" tabindex="-1"><span class="tab-icon" aria-hidden="true">🧰</span><span>小工具</span></button>
         <button type="button" role="tab" data-tab="settings" aria-controls="tab-settings" aria-selected="false" tabindex="-1"><span class="tab-icon" aria-hidden="true">⚙️</span><span>设置</span></button>
       </nav>
       <div class="panes">
         <div id="tab-compose" class="pane" role="tabpanel" aria-label="传话"></div>
         <div id="tab-history" class="pane pane-history" role="tabpanel" aria-label="记录" hidden></div>
+        <div id="tab-lounge" class="pane pane-lounge" role="tabpanel" aria-label="客厅" hidden></div>
         <div id="tab-tools" class="pane" role="tabpanel" aria-label="小工具" hidden></div>
         <div id="tab-settings" class="pane" role="tabpanel" aria-label="设置" hidden></div>
       </div>

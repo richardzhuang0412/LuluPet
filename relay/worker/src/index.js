@@ -1,7 +1,8 @@
 // 噜噜中转 on Cloudflare: a stateless Worker in front, one SQLite-backed Durable Object per routing id behind it.
 //
 // Plain requests (GET / PUT / PATCH / POST / DELETE) are forwarded to the pair's Durable Object, which runs
-// relay/core with its own SQLite database.
+// relay/core with its own SQLite database. Groups (/groups/<id>/…, docs/group-protocol.md) get one Durable Object
+// per group too, named "g:<id>" so a group and a pair can never share an object.
 //
 // Streams: clients speak SSE (unchanged protocol). Holding an SSE response inside the Durable Object would keep it
 // awake — billed by wall-clock GB-s — for as long as anyone has the app open. So the Worker holds the SSE response
@@ -15,7 +16,8 @@ import { createRelay, SqlStore, HOSTED_ID, PAIR_CODE } from "../../core/relay.js
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, PUT, PATCH, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, If-Match, X-Firebase-ETag",
+  "Access-Control-Expose-Headers": "ETag",
   "Access-Control-Max-Age": "600",
 };
 const SSE_HEADERS = { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", ...CORS };
@@ -31,10 +33,10 @@ export default {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === "/" || url.pathname === "/_relay/health") return json(200, { ok: true, service: "lulupet-relay" });
-    const m = /^\/pairs\/([^/]+?)(?:\.json$|\/)/.exec(url.pathname);
-    const ids = env.RELAY_MODE === "compat" ? PAIR_CODE : HOSTED_ID;
-    if (!m || !ids.test(m[1])) return json(404, { error: "Not found" });
-    const stub = env.PAIRS.get(env.PAIRS.idFromName(m[1]));
+    const m = /^\/(pairs|groups)\/([^/]+?)(?:\.json$|\/)/.exec(url.pathname);
+    const ids = m?.[1] === "groups" || env.RELAY_MODE !== "compat" ? HOSTED_ID : PAIR_CODE;
+    if (!m || !ids.test(m[2])) return json(404, { error: "Not found" });
+    const stub = env.PAIRS.get(env.PAIRS.idFromName(m[1] === "groups" ? `g:${m[2]}` : m[2]));
     const headers = new Headers(request.headers);
     headers.set("x-relay-ip", request.headers.get("cf-connecting-ip") ?? "?");
     if (request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/event-stream")) {
@@ -77,7 +79,8 @@ function sseOverSocket(res) {
   return new Response(body, { status: 200, headers: SSE_HEADERS });
 }
 
-/** One pair. Its SQLite database holds only this pair's rows. */
+/** One pair or one group (the class name stays PairRelay: renaming a Durable Object class needs a migration). Its
+ * SQLite database holds only that room's rows. */
 export class PairRelay {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -91,7 +94,7 @@ export class PairRelay {
       store: new SqlStore(adapter),
       mode: env.RELAY_MODE === "compat" ? "compat" : "hosted",
       externalSinks: () => this.socketSinks(),
-      // one object per pair: the per-address new-pair limit cannot be counted here (use a WAF rate limiting rule)
+      // one object per room: the per-address new-room limit cannot be counted here (use a WAF rate limiting rule)
       limits: { newPairsPerHourPerIp: Number.POSITIVE_INFINITY },
     });
   }

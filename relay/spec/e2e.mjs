@@ -39,9 +39,9 @@ export function base32lower(bytes) {
 }
 export const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 export const unb64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
-const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+export const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
-async function hkdf(secret, info, length) {
+export async function hkdf(secret, info, length) {
   const ikm = await subtle.importKey("raw", enc.encode(secret), "HKDF", false, ["deriveBits"]);
   return new Uint8Array(await subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: SALT, info: enc.encode(info) }, ikm, length * 8));
 }
@@ -51,7 +51,7 @@ export async function derive(secret) {
   const routingId = base32lower(await hkdf(secret, "lulupet/route/v1", 20));
   const raw = await hkdf(secret, "lulupet/e2e/v1", 32);
   const key = await subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
-  return { routingId, key, keyHex: hex(raw) };
+  return { routingId, key, keyHex: hex(raw), aad: AAD_PREFIX };
 }
 
 const OUTER_VALUE = /^[A-Za-z0-9._:-]{0,64}$/;
@@ -64,7 +64,9 @@ export function canonical(outer) {
   }
   return "{" + keys.map((k) => `${JSON.stringify(k)}:${JSON.stringify(outer[k])}`).join(",") + "}";
 }
-export const aadFor = (routingId, path, outer) => enc.encode(`lulupet/e2e/v1\n${routingId}\n${path}\n${canonical(outer)}`);
+/** AAD prefix of pairs. Groups use "lulupet/group-e2e/v1" (group-e2e.mjs); a key object carries its own in `aad`. */
+export const AAD_PREFIX = "lulupet/e2e/v1";
+export const aadFor = (routingId, path, outer, prefix = AAD_PREFIX) => enc.encode(`${prefix}\n${routingId}\n${path}\n${canonical(outer)}`);
 
 /** Plaintext sizes are padded with ASCII spaces (valid trailing JSON whitespace) up to the next bucket. */
 export const PAD_BUCKETS = [128, 256, 512, 1024, 2048, 4096];
@@ -77,16 +79,16 @@ export function padded(json) {
 }
 
 /** Seals `inner` (any JSON) at `path` ("messages/<key>", "presence/lulu", "tools/lulu/eyedrops/settings"). */
-export async function seal({ key, routingId }, path, outer, inner, nonce = crypto.getRandomValues(new Uint8Array(12))) {
-  const ct = await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadFor(routingId, path, outer), tagLength: 128 },
+export async function seal({ key, routingId, aad }, path, outer, inner, nonce = crypto.getRandomValues(new Uint8Array(12))) {
+  const ct = await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadFor(routingId, path, outer, aad), tagLength: 128 },
     key, padded(JSON.stringify(inner)));
   return { ...outer, n: b64url(nonce), c: b64url(new Uint8Array(ct)) };
 }
 
 /** Opens an envelope; throws on any tampering (moved to another path / pair, outer field changed, bytes changed). */
-export async function open({ key, routingId }, path, envelope) {
+export async function open({ key, routingId, aad }, path, envelope) {
   const { n, c, ...outer } = envelope;
-  const pt = await subtle.decrypt({ name: "AES-GCM", iv: unb64url(n), additionalData: aadFor(routingId, path, outer), tagLength: 128 },
+  const pt = await subtle.decrypt({ name: "AES-GCM", iv: unb64url(n), additionalData: aadFor(routingId, path, outer, aad), tagLength: 128 },
     key, unb64url(c));
   const inner = JSON.parse(dec.decode(pt));
   if (path.startsWith("messages/") && (inner.from !== outer.from || inner.ts !== outer.ts)) throw new Error("outer/inner mismatch");

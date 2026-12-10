@@ -5,7 +5,7 @@
 //             (design/hosted/DESIGN.md §1, §6.2). Stored as {server: "hosted", pairCode, seat}.
 //   Firebase: database URL + 24-char code, exactly as before. Stored as {databaseURL, pairCode, seat}.
 
-import { h, setChildren, ago, toast } from "./dom.js";
+import { h, setChildren, ago, toast, copyText } from "./dom.js";
 import { pairCode, checkDatabaseURL, deleteHistory, hostedCode, storedConfig, parseConfig, createPairDb,
   relayNotOpen, partnerTooOldForRelay } from "./deps.js";
 import { store } from "./store.js";
@@ -136,7 +136,7 @@ export function createSetup({ current, onSave, seatsReader = readSeats, hostedSe
   async function copyCode() {
     const secret = checkRcode();
     if (!secret) return;
-    try { await navigator.clipboard.writeText(hostedCode.format(secret)); toast("配对码复制好啦，发给 TA 吧"); }
+    try { await copyText(hostedCode.format(secret)); toast("配对码复制好啦，发给 TA 吧"); }
     catch { rcodeInput.select(); toast("没复制上：手动选中复制一下"); }
   }
   dbInput.addEventListener("input", checkDb);

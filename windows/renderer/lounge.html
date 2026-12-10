@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <!-- 噜噜客厅窗口（Windows）：只画客厅，不连服务器（connect-src 只有本机页面自己），数据来自主窗口的渲染进程。 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>噜噜客厅</title>
+  <link rel="stylesheet" href="/css/lounge.css">
+  <link rel="stylesheet" href="/desktop-bridge/lounge-window.css">
+  <script type="module" src="/desktop-bridge/lounge.js"></script>
+</head>
+<body class="lg-window">
+  <main id="lounge-host"><div class="lg-window-wait">正在打开客厅…</div></main>
+</body>
+</html>

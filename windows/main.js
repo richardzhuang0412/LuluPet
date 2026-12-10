@@ -15,12 +15,15 @@ const {
   powerMonitor,
   dialog,
   session,
+  clipboard,
 } = require("electron");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const updateCheck = require("./update-check");
+const { createFullscreenProbe } = require("./fullscreen");
+const isFullscreenNow = createFullscreenProbe({ execFile: require("child_process").execFile });
 
 // ---- 命令行参数解析（同时支持 --key=value 与 --key value，兼容 Electron/Chromium 参数规范） ----
 function parseArgs(argv) {
@@ -114,6 +117,9 @@ let desktopPrefs = loadDesktopPrefs();
 let newerVersion = null;   // GitHub 上比本机新的版本（update-check.js），托盘菜单里显示「有新版本」
 let mainWin = null;
 let panelWin = null;
+let loungeWin = null;     // 噜噜客厅：带边框、不透明的普通窗口（createLoungeWindow）
+let loungeBadge = 0;      // 客厅关着时进来的群消息条数（托盘 / 右键菜单上显示）
+let inGroup = false;      // 主窗口的渲染进程报的：在不在群里（不在：菜单里是「群…」，不是「打开客厅」）
 let tray = null;
 let server = null;
 let serverPort = portForProfile(cli.profile);
@@ -391,6 +397,9 @@ function applyAlwaysOnTop() {
   if (panelWin && !panelWin.isDestroyed()) {
     panelWin.setAlwaysOnTop(on, on ? "floating" : "normal");
   }
+  if (loungeWin && !loungeWin.isDestroyed()) {
+    loungeWin.setAlwaysOnTop(on, on ? "floating" : "normal");
+  }
 }
 
 // 应用开机自启设置（静默启动当前应用；兼容开发态与打包后独立 exe）
@@ -583,6 +592,96 @@ function createMainWindow() {
   mainWin = win;
 }
 
+// ---- 噜噜客厅窗口 ----
+// 群的公共空间。作者拍板：「不要做成透明背景…最好还是带个边框」→ 普通的带边框、不透明窗口，有自己的背景色。
+// 页面是 renderer/lounge.html（同源 127.0.0.1:<端口>）：它不连中转，只通过 BroadcastChannel 和主窗口的渲染进程
+// 说话（web/js/ui/lounge/port.js），所以全程只有主窗口一个进程在和服务器通信。没有 preload（这个页面用不到
+// 任何桌面能力）；沙盒、contextIsolation、导航拦截、权限白名单和其他窗口一样（hardenSession、
+// web-contents-created）。
+const LOUNGE_PATH = "/desktop-bridge/lounge.html";
+const LOUNGE_SIZE = { width: 540, height: 400, minWidth: 380, minHeight: 300 };
+
+function loungeWindowOptions(wa, saved) {
+  const b = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)
+    ? clampToWorkArea({ x: saved.x, y: saved.y, width: saved.width || LOUNGE_SIZE.width, height: saved.height || LOUNGE_SIZE.height })
+    : { x: wa.x + wa.width - LOUNGE_SIZE.width - 24, y: wa.y + wa.height - LOUNGE_SIZE.height - 280, width: LOUNGE_SIZE.width, height: LOUNGE_SIZE.height };
+  return {
+    x: Math.max(wa.x, b.x),
+    y: Math.max(wa.y, b.y),
+    width: b.width,
+    height: b.height,
+    minWidth: LOUNGE_SIZE.minWidth,
+    minHeight: LOUNGE_SIZE.minHeight,
+    useContentSize: true,
+    frame: true,
+    transparent: false,
+    hasShadow: true,
+    backgroundColor: "#fbf4ea",
+    title: "噜噜客厅",
+    autoHideMenuBar: true,
+    resizable: true,
+    minimizable: true,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: false,
+    show: false,
+    alwaysOnTop: !!desktopPrefs.alwaysOnTop,
+    icon: fs.existsSync(ICON_PATH) ? ICON_PATH : undefined,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      spellcheck: false,
+      backgroundThrottling: true,
+    },
+  };
+}
+
+/** 打开客厅窗口；已经开着就拿到前面来。focus=false（集合时自动打开）：只显示，不抢键盘焦点。 */
+function createLoungeWindow({ focus = true } = {}) {
+  if (loungeWin && !loungeWin.isDestroyed()) {
+    if (loungeWin.isMinimized()) loungeWin.restore();
+    if (focus) { loungeWin.show(); loungeWin.focus(); } else loungeWin.showInactive();
+    return loungeWin;
+  }
+  const win = new BrowserWindow(loungeWindowOptions(screen.getPrimaryDisplay().workArea, desktopPrefs.loungeBounds));
+  win.removeMenu();
+  if (desktopPrefs.alwaysOnTop) win.setAlwaysOnTop(true, "floating");
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isWebURL(url) && !isAppURL(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.once("ready-to-show", () => { if (focus) win.show(); else win.showInactive(); });
+  const remember = () => {
+    if (win.isDestroyed() || win.isMinimized()) return;
+    desktopPrefs.loungeBounds = win.getBounds();
+    saveDesktopPrefs(desktopPrefs);
+  };
+  win.on("close", remember);
+  win.on("closed", () => { if (loungeWin === win) loungeWin = null; });
+  win.loadURL(appOrigin() + LOUNGE_PATH);
+  loungeWin = win;
+  loungeBadge = 0;
+  rebuildTrayMenu();
+  return win;
+}
+
+const loungeLabel = () => (loungeBadge > 0 ? `🏠 打开客厅（${loungeBadge > 99 ? "99+" : loungeBadge} 条新消息）` : "🏠 打开客厅");
+
+/** 托盘 / 右键菜单里群的那一项：在群里 =「🏠 打开客厅」；不在群里 =「👥 群…」，打开设置（建群 / 加入），和 Mac 的「群…」一样。 */
+function loungeMenuItem(before = () => {}) {
+  if (inGroup) return { label: loungeLabel(), click: () => { before(); createLoungeWindow(); } };
+  return {
+    label: "👥 群…（建群 / 加入）",
+    click: () => {
+      before();
+      if (isPetHiddenByTray) togglePetVisible();
+      sendToRenderer("openPanel", { tab: "settings" });
+    },
+  };
+}
+
 // 向渲染进程发送动作指令
 function sendToRenderer(type, extra = {}) {
   if (!mainWin || mainWin.isDestroyed()) return;
@@ -637,6 +736,7 @@ function rebuildTrayMenu() {
       label: "🏃 去找 TA 串门",
       click: () => sendToRenderer("visit"),
     },
+    loungeMenuItem(),
     {
       label: "👀 偷看 TA",
       click: () => sendToRenderer("peek"),
@@ -699,7 +799,8 @@ function rebuildTrayMenu() {
   const tip = lastTrayInfo.unread
     ? `(${lastTrayInfo.unread}) 噜噜桌宠${profileTag}`
     : `噜噜桌宠${profileTag}`;
-  tray.setToolTip(lastTrayInfo.partnerLine ? `${tip}\n${lastTrayInfo.partnerLine}` : tip);
+  const lines = [tip, lastTrayInfo.partnerLine, loungeBadge > 0 ? `🏠 客厅里有 ${loungeBadge} 条新消息` : ""].filter(Boolean);
+  tray.setToolTip(lines.join("\n"));
 }
 
 function createTray() {
@@ -929,6 +1030,7 @@ ipcMain.handle("desktop:popupMenu", (event, serializedItems, pos) => {
     const fullItems = [
       ...convert(serializedItems),
       { type: "separator" },
+      loungeMenuItem(() => finish(null)),
       {
         label: "📌 始终置顶",
         type: "checkbox",
@@ -990,6 +1092,30 @@ ipcMain.handle("desktop:popupMenu", (event, serializedItems, pos) => {
   });
 });
 
+// 群：主窗口的渲染进程（唯一连服务器的那个）要求打开客厅（「开黑集合」时自动打开 = focus:false）/ 报未读数
+ipcMain.on("desktop:openLounge", (event, opts = {}) => {
+  if (!fromApp(event)) return;
+  createLoungeWindow({ focus: !(opts && opts.focus === false) });
+});
+ipcMain.on("desktop:setInGroup", (event, on) => {
+  if (!fromApp(event)) return;
+  const v = on === true;
+  if (v === inGroup) return;
+  inGroup = v;
+  if (!inGroup) {
+    loungeBadge = 0;
+    if (loungeWin && !loungeWin.isDestroyed()) loungeWin.close();   // 退群 / 删群以后客厅窗口没东西可看
+  }
+  rebuildTrayMenu();
+});
+ipcMain.on("desktop:setLoungeBadge", (event, n) => {
+  if (!fromApp(event)) return;
+  const v = Math.max(0, Math.min(999, Math.trunc(Number(n) || 0)));
+  if (v === loungeBadge) return;
+  loungeBadge = v;
+  rebuildTrayMenu();
+});
+
 ipcMain.on("desktop:updateTray", (_event, info = {}) => {
   lastTrayInfo = { ...lastTrayInfo, ...info };
   rebuildTrayMenu();
@@ -1007,6 +1133,18 @@ ipcMain.on("desktop:windowControl", (_event, action) => {
 
 ipcMain.handle("desktop:getSystemIdleSeconds", () => {
   try { return powerMonitor.getSystemIdleTime(); } catch { return 0; }
+});
+
+// 噜噜客厅：「开黑集合」来的时候问一次前面是不是全屏程序（fullscreen.js）；是的话客厅不弹，只在托盘上记新消息
+ipcMain.handle("desktop:isFullscreen", (event) => (fromApp(event) ? isFullscreenNow() : false));
+
+// 复制（复制邀请 / 复制配对码）：网页的 navigator.clipboard 在这里写不进去——权限白名单里没有剪贴板，面板弹窗
+// （about:blank）也不算本应用的页面，主窗口那时又没有焦点（Windows 虚拟机实测：每次都「没复制上」）。走主进程。
+const COPY_MAX = 4000;
+ipcMain.handle("desktop:copyText", (event, text) => {
+  if (!fromApp(event) || typeof text !== "string" || !text || text.length > COPY_MAX) return false;
+  clipboard.writeText(text);
+  return true;
 });
 
 ipcMain.on("desktop:openExternal", (event, url) => {

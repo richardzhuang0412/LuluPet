@@ -1,0 +1,502 @@
+{
+ "_comment": "Room constants every client shares (docs/group-protocol.md §4a). LuluCoreTests (Sources/LuluCoreTests/GroupTests.swift) and web/tests/room-parity.test.mjs check their code against this file: change it together with both.",
+ "colors": [
+  "#ff9f43",
+  "#3d8bfd",
+  "#ef5da8",
+  "#8e6cf1",
+  "#20b486",
+  "#e5534b",
+  "#c9a227",
+  "#17a2b8"
+ ],
+ "colorNames": [
+  "橙",
+  "蓝",
+  "粉",
+  "紫",
+  "绿",
+  "红",
+  "金",
+  "青"
+ ],
+ "emotes": [
+  {
+   "emote": "happy",
+   "emoji": "🎉",
+   "label": "开心"
+  },
+  {
+   "emote": "wave",
+   "emoji": "👋",
+   "label": "打招呼"
+  },
+  {
+   "emote": "react",
+   "emoji": "😆",
+   "label": "哈哈"
+  },
+  {
+   "emote": "quiet",
+   "emoji": "🤫",
+   "label": "嘘"
+  },
+  {
+   "emote": "sleep",
+   "emoji": "💤",
+   "label": "困了"
+  }
+ ],
+ "floor": {
+  "minX": 0.06,
+  "maxX": 0.86,
+  "doorX": 0.93
+ },
+ "homeX": {
+  "m1": 0.14,
+  "m2": 0.46,
+  "m3": 0.74,
+  "m4": 0.3,
+  "m5": 0.6,
+  "m6": 0.22,
+  "m7": 0.84,
+  "m8": 0.38
+ },
+ "walk": {
+  "speed": 0.07,
+  "minDurMs": 1500,
+  "maxDurMs": 8000,
+  "examples": [
+   {
+    "from": 0.93,
+    "to": 0.14,
+    "dur": 8000
+   },
+   {
+    "from": 0.5,
+    "to": 0.6,
+    "dur": 1500
+   },
+   {
+    "from": 0.2,
+    "to": 0.55,
+    "dur": 5000
+   },
+   {
+    "from": 0.93,
+    "to": 0.6,
+    "dur": 4714
+   },
+   {
+    "from": 0.46,
+    "to": 0.1,
+    "dur": 5143
+   }
+  ]
+ },
+ "gather": {
+  "middle": 0.46,
+  "maxSpacing": 0.2,
+  "span": 0.75,
+  "asideLeft": 0.1,
+  "asideRight": 0.8,
+  "spots": {
+   "1": [
+    0.46
+   ],
+   "2": [
+    0.36,
+    0.56
+   ],
+   "3": [
+    0.26,
+    0.46,
+    0.66
+   ],
+   "4": [
+    0.17875,
+    0.36625,
+    0.55375,
+    0.74125
+   ],
+   "5": [
+    0.16,
+    0.31,
+    0.46,
+    0.61,
+    0.76
+   ],
+   "6": [
+    0.1475,
+    0.2725,
+    0.3975,
+    0.5225,
+    0.6475,
+    0.7725
+   ],
+   "7": [
+    0.138571429,
+    0.245714286,
+    0.352857143,
+    0.46,
+    0.567142857,
+    0.674285714,
+    0.781428571
+   ],
+   "8": [
+    0.131875,
+    0.225625,
+    0.319375,
+    0.413125,
+    0.506875,
+    0.600625,
+    0.694375,
+    0.788125
+   ]
+  }
+ },
+ "awayMs": 600000,
+ "seat": {
+  "inUseMs": 60000,
+  "slackMs": 2000,
+  "webPrefix": "web-",
+  "cases": [
+   {
+    "name": "nobody holds the slot",
+    "holder": null,
+    "myDevice": "MAC-A",
+    "myActiveAt": 1765000000000,
+    "now": 1765000000000,
+    "write": true
+   },
+   {
+    "name": "this device holds it",
+    "holder": {
+     "device": "MAC-A",
+     "lastSeen": 1764999990000,
+     "activeAt": 1764999500000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 1764999500000,
+    "now": 1765000000000,
+    "write": true
+   },
+   {
+    "name": "holder offline (lastSeen 120 s old)",
+    "holder": {
+     "device": "MAC-B",
+     "lastSeen": 1764999880000,
+     "activeAt": 1765000000000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 0,
+    "now": 1765000000000,
+    "write": true
+   },
+   {
+    "name": "holder without activeAt",
+    "holder": {
+     "device": "MAC-B",
+     "lastSeen": 1764999999000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 0,
+    "now": 1765000000000,
+    "write": true
+   },
+   {
+    "name": "holder in use (input 60 s ago) keeps it",
+    "holder": {
+     "device": "MAC-B",
+     "lastSeen": 1764999990000,
+     "activeAt": 1764999940000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 1764999999000,
+    "now": 1765000000000,
+    "write": false
+   },
+   {
+    "name": "holder idle, input here newer and recent: take over",
+    "holder": {
+     "device": "MAC-B",
+     "lastSeen": 1764999990000,
+     "activeAt": 1764999910000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 1764999999000,
+    "now": 1765000000000,
+    "write": true
+   },
+   {
+    "name": "holder idle, input here newer but idle too: keep",
+    "holder": {
+     "device": "MAC-B",
+     "lastSeen": 1764999990000,
+     "activeAt": 1764999100000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 1764999939000,
+    "now": 1765000000000,
+    "write": false
+   },
+   {
+    "name": "holder idle, input here older: keep",
+    "holder": {
+     "device": "MAC-B",
+     "lastSeen": 1764999990000,
+     "activeAt": 1764999910000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 1764999905000,
+    "now": 1765000000000,
+    "write": false
+   },
+   {
+    "name": "needs 2 s more than the holder",
+    "holder": {
+     "device": "MAC-B",
+     "lastSeen": 1764999990000,
+     "activeAt": 1764999939000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 1764999940500,
+    "now": 1765000000000,
+    "write": false
+   },
+   {
+    "name": "both in use: no flapping",
+    "holder": {
+     "device": "MAC-B",
+     "lastSeen": 1764999999000,
+     "activeAt": 1764999996000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 1764999997000,
+    "now": 1765000000000,
+    "write": false
+   },
+   {
+    "name": "desktop takes over from an idle web tab, even when idle itself",
+    "holder": {
+     "device": "web-1",
+     "lastSeen": 1764999999000,
+     "activeAt": 1764999939000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 1764996400000,
+    "now": 1765000000000,
+    "write": true
+   },
+   {
+    "name": "desktop leaves a web tab in use alone",
+    "holder": {
+     "device": "web-1",
+     "lastSeen": 1764999999000,
+     "activeAt": 1764999995000
+    },
+    "myDevice": "MAC-A",
+    "myActiveAt": 1764999999000,
+    "now": 1765000000000,
+    "write": false
+   },
+   {
+    "name": "Windows is a desktop too",
+    "holder": {
+     "device": "web-1",
+     "lastSeen": 1764999999000,
+     "activeAt": 1764999939000
+    },
+    "myDevice": "win-1",
+    "myActiveAt": 1764996400000,
+    "now": 1765000000000,
+    "write": true
+   },
+   {
+    "name": "web in use takes over from an idle Mac",
+    "holder": {
+     "device": "MAC-A",
+     "lastSeen": 1764999999000,
+     "activeAt": 1764996400000
+    },
+    "myDevice": "web-1",
+    "myActiveAt": 1764999998000,
+    "now": 1765000000000,
+    "write": true
+   },
+   {
+    "name": "idle web does not take over from an idler Mac",
+    "holder": {
+     "device": "MAC-A",
+     "lastSeen": 1764999999000,
+     "activeAt": 1764996400000
+    },
+    "myDevice": "web-1",
+    "myActiveAt": 1764999939000,
+    "now": 1765000000000,
+    "write": false
+   },
+   {
+    "name": "web leaves a Mac in use alone",
+    "holder": {
+     "device": "MAC-A",
+     "lastSeen": 1764999999000,
+     "activeAt": 1764999970000
+    },
+    "myDevice": "web-1",
+    "myActiveAt": 1765000000000,
+    "now": 1765000000000,
+    "write": false
+   },
+   {
+    "name": "web in use takes over from an idle web tab",
+    "holder": {
+     "device": "web-2",
+     "lastSeen": 1764999999000,
+     "activeAt": 1764999930000
+    },
+    "myDevice": "web-1",
+    "myActiveAt": 1764999999000,
+    "now": 1765000000000,
+    "write": true
+   },
+   {
+    "name": "Windows in use takes over from an idle Mac",
+    "holder": {
+     "device": "MAC-A",
+     "lastSeen": 1764999999000,
+     "activeAt": 1764999910000
+    },
+    "myDevice": "win-1",
+    "myActiveAt": 1764999999000,
+    "now": 1765000000000,
+    "write": true
+   }
+  ]
+ },
+ "bubbles": {
+  "_comment": "Speech bubbles of pets standing close: oldest first, a bubble that would overlap one already placed rises above it (gap). boxes = [minX, maxX, bottom, height] with y up, oldest first; lifts = how far each rises.",
+  "gap": 3,
+  "cases": [
+   {
+    "name": "apart: nobody moves",
+    "boxes": [
+     [
+      0,
+      50,
+      100,
+      24
+     ],
+     [
+      60,
+      120,
+      100,
+      24
+     ]
+    ],
+    "lifts": [
+     0,
+     0
+    ]
+   },
+   {
+    "name": "close: the newer rises above the older",
+    "boxes": [
+     [
+      0,
+      50,
+      100,
+      24
+     ],
+     [
+      30,
+      90,
+      100,
+      24
+     ]
+    ],
+    "lifts": [
+     0,
+     27
+    ]
+   },
+   {
+    "name": "three in a row stack up",
+    "boxes": [
+     [
+      0,
+      50,
+      100,
+      24
+     ],
+     [
+      30,
+      90,
+      100,
+      24
+     ],
+     [
+      40,
+      80,
+      100,
+      46
+     ]
+    ],
+    "lifts": [
+     0,
+     27,
+     54
+    ]
+   },
+   {
+    "name": "a newer bubble below an older one rises past it",
+    "boxes": [
+     [
+      0,
+      50,
+      120,
+      24
+     ],
+     [
+      10,
+      60,
+      100,
+      24
+     ]
+    ],
+    "lifts": [
+     0,
+     47
+    ]
+   },
+   {
+    "name": "a third that clears the first stays down, under the raised second",
+    "boxes": [
+     [
+      0,
+      50,
+      100,
+      24
+     ],
+     [
+      40,
+      100,
+      100,
+      24
+     ],
+     [
+      60,
+      120,
+      100,
+      24
+     ]
+    ],
+    "lifts": [
+     0,
+     27,
+     0
+    ]
+   }
+  ]
+ }
+}
