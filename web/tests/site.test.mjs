@@ -16,7 +16,8 @@ test("site: both deploys share one staging step and one CSP header (= index.html
   const lib = read("scripts/lib/web_build.sh");
   const csp = lib.match(/^WEB_CSP="([^"]+)"/m)[1];
   const meta = read("web/index.html").match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
-  assert.equal(meta.replace(" http://127.0.0.1:* http://localhost:*", "") + "; frame-ancestors 'none'", csp);
+  // v0.27: local dev hosts include their WebSocket (relay socket) form.
+  assert.equal(meta.replace(" http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*", "") + "; frame-ancestors 'none'", csp);
   assert.match(lib, /--exclude tests\//);
   assert.match(lib, /--exclude 'js\/ui\/dev\/'/);
   for (const s of ["scripts/deploy_web.sh", "scripts/deploy_web_public.sh"]) {

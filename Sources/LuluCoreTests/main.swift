@@ -4405,6 +4405,7 @@ await runHostedWireRegression()   // hosted pair: what is sealed where, unchange
 await runGroupSyncTests()   // 噜噜客厅 in LuluSync (GroupSyncTests.swift)
 await runRelayLoadTests()   // v0.25.1 relay load: write policy, backoff, throttle hold (RelayLoadTests.swift)
 await runRelayLinkTests()   // v0.26 relay busy wording, quick send tries, 「没发出去 · 重发」 (RelayLinkTests.swift)
+await runRoomSocketTests()   // v0.27 room socket on 噜噜中转: frames vs relay/spec/ws-frames.json, Node relay round trip (RoomSocketTests.swift)
 try? FileManager.default.removeItem(at: tmp)
 // UserDefaults suites leave their plist behind even after removePersistentDomain; delete test ones.
 let prefsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")

@@ -27,11 +27,12 @@ public final class FirebaseClient: Sendable {
     /// The transport (`/pairs/<code>/…`): URLs, requests, SSE. Shared with groups (`GroupClient`).
     public let room: SealedRoom
 
-    public init(databaseURL: String, pairCode: String, session: URLSession = .shared, sealer: Sealer? = nil) {
+    /// `sockets` (v0.27): the room's WebSocket pool on 噜噜中转 (`forConfig` sets it for hosted pairs); nil = REST + SSE.
+    public init(databaseURL: String, pairCode: String, session: URLSession = .shared, sealer: Sealer? = nil, sockets: RoomSocketPool? = nil) {
         self.databaseURL = databaseURL
         self.pairCode = pairCode
         self.sealer = sealer
-        room = SealedRoom(databaseURL: databaseURL, section: SealedRoom.pairs, id: pairCode, sealer: sealer, session: session)
+        room = SealedRoom(databaseURL: databaseURL, section: SealedRoom.pairs, id: pairCode, sealer: sealer, session: session, sockets: sockets)
     }
 
     /// The client for a config: its own Firebase (self-hosted), or the hosted relay (`HostedRelay.url`: `--relay-url`,
@@ -39,7 +40,7 @@ public final class FirebaseClient: Sendable {
     public static func forConfig(_ config: AppConfig, defaults: UserDefaults?, session: URLSession = .shared) -> FirebaseClient {
         if config.isHosted, let keys = PairKeys(code: config.pairCode) {
             return FirebaseClient(databaseURL: HostedRelay.url(config: config, defaults: defaults), pairCode: keys.routingId,
-                                  session: session, sealer: Sealer(keys: keys))
+                                  session: session, sealer: Sealer(keys: keys), sockets: RoomSocketPool.forSession(session))
         }
         return FirebaseClient(databaseURL: config.databaseURL, pairCode: config.pairCode, session: session)
     }

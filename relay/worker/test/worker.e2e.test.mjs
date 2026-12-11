@@ -134,3 +134,64 @@ test("worker (hosted): a group in its own Durable Object — slot claims, presen
   assert.equal(await (await fetch(`${base}/members.json`)).json(), null);
   es.close();
 });
+
+/** v0.27: a socket to the Worker; resolves {ws, frames, next(pred)} once open, or {closed: code} when refused. */
+async function socket(url) {
+  const ws = new WebSocket(url.replace(/^http/, "ws"));
+  const frames = [];
+  ws.onmessage = (e) => frames.push(JSON.parse(e.data));
+  const r = await new Promise((res) => {
+    ws.onopen = () => res({ ws });
+    ws.onclose = (e) => res({ closed: e.code, reason: e.reason });
+  });
+  if (r.closed) return r;
+  ws.onclose = (e) => { r.closedWith = e.code; };
+  r.frames = frames;
+  r.next = (pred, what) => waitFor(() => frames.find(pred), { timeout: 10_000, what });
+  return r;
+}
+
+test("worker (hosted) v0.27: one socket per device — frames through the Durable Object, mixed with an SSE client; refusals as close codes", { skip }, async () => {
+  const secret = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => CODE_ALPHABET[b & 31]).join("");
+  const k = await derive(secret);
+  const base = `${hostedURL}/pairs/${k.routingId}`;
+  const a = await socket(`${base}/ws`);
+  assert.ok(a.ws, `socket opened (${a.closed} ${a.reason ?? ""})`);
+  a.ws.send('{"op":"ping"}');
+  await a.next((f) => f.op === "pong", "pong (auto-response)");
+  a.ws.send(JSON.stringify({ op: "sub", id: 1, path: "messages", query: "orderBy=%22ts%22&startAt=1" }));
+  a.ws.send(JSON.stringify({ op: "sub", id: 2, path: "presence" }));
+  await a.next((f) => f.sub === 2 && f.data.path === "/", "presence snapshot");
+  // An old client on the same pair: SSE through the Worker.
+  const got = [];
+  const ES = makeEventSource();
+  const es = new ES(`${base}/messages.json?orderBy=%22ts%22&startAt=1`);
+  es.addEventListener("put", (e) => got.push(JSON.parse(e.data)));
+  await waitFor(() => got.length === 1, { timeout: 10_000, what: "SSE snapshot" });
+  const msg = { from: "lulu", kind: "text", text: "over the socket", ts: Date.now(), v: 1 };
+  a.ws.send(JSON.stringify({ op: "put", id: 3, path: "messages/k1", body: await sealMessage(k, "k1", msg, "m") }));
+  assert.equal((await a.next((f) => f.id === 3, "ack")).status, 200);
+  await waitFor(() => got.length === 2, { timeout: 10_000, what: "the SSE client sees the socket's message" });
+  assert.deepEqual(await open(k, "messages/k1", got[1].data), msg);
+  const msg2 = { from: "lumei", kind: "text", text: "over REST", ts: Date.now() + 1, v: 1 };
+  assert.equal((await fetch(`${base}/messages/k2.json`, { method: "PUT", body: JSON.stringify(await sealMessage(k, "k2", msg2, "m")) })).status, 200);
+  const live = await a.next((f) => f.sub === 1 && f.data.path === "/k2", "the socket sees the REST message");
+  assert.deepEqual(await open(k, "messages/k2", live.data.data), msg2);
+  // Presence over the socket: REST readers see the newest keep-alive.
+  for (const c of ["A", "B", "C"]) {
+    const body = { lastSeen: Date.now(), n: "AAAAAAAAAAAAAAAA", c: c.repeat(64) };
+    a.ws.send(JSON.stringify({ op: "put", id: 10 + c.charCodeAt(0), path: "presence/lulu", body }));
+    await a.next((f) => f.id === 10 + c.charCodeAt(0), "presence ack");
+    assert.equal((await (await fetch(`${base}/presence/lulu.json`)).json()).c[0], c, "REST read is live");
+  }
+  a.ws.send(JSON.stringify({ op: "put", id: 20, path: "messages/k3", body: msg }));
+  assert.equal((await a.next((f) => f.id === 20, "plaintext ack")).status, 403);
+  const bad = await socket(`${hostedURL}/pairs/ABCDEFGHJKLMNPQRSTUVWXYZ/ws`);
+  // The Worker accepts and closes at once (a browser cannot read a refused upgrade's status): open, then 4404.
+  if (bad.ws) await waitFor(() => bad.closedWith !== undefined, { timeout: 10_000, what: "refused socket closed" });
+  assert.equal(bad.closed ?? bad.closedWith, 4404, "unknown room: closed with 4404 by the Worker");
+  assert.equal((await fetch(`${base}/ws`)).status, 426, "not an upgrade");
+  assert.equal((await fetch(`${base}.json`, { method: "DELETE" })).status, 200);
+  await waitFor(() => a.closedWith !== undefined, { timeout: 10_000, what: "socket closed when the pair is deleted" });
+  es.close();
+});

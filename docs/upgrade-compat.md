@@ -474,3 +474,74 @@
   「没发出去 · 重发」，Mac 另有一句小提示。
 - 本地文件：Mac `outbox.json` 的 `pending` 读进来就变成 `failed`；网页 localStorage `outbox` 多一个 `failedMsgs`（重发要用整条消息）。
   老版本读到这些文件没影响。
+
+## 30. 连接方式升级：噜噜中转改用一条 WebSocket（v0.27）
+
+背景：噜噜中转按 Cloudflare Workers Paid 计费。以前每台设备开 2 条 SSE（Worker 拿着，Worker 和 Durable Object 之间是可休眠的
+WebSocket），而**每一次写**（55 秒一次的 presence 保活、消息、已读游标、群心跳、客厅位置）都是一个 HTTP 请求 = 1 个 Worker 请求 +
+1 个 Durable Object 请求 + 至少 1 行 SQLite 写入。现在：
+
+- **一个房间一条 WebSocket**：`GET /pairs/<路由 id>/ws`、`GET /groups/<路由 id>/ws`（`Upgrade: websocket`）。Worker 校验路由 id 后把
+  升级请求原样交给这个房间的 Durable Object，Durable Object 用 Hibernation API 接住（`acceptWebSocket`，状态放在
+  `serializeAttachment` 里，≤ 16 KB，没有任何定时器，所以照样休眠）。之后 Worker 不再参与：连接时 1 个 Worker 请求，客户端发来的每个帧
+  = 1/20 个 Durable Object 请求，发给客户端的帧不收费；`{"op":"ping"}` 由运行时自动回 `{"op":"pong"}`（`setWebSocketAutoResponse`，
+  不唤醒、不计时长）。
+- **帧**（`relay/core/socket.js`，金样本 `relay/spec/ws-frames.json`，Swift 和 JS 两边的测试都用它）：客户端发
+  `{"op":"get"|"put"|"patch"|"post"|"delete", "id", "path", "query"?, "body"?, "ifMatch"?, "etag"?}`、`{"op":"sub", "id", "path",
+  "query"?}`、`{"op":"unsub", "id", "sub"}`；中转回 `{"id", "status", "body", "etag"?, "retryAfter"?}`（和 REST 的状态码 / ETag /
+  Retry-After 一一对应），订阅的事件 `{"sub", "ev": "put"|"patch", "data": {path, data}}`（就是 SSE 的事件）。每个帧都走**和 REST
+  完全一样的代码**（`Relay.fetch` / `prepareStream`）：同样的规则、大小限制、每房间限速、412 抢位。
+- **presence 不再每次写 SQLite**：通过 socket 写的 `presence/<座位>`（群：`presence/<位>` 和 `presence/<位>/room`）先放在这条 socket
+  的状态里并立刻广播；只有这几种时候才写进 SQLite：这个节点第一次出现、签退（`lastSeen` 为 0）、上次存进去已经满 **10 分钟**、这条
+  socket 断开时（存它最后的值）。所有读（REST GET、SSE 快照、socket 的 `get` / `sub`）都把内存里的值合进去，所以**老客户端看到的
+  presence 和以前一样新**。老客户端（REST）写同一个节点：它的值直接进 SQLite，内存里的旧值作废。
+  - 唯一的变旧：Durable Object 被重启（部署、迁移）而 socket 没来得及正常关时，SQLite 里的 presence 最多旧 10 分钟；这时客户端都会重连并
+    马上写一次心跳，只是「上次在线」在这几秒里可能早一些。
+  - socket 的状态超过约 12 KB（一条 socket 替好几个座位写）时，这次写直接进 SQLite（不会超出 16 KB 的附件上限）。
+- **限速 / 防滥用**：每条 socket 自己的帧令牌桶（配对 240 / 分钟、突发 120；群 720 / 分钟、突发 240），超了回 429 + `retryAfter`，
+  连续 60 个都被拒就关掉（1008）；帧 > 约 68 KB 关掉（1009）；每条 socket 最多 4 个订阅；**每个订阅算一条流**，和 SSE 一起受
+  `maxStreams` 限制（配对 20、群 48），满了就不再接新 socket。中转拒绝 socket（路由 id 不对、太忙、超限、Durable Object 出错）时先接住再
+  马上用 **4000 + HTTP 状态码**关掉（4404、4429、4503…，原因里是 `{"retryAfter": 秒}`）——浏览器看不到升级失败的状态码，这样客户端还能
+  照 `Retry-After` 办。在 socket 上删除整个房间：先回答，再关这条 socket（其余的马上关）。
+- **客户端**（Mac `Sources/LuluSync/RoomSocket.swift`；网页 / Windows `web/js/net/relay-socket.js`）：只对噜噜中转上的房间（托管配对、
+  托管群），自己的 Firebase 完全不变（`SelfHostedWire.golden` / `HostedWire.golden` / `net.selfhosted-wire` 照样逐字节通过）。一台设备
+  一个房间一条 socket，写、读、两个订阅都在上面。它装在原来的请求 / 流的入口下面：请求变成帧，回答变成同样状态码 / ETag / Retry-After
+  的 HTTP 回答；流变成订阅，事件和 SSE 一样，socket 有动静时本地补 `keep-alive`（原来 90 秒的看门狗不用改）。所以 RelayGate / 网页的
+  gate、各循环的退避、`RelayLink` / `link.js`、第 29 节的「没发出去 · 重发」规则全部照旧。
+  - 保活：60 秒什么都没收到才发一次 ping（Mac 用协议层 ping，不计费；网页发 `{"op":"ping"}`，运行时自动回），15 秒没回就当断了。
+    配对的 55 秒心跳自己就有回答，平时不用 ping。
+  - 断了：等着回答的请求按「连接断了」失败（和 REST 一样由各循环重试），订阅报错、各自按原来的退避重连；socket 重开有自己的退避
+    （1 秒起翻倍到 60 秒，带抖动），这段时间里请求走 REST。socket 3 秒还没打开，这个请求就先走 REST。
+  - **自动退回 SSE + REST**：中转回 404 / 426 / 403（老中转没有 `/ws`），或者 socket 连着两次打不开而 `GET /_relay/health`（Worker
+    自己答，不进 Durable Object）是好的（公司代理拦了 WebSocket），这次运行（Mac 这个进程 / 网页这个页面）就一直用 SSE + REST，不再试。
+    关页面时的「下线」请求照旧是 REST keepalive。
+  - CSP：`connect-src` 加了 `wss://relay.richzlulupet.com`（以及本地开发的 `ws://127.0.0.1:*` / `ws://localhost:*`）。
+  - 隐藏的测试开关：Mac 启动参数 `--no-relay-socket`（像 v0.26 一样只用 SSE + REST）；Node 中转 `--no-ws`（像拦 WebSocket 的代理）、
+    `--metrics-every <毫秒>`。
+- **兼容**：老客户端（SSE + REST）和新客户端（socket）在同一个配对 / 群里完全互通——同一个 Durable Object、同一份数据，谁写的都会推给
+  所有订阅者（测试：`relay/test/socket.test.mjs`、`web/tests/net.socket.test.mjs` 的混合用例，`tools/e2e_groups_mac.py` /
+  `e2e_groups_cross.mjs` / `e2e_solo_join.mjs` 的 `LULU_E2E_SOCKET=mixed`）。新客户端连老中转：升级失败 → 自动 SSE + REST。线上格式
+  （信封、路径、字段）一个都没变；没有新的设置键、配置键、localStorage 键。
+- **实测**（本地 Node 中转 + 真网页客户端，时间加速 100 倍跑满「一小时」，`relay/scripts/measure-sockets.mjs`；每台设备每小时；
+  Worker 请求 = HTTP + 升级，DO 请求 = HTTP + 升级 + 帧 / 20）：
+
+  | 场景 | Worker 请求 | DO 请求 | 写入行数 |
+  |---|---|---|---|
+  | 配对空闲 | 65 → 0（+ 重连） | 65 → 3.3 | 65.5 → 6.5 |
+  | 配对轻度使用（每小时 20 条消息，对方看了） | 84 → 0（+ 重连） | 84 → 4.2 | 95 → 36 |
+  | 群空闲（3 人） | 40 → 0（+ 重连） | 40 → 2.0 | 40.3 → 6.3 |
+
+  轻度使用里剩下的行是消息本身和已读游标（它们必须持久）。
+
+- **每月费用**（Workers Paid：$5 / 月含 1000 万 Worker 请求、100 万 DO 请求、5000 万行写入；超出 $0.30 / 百万、$0.15 / 百万、$1 / 百万；
+  DO 时长靠休眠约等于 0）。假设每人 1 台设备、每天在线 10 小时（每月 300 小时）、轻度使用；之后每台设备每天重连 4 次（每小时 0.4 次升级）：
+
+  | 人数 | 以前（REST + SSE） | 现在（WebSocket） |
+  |---|---|---|
+  | 100 | $5.23 | $5.00 |
+  | 300 | $5.98 | $5.00 |
+  | 1000 | $13.19 | $5.06 |
+  | 3000 | $71.37 | $5.47 |
+
+  超出 $5 的部分：3000 人时 $66.37 → $0.47。要在真实账号上确认的：Worker 原样转交升级之后不再为这条连接计费（文档只说「建立连接需要
+  一个请求」）、自动回复的 ping 是否算进 20:1。

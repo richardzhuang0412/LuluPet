@@ -16,6 +16,11 @@
 // `--offscreen --profile tmp-xg-*` with sound off and autoHideFullscreen=false; browsers are headless and muted.
 // Nothing touches /Applications/LuluPet.app, com.lulupet.app or the default profile; ports are fixed and never 18765;
 // processes, profiles and defaults domains are removed on exit.
+//
+// v0.27 sockets (relay only): LULU_E2E_SOCKET=ws (default: every client on one WebSocket per room), fallback (the relay
+// refuses sockets, `--no-ws`: everyone on REST + SSE), mixed (some clients talk like pre-v0.27 ones: Mac B runs `--no-relay-socket`, 阿杰's browser has no WebSocket).
+// LULU_E2E_PORT_BASE moves the ports (default 18811, +2, +4). The relay's counters (HTTP requests, socket upgrades,
+// frames) are checked at the end.
 import { spawn, execFileSync } from "node:child_process";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
@@ -28,7 +33,11 @@ import { createHmac } from "node:crypto";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BACKEND = process.argv[2] === "firebase" ? "firebase" : "relay";
 const SHOTS = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : null;
-const PORTS = { relay: 18811, fake: 18813, site: 18815 };   // fixed, never 18765 (VM tooling)
+const SOCKET = process.env.LULU_E2E_SOCKET ?? "ws";   // v0.27: ws | fallback | mixed
+const PORT_BASE = Number(process.env.LULU_E2E_PORT_BASE ?? 18811);
+const PORTS = { relay: PORT_BASE, fake: PORT_BASE + 2, site: PORT_BASE + 4 };   // never 18765 (VM tooling)
+const MIN_SOCKETS = 4;   // Mac A, Mac B, 阿杰, 小美 (Windows)
+let relayOut = "";
 const BIN = join(ROOT, ".build/debug/LuluPet");
 const SUPPORT = join(homedir(), "Library/Application Support/LuluPet");
 const LOGS = join(homedir(), "Library/Logs/LuluPet");
@@ -101,7 +110,8 @@ let baseURL, dbFile;
 async function startBackend() {
   if (BACKEND === "relay") {
     dbFile = join(work, "relay.sqlite");
-    procs.push(spawn("node", ["--disable-warning=ExperimentalWarning", join(ROOT, "relay/node/server.mjs"), "--port", String(PORTS.relay), "--host", "127.0.0.1", "--mode", "hosted", "--db", dbFile], { stdio: "ignore" }));
+    procs.push(spawn("node", ["--disable-warning=ExperimentalWarning", join(ROOT, "relay/node/server.mjs"), "--port", String(PORTS.relay), "--host", "127.0.0.1", "--mode", "hosted", "--metrics-every", "2000", ...(SOCKET === "fallback" ? ["--no-ws"] : []), "--db", dbFile], { stdio: ["ignore", "pipe", "ignore"] }));
+    procs.at(-1).stdout.on("data", (d) => { relayOut += d; });
     baseURL = `http://127.0.0.1:${PORTS.relay}`;
   } else {
     procs.push(spawn("python3", [join(ROOT, "tools/fake_firebase.py"), "--port", String(PORTS.fake), "--cors"], { stdio: "ignore" }));
@@ -138,6 +148,7 @@ function startMac(key) {
   writeFileSync(ctl, "");
   const args = ["--profile", prof, "--offscreen", "--demo-hooks", "--group-control", ctl, "--group-heartbeat", "4", "--group-no-wander", "--fake-idle", "3"];
   if (BACKEND === "relay") args.push("--relay-url", baseURL);
+  if (BACKEND === "relay" && SOCKET === "mixed" && key === "B") args.push("--no-relay-socket");   // a pre-v0.27 Mac
   const p = spawn(BIN, args, { stdio: ["ignore", "ignore", "ignore"], cwd: ROOT, env: { ...process.env, LULU_RESOURCES: join(ROOT, "Resources") } });
   procs.push(p);
   macs[key] = { prof, ctl, seen: 0 };
@@ -181,6 +192,9 @@ async function browserMember(name, { desktop = false, minimal = false, group = n
       if (group) localStorage.setItem("lulupet.group", JSON.stringify(group));   // a second device of that member
     } catch { /* storage blocked */ }
   }, { relayURL: BACKEND === "relay" ? baseURL : null, pair, minimal, group });
+  if (BACKEND === "relay" && SOCKET === "mixed" && name === "阿杰") {
+    await ctx.addInitScript(() => { window.WebSocket = undefined; });   // a pre-v0.27 page: REST + SSE only
+  }
   if (desktop) {
     // the Windows main renderer's window.luluDesktop (preload.js), as far as groups use it
     await ctx.addInitScript(() => {
@@ -193,11 +207,29 @@ async function browserMember(name, { desktop = false, minimal = false, group = n
       };
     });
   }
+  // v0.27: the relay socket goes through a proxy here, so a test can make a message write fail on it the way
+  // `route(...).abort()` does for REST (the socket drops, like a lost connection).
+  const net = { drop: false };
+  if (BACKEND === "relay" && !(SOCKET === "mixed" && name === "阿杰")) {   // (Playwright's route would bring WebSocket back)
+    await ctx.routeWebSocket(/\/(pairs|groups)\/[a-z2-7]{32}\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((m) => {
+        if (net.drop && typeof m === "string" && m.includes('"op":"put"') && m.includes('"path":"messages/')) {
+          ws.close({ code: 1001, reason: "dropped by the test" });
+          server.close();
+          return;
+        }
+        server.send(m);
+      });
+      server.onMessage((m) => ws.send(m));
+    });
+  }
   const page = await ctx.newPage();
   page.ctx = ctx;
+  page.net = net;
   page.member = name;
   page.on("pageerror", (e) => pageErrors.push(`${name}: ${e}`));
-  page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) pageErrors.push(`${name}: ${m.text()}`); });
+  page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource|WebSocket connection to .* failed/.test(m.text())) pageErrors.push(`${name}: ${m.text()}`); });
   page.on("dialog", (d) => d.accept(page.nextPrompt ?? undefined));
   await page.goto(site.url + "/index.html");
   await page.waitForSelector(minimal ? "#minimal-view:not([hidden]) .mi-head" : ".tabbar", { timeout: 20_000 });
@@ -391,6 +423,7 @@ async function main() {
   // ---- gap 1: a web send that does not go out says so (also after a reload), and 重发 sends it
   const dropPuts = (route) => (route.request().method() === "PUT" ? route.abort("internetdisconnected") : route.continue());
   await jie.route(/\/groups\/[a-z2-7]{32}\/messages\/[^/?]+\.json/, dropPuts);
+  jie.net.drop = true;
   await jie.fill(".lg-say", "这句没发出去 MELON-4");
   await jie.press(".lg-say", "Enter");
   const failedLine = (page) => page.$eval(".lg-log", (e) => [...e.children].filter((d) => d.textContent.includes("MELON-4")).map((d) => ({ text: d.textContent, retry: !!d.querySelector(".lg-retry") }))).catch(() => []);
@@ -407,16 +440,19 @@ async function main() {
   if (SHOTS) await jie.screenshot({ path: join(SHOTS, `${BACKEND}-06-没发出去-网页.png`), clip: await (await jie.$(".lounge")).boundingBox() });
   await waitFor(async () => Object.keys(await viewXs(jie)).length === 4, { timeout: 15_000 });   // back in the room before going on
   await jie.unroute(/\/groups\/[a-z2-7]{32}\/messages\/[^/?]+\.json/, dropPuts);
+  jie.net.drop = false;
   await jie.click(".lg-retry");
   ok(await waitFor(async () => (await macState("A")).log?.some((m) => m.text === "这句没发出去 MELON-4") && (await failedLine(jie)).length === 1 && !(await failedLine(jie))[0].retry, { timeout: 10_000 }),
     "gap 1: 重发 → it arrives on the Mac; one line left on the web, no mark", JSON.stringify(await failedLine(jie)));
   // the same from the Windows 客厅 window (its 「重发」 goes over the BroadcastChannel to the main renderer, which sends)
   await win.route(/\/groups\/[a-z2-7]{32}\/messages\/[^/?]+\.json/, dropPuts);
+  win.net.drop = true;
   await lw.fill(".lg-say", "Windows 没发出去 QUINCE-6");
   await lw.press(".lg-say", "Enter");
   const winLine = () => lw.$eval(".lg-log", (e) => [...e.children].filter((d) => d.textContent.includes("QUINCE-6")).map((d) => !!d.querySelector(".lg-retry"))).catch(() => []);
   ok(await waitFor(async () => (await winLine()).includes(true), { timeout: 10_000 }), "gap 1: Windows 客厅 window — 「没发出去 · 重发」", JSON.stringify(await winLine()));
   await win.unroute(/\/groups\/[a-z2-7]{32}\/messages\/[^/?]+\.json/, dropPuts);
+  win.net.drop = false;
   await lw.click(".lg-retry");
   ok(await waitFor(async () => (await macState("A")).log?.some((m) => m.text === "Windows 没发出去 QUINCE-6") && JSON.stringify(await winLine()) === "[false]", { timeout: 10_000 }),
     "gap 1: …重发 in the Windows window → it arrives", JSON.stringify(await winLine()));
@@ -602,6 +638,7 @@ async function main() {
   ok(/"device":"win-[a-z0-9-]+"/i.test(dump) || /win-[0-9a-f]{6,}/i.test(dump), "the Windows client's heartbeats carry a desktop device id (win-…)");
   ok((await macState("A")).dropped === 0, "Mac A opened every envelope");
   ok(pageErrors.length === 0, "no page errors in the browsers", pageErrors.slice(0, 6).join(" | "));
+  await checkSockets();
 
   async function shots(tag) {
     await sleep(1200);
@@ -611,6 +648,19 @@ async function main() {
     await lw.screenshot({ path: name("Windows-小美") });
     log("📸", tag);
   }
+}
+
+
+/** v0.27: the relay's last counters line (`--metrics-every 2000`) and the per-mode check. */
+async function checkSockets() {
+  if (BACKEND !== "relay") return;
+  await sleep(2500);
+  const lines = relayOut.split("\n").filter((l) => l.startsWith("metrics "));
+  const m = lines.length ? JSON.parse(lines.at(-1).slice(8)) : {};
+  log(`relay counters (${SOCKET}): http ${m.http} upgrades ${m.upgrades} frames ${m.frames} presenceHeld ${m.presenceHeld} writeStatements ${m.writeStatements}`);
+  if (SOCKET === "ws") ok(m.upgrades >= MIN_SOCKETS && m.frames > m.http, "everyone talked over sockets", JSON.stringify(m));
+  if (SOCKET === "fallback") ok(m.upgrades === 0 && m.http > 0, "no sockets: everything over REST + SSE", JSON.stringify(m));
+  if (SOCKET === "mixed") ok(m.upgrades >= 1 && m.http > 0 && m.frames > 0, "sockets and REST + SSE clients in one group", JSON.stringify(m));
 }
 
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });

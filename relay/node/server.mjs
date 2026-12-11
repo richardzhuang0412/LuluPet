@@ -10,6 +10,8 @@
 //   --any-id        accept any [A-Za-z0-9_-]{8,64} pair id (test pair codes)
 //   --reject        every pair request gets 401 (like tools/fake_firebase.py --reject)
 //   --db :memory:   (default) nothing is written to disk
+//   --no-ws         v0.27: refuse WebSocket upgrades (like a proxy that blocks them; clients fall back to SSE + REST)
+//   --metrics-every MS   how often the counters line is logged (default 60 s; e2e scripts read it)
 //
 // Put TLS in front (Caddy / nginx) and keep proxy buffering off for text/event-stream. Logs never contain pair
 // ids, paths or bodies: one line of counters per minute.
@@ -17,6 +19,7 @@
 import http from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { createRelay, SqlStore } from "../core/relay.js";
+import { handleUpgrade } from "./ws.mjs";
 
 export function sqliteAdapter(file = ":memory:") {
   const db = new DatabaseSync(file);
@@ -91,14 +94,20 @@ async function sendResponse(res, response, req) {
 /** Starts the server; resolves {url, relay, close()}. */
 export async function startRelay({
   port = 8787, host = "127.0.0.1", db = ":memory:", mode = "hosted", anyId = false, reject = false, limits = {},
-  housekeepMs = 3_600_000, log = (s) => console.log(s),
+  housekeepMs = 3_600_000, log = (s) => console.log(s), ws = true, now, metricsMs = 60_000,
 } = {}) {
   const adapter = sqliteAdapter(db);
   const relay = createRelay({
-    store: new SqlStore(adapter), mode, reject, limits,
+    store: new SqlStore(adapter), mode, reject, limits, ...(now ? { now } : {}),
     idPattern: anyId ? /^[A-Za-z0-9_-]{8,64}$/ : undefined,
   });
+  // v0.27: what the hosted relay is billed for, counted the Node way (docs/upgrade-compat.md §30): every HTTP request
+  // (= a Worker request + a Durable Object request), every socket upgrade (= one of each), every frame received
+  // (= 1/20 of a Durable Object request).
+  const counters = { http: 0, upgrades: 0, frames: 0 };
+  const upgraded = new Set();
   const server = http.createServer(async (req, res) => {
+    counters.http++;
     try {
       const request = await toRequest(req, `http://${req.headers.host ?? "relay"}`);
       const ip = (req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || "?";
@@ -110,21 +119,35 @@ export async function startRelay({
       res.end('{"error":"internal"}');
     }
   });
+  server.on("upgrade", (req, sock, head) => {
+    const ip = (req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || "?";
+    sock.on("error", () => {});
+    upgraded.add(sock);
+    sock.on("close", () => upgraded.delete(sock));
+    if (!ws) { sock.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
+    handleUpgrade(relay, req, sock, head, { ip, counters, log });
+  });
   server.keepAliveTimeout = 65_000;
   server.requestTimeout = 0;   // SSE responses live for hours
   await new Promise((resolve, reject_) => { server.once("error", reject_); server.listen(port, host, resolve); });
   const addr = server.address();
   const timers = [
     setInterval(() => { try { relay.housekeep(); } catch (e) { log(`housekeep: ${e.message}`); } }, housekeepMs),
-    setInterval(() => log(`metrics ${JSON.stringify(relay.metrics())}`), 60_000),
+    setInterval(() => log(`metrics ${JSON.stringify({ ...relay.metrics(), ...counters })}`), metricsMs),
   ];
   for (const t of timers) t.unref();
   return {
     url: `http://${addr.address}:${addr.port}`,
     relay,
+    counters,
     close: () => new Promise((resolve) => {
       for (const t of timers) clearInterval(t);
       for (const set of relay.streams.values()) for (const s of [...set]) s.close();
+      // v0.27 (VM test): store the presence the sockets hold before going (their own close events come after the
+      // database is closed); without this a restart served values up to 10 minutes old until the next keep-alive.
+      for (const [rid, set] of relay.socketsByRoom) for (const h of set) { try { relay.flushSocket(rid, h); } catch (e) { log(`flush: ${e?.message ?? e}`); } }
+      for (const set of relay.socketsByRoom.values()) for (const h of [...set]) h.close(1001, "going away");
+      for (const s of upgraded) s.destroy();
       server.closeAllConnections?.();
       server.close(() => { adapter.close(); resolve(); });
     }),
@@ -135,10 +158,20 @@ const isMain = import.meta.url === `file://${process.argv[1]}` || process.argv[1
 if (isMain) {
   const args = process.argv.slice(2);
   const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
-  const { url } = await startRelay({
+  const { url, close } = await startRelay({
     port: Number(opt("--port", 8787)), host: opt("--host", "127.0.0.1"), db: opt("--db", ":memory:"),
     mode: opt("--mode", "hosted"), anyId: args.includes("--any-id"), reject: args.includes("--reject"),
+    ws: !args.includes("--no-ws"), metricsMs: Number(opt("--metrics-every", 60_000)),
   });
   console.log(`lulupet relay on ${url} (mode ${opt("--mode", "hosted")}${args.includes("--reject") ? ", rejecting" : ""})`);
-  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
+  // A clean stop stores the presence held by open sockets (close() above); a second signal or 3 s = exit anyway.
+  let stopping = false;
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, () => {
+      if (stopping) process.exit(0);
+      stopping = true;
+      setTimeout(() => process.exit(0), 3000).unref();
+      close().finally(() => process.exit(0));
+    });
+  }
 }

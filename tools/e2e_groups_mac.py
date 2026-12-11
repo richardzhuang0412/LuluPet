@@ -8,6 +8,10 @@
 Instances: `.build/debug/LuluPet --offscreen --demo-hooks --profile tmp-grp-<x> --group-control FILE` (sound off,
 autoHideFullscreen=false, no pair config). Never touches /Applications/LuluPet.app, com.lulupet.app or the default
 profile. Everything (processes, servers, profiles, defaults domains) is removed on exit.
+
+v0.27 sockets (relay only): LULU_E2E_SOCKET=ws (default: every Mac on one WebSocket per room), fallback (the relay
+refuses sockets, `--no-ws`: REST + SSE), mixed (阿梅's second Mac runs `--no-relay-socket`, i.e. talks like a pre-v0.27
+Mac). LULU_E2E_PORT_BASE moves the ports (default 18791 / 18793).
 """
 import base64, hashlib, hmac, json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request
 
@@ -16,7 +20,9 @@ BIN = os.path.join(ROOT, ".build/debug/LuluPet")
 PROFILES = ["tmp-grp-a", "tmp-grp-b", "tmp-grp-c"]
 DEV2 = "tmp-grp-d"   # a second Mac of 阿梅 (same member)
 ALL = PROFILES + [DEV2]
-RELAY_PORT, FAKE_PORT = 18791, 18793
+PORT_BASE = int(os.environ.get("LULU_E2E_PORT_BASE", "18791"))
+RELAY_PORT, FAKE_PORT = PORT_BASE, PORT_BASE + 2
+SOCKET = os.environ.get("LULU_E2E_SOCKET", "ws")   # ws | fallback | mixed (v0.27)
 SUPPORT = os.path.expanduser("~/Library/Application Support/LuluPet")
 
 backend = sys.argv[1] if len(sys.argv) > 1 else "relay"
@@ -64,8 +70,10 @@ signal.signal(signal.SIGINT, lambda *a: (cleanup(), sys.exit(1)))
 # --- backend ---
 if backend == "relay":
     db = os.path.join(work, "relay.sqlite")
-    server = subprocess.Popen(["node", os.path.join(ROOT, "relay/node/server.mjs"), "--port", str(RELAY_PORT), "--host", "127.0.0.1", "--db", db],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    relay_log = os.path.join(work, "relay.out")
+    server = subprocess.Popen(["node", os.path.join(ROOT, "relay/node/server.mjs"), "--port", str(RELAY_PORT), "--host", "127.0.0.1", "--db", db,
+                               "--metrics-every", "2000"] + (["--no-ws"] if SOCKET == "fallback" else []),
+                              stdout=open(relay_log, "w"), stderr=subprocess.DEVNULL)
     base_url = f"http://127.0.0.1:{RELAY_PORT}"
     server_kind, db_arg = "hosted", "-"
 else:
@@ -92,6 +100,7 @@ for prof in ALL:
     ctl[prof] = path
     args = [BIN, "--profile", prof, "--offscreen", "--demo-hooks", "--group-control", path, "--group-heartbeat", "4", "--group-no-wander", "--fake-idle", "3"]
     if backend == "relay": args += ["--relay-url", base_url]
+    if backend == "relay" and SOCKET == "mixed" and prof == DEV2: args += ["--no-relay-socket"]
     env = dict(os.environ, LULU_RESOURCES=os.path.join(ROOT, "Resources"))
     procs[prof] = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=open(os.path.join(work, prof + ".log"), "w"), env=env, cwd=ROOT)
 time.sleep(4)
@@ -325,6 +334,16 @@ try:
         ok(not new_rid, f"[{backend}] nothing written back into the deleted group ({new_rid})")
     r = cmd(B, "leave")
     ok(r.get("ok") and state(B).get("inGroup") is False, f"[{backend}] leaving the deleted group works ({r.get('error', '')})")
+    if backend == "relay":
+        # v0.27: what went over sockets / HTTP (the relay's counters line, every 2 s).
+        time.sleep(2.5)
+        lines = [l for l in open(relay_log).read().splitlines() if l.startswith("metrics ")]
+        m = json.loads(lines[-1][len("metrics "):]) if lines else {}
+        print(f"relay counters ({SOCKET}): http {m.get('http')} upgrades {m.get('upgrades')} frames {m.get('frames')} "
+              f"presenceHeld {m.get('presenceHeld')} writeStatements {m.get('writeStatements')}", flush=True)
+        if SOCKET == "ws": ok(m.get("upgrades", 0) >= 3 and m.get("frames", 0) > m.get("http", 0), f"[{backend}] the Macs talked over sockets ({m})")
+        if SOCKET == "fallback": ok(m.get("upgrades", 1) == 0 and m.get("http", 0) > 0, f"[{backend}] no socket: everything over REST + SSE ({m})")
+        if SOCKET == "mixed": ok(m.get("upgrades", 0) >= 3 and m.get("http", 0) > 0, f"[{backend}] sockets and REST in one group ({m})")
 finally:
     cleanup()
     shutil.rmtree(work, ignore_errors=True)

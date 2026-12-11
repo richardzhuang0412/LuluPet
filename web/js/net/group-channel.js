@@ -53,7 +53,7 @@ export const REMOVED_REASON = "你已经不在这个群里了（在别的设备�
 export const DELETED_REASON = "这个群已经被删掉了（有人点了「删除我们的群数据」）";
 
 export class GroupChannel extends EventTarget {
-  constructor({ config, deviceId, store, log = null, fetch, EventSource, scheduler, timing = {}, lock = true,
+  constructor({ config, deviceId, store, log = null, fetch, EventSource, WebSocket, scheduler, timing = {}, lock = true,
                 lockName = GROUP_LOCK_NAME, lifecycle, isHidden, now, activeAt, isOnline } = {}) {
     super();
     this.config = config;
@@ -77,7 +77,7 @@ export class GroupChannel extends EventTarget {
     this.activeAtFn = activeAt ?? (() => this.lastInput);
     this.presenceLoaded = false;   // nobody writes before the first presence snapshot (who holds my slot)
     this.givenScheduler = scheduler ?? null;
-    this.db = createGroupDb({ databaseURL: config.databaseURL, secret: config.secret }, { fetch, EventSource });
+    this.db = createGroupDb({ databaseURL: config.databaseURL, secret: config.secret, hosted: config.server !== "firebase" }, { fetch, EventSource, WebSocket });
 
     this.session = null;
     this.active = false;
@@ -636,7 +636,7 @@ export class GroupFullError extends Error {
 export async function joinGroup({ server = "hosted", databaseURL, secret, profile, asSlot = null, name = null }, deps = {}, now = () => Date.now()) {
   const creating = !secret;
   const sec = secret ?? generateGroupSecret();
-  const db = createGroupDb({ databaseURL, secret: sec }, deps);
+  const db = createGroupDb({ databaseURL, secret: sec, hosted: server !== "firebase" }, deps);
   const p = cleanProfile(profile);
   let slot = null, k = null;
   if (asSlot) {

@@ -4,7 +4,7 @@
 
 # Same CSP as the <meta> in web/index.html (the header also covers sw.js / workers). The relay host is
 # web/js/core/hosted.js RELAY_URL (docs/upgrade-compat.md: change all three together).
-WEB_CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; worker-src 'self'; connect-src 'self' https://*.firebaseio.com https://*.firebasedatabase.app https://api.open-meteo.com https://geocoding-api.open-meteo.com https://relay.richzlulupet.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+WEB_CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; worker-src 'self'; connect-src 'self' https://*.firebaseio.com https://*.firebasedatabase.app https://api.open-meteo.com https://geocoding-api.open-meteo.com https://relay.richzlulupet.com wss://relay.richzlulupet.com; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 # Sent with every response (name, value).
 WEB_HEADERS=(

@@ -1,0 +1,262 @@
+{
+ "version": 1,
+ "note": "v0.27 relay socket frames (core/socket.js). `receive` are the exact texts the relay sends after each `send`.",
+ "now": 1765000000000,
+ "rooms": {
+  "pair": "abcdefghijklmnopqrstuvwxyz234567",
+  "group": "zyxwvutsrqponmlkjihgfedcba765432"
+ },
+ "sessions": [
+  {
+   "name": "pair: subscribe, write presence and a message, read back with an ETag, errors, ping",
+   "room": "pair",
+   "steps": [
+    {
+     "send": "{\"op\":\"ping\"}",
+     "receive": [
+      "{\"op\":\"pong\"}"
+     ]
+    },
+    {
+     "send": {
+      "op": "sub",
+      "id": 1,
+      "path": "messages",
+      "query": "orderBy=%22ts%22&startAt=1765000000000"
+     },
+     "receive": [
+      "{\"id\":1,\"status\":200,\"body\":null}",
+      "{\"sub\":1,\"ev\":\"put\",\"data\":{\"path\":\"/\",\"data\":null}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "sub",
+      "id": 2,
+      "path": "presence"
+     },
+     "receive": [
+      "{\"id\":2,\"status\":200,\"body\":null}",
+      "{\"sub\":2,\"ev\":\"put\",\"data\":{\"path\":\"/\",\"data\":null}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "put",
+      "id": 3,
+      "path": "presence/lulu",
+      "body": {
+       "lastSeen": 1765000000000,
+       "device": "mac-1",
+       "n": "AAAAAAAAAAAAAAAA",
+       "c": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+      }
+     },
+     "receive": [
+      "{\"sub\":2,\"ev\":\"put\",\"data\":{\"path\":\"/lulu\",\"data\":{\"lastSeen\":1765000000000,\"device\":\"mac-1\",\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"}}}",
+      "{\"id\":3,\"status\":200,\"body\":{\"lastSeen\":1765000000000,\"device\":\"mac-1\",\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "put",
+      "id": 4,
+      "path": "messages/-OAAAAAAAAAAAAAAAAAA",
+      "body": {
+       "from": "lulu",
+       "ts": 1765000000001,
+       "kind": "sealed",
+       "v": 2,
+       "p": "m",
+       "n": "AAAAAAAAAAAAAAAA",
+       "c": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+      }
+     },
+     "receive": [
+      "{\"sub\":1,\"ev\":\"put\",\"data\":{\"path\":\"/-OAAAAAAAAAAAAAAAAAA\",\"data\":{\"from\":\"lulu\",\"ts\":1765000000001,\"kind\":\"sealed\",\"v\":2,\"p\":\"m\",\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"}}}",
+      "{\"id\":4,\"status\":200,\"body\":{\"from\":\"lulu\",\"ts\":1765000000001,\"kind\":\"sealed\",\"v\":2,\"p\":\"m\",\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "get",
+      "id": 5,
+      "path": "presence/lulu",
+      "etag": true
+     },
+     "receive": [
+      "{\"id\":5,\"status\":200,\"body\":{\"lastSeen\":1765000000000,\"device\":\"mac-1\",\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"},\"etag\":\"eb129ed1-2299eeb3\"}"
+     ]
+    },
+    {
+     "send": {
+      "op": "patch",
+      "id": 6,
+      "path": "messages",
+      "body": {
+       "-OAAAAAAAAAAAAAAAAAA": null
+      }
+     },
+     "receive": [
+      "{\"sub\":1,\"ev\":\"patch\",\"data\":{\"path\":\"/\",\"data\":{\"-OAAAAAAAAAAAAAAAAAA\":null}}}",
+      "{\"id\":6,\"status\":200,\"body\":{\"-OAAAAAAAAAAAAAAAAAA\":null}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "put",
+      "id": 7,
+      "path": "messages/plain",
+      "body": {
+       "from": "lulu",
+       "ts": 1765000000000,
+       "kind": "text",
+       "text": "hi"
+      }
+     },
+     "receive": [
+      "{\"id\":7,\"status\":403,\"body\":{\"error\":\"Permission denied (plaintext field text)\"}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "put",
+      "id": 8,
+      "path": "read/lulu",
+      "body": {
+       "ts": 1765000000001,
+       "device": "mac-1",
+       "at": 1765000000000
+      }
+     },
+     "receive": [
+      "{\"id\":8,\"status\":200,\"body\":{\"ts\":1765000000001,\"device\":\"mac-1\",\"at\":1765000000000}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "unsub",
+      "id": 9,
+      "sub": 1
+     },
+     "receive": [
+      "{\"id\":9,\"status\":200,\"body\":null}"
+     ]
+    },
+    {
+     "send": {
+      "op": "get",
+      "id": 10,
+      "path": "",
+      "query": "shallow=true"
+     },
+     "receive": [
+      "{\"id\":10,\"status\":200,\"body\":{\"presence\":true,\"read\":true}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "nope",
+      "id": 11
+     },
+     "receive": [
+      "{\"id\":11,\"status\":400,\"body\":{\"error\":\"Unknown op\"}}"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "group: claim a slot with if-match null_etag (200, then 412 with the holder), heartbeat PATCH, room position",
+   "room": "group",
+   "steps": [
+    {
+     "send": {
+      "op": "put",
+      "id": 1,
+      "path": "members/m1",
+      "body": {
+       "k": "abcdefghijklmnop",
+       "at": 1765000000000,
+       "n": "AAAAAAAAAAAAAAAA",
+       "c": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+      },
+      "ifMatch": "null_etag"
+     },
+     "receive": [
+      "{\"id\":1,\"status\":200,\"body\":{\"k\":\"abcdefghijklmnop\",\"at\":1765000000000,\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "put",
+      "id": 2,
+      "path": "members/m1",
+      "body": {
+       "k": "bbbbbbbbbbbbbbbb",
+       "at": 1765000000000,
+       "n": "AAAAAAAAAAAAAAAA",
+       "c": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+      },
+      "ifMatch": "null_etag"
+     },
+     "receive": [
+      "{\"id\":2,\"status\":412,\"body\":{\"k\":\"abcdefghijklmnop\",\"at\":1765000000000,\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"},\"etag\":\"52ca594d039e2874\"}"
+     ]
+    },
+    {
+     "send": {
+      "op": "sub",
+      "id": 3,
+      "path": "presence"
+     },
+     "receive": [
+      "{\"id\":3,\"status\":200,\"body\":null}",
+      "{\"sub\":3,\"ev\":\"put\",\"data\":{\"path\":\"/\",\"data\":null}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "patch",
+      "id": 4,
+      "path": "presence/m1",
+      "body": {
+       "lastSeen": 1765000000000,
+       "n": "AAAAAAAAAAAAAAAA",
+       "c": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+      }
+     },
+     "receive": [
+      "{\"sub\":3,\"ev\":\"patch\",\"data\":{\"path\":\"/m1\",\"data\":{\"lastSeen\":1765000000000,\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"}}}",
+      "{\"id\":4,\"status\":200,\"body\":{\"lastSeen\":1765000000000,\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "put",
+      "id": 5,
+      "path": "presence/m1/room",
+      "body": {
+       "n": "AAAAAAAAAAAAAAAA",
+       "c": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+      }
+     },
+     "receive": [
+      "{\"sub\":3,\"ev\":\"put\",\"data\":{\"path\":\"/m1/room\",\"data\":{\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"}}}",
+      "{\"id\":5,\"status\":200,\"body\":{\"n\":\"AAAAAAAAAAAAAAAA\",\"c\":\"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\"}}"
+     ]
+    },
+    {
+     "send": {
+      "op": "delete",
+      "id": 6,
+      "path": "presence/m2"
+     },
+     "receive": [
+      "{\"sub\":3,\"ev\":\"put\",\"data\":{\"path\":\"/m2\",\"data\":null}}",
+      "{\"id\":6,\"status\":200,\"body\":null}"
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -132,10 +132,11 @@ export async function sealGroupAt(g, path, body) {
  * If the conditional request cannot be made at all (a browser whose CORS preflight for if-match fails on a
  * self-hosted Firebase → network error), it is retried once as a plain PUT guarded by the claim-key rule.
  */
-export function createGroupDb({ databaseURL, secret }, { fetch, EventSource } = {}) {
+export function createGroupDb({ databaseURL, secret, hosted = false }, { fetch, EventSource, WebSocket } = {}) {
   const stats = { dropped: 0, conditionalFallbacks: 0 };
   const ready = keysFor(secret).then((g) => ({
-    g, fb: createFirebase({ databaseURL, pairCode: g.routingId, fetch, EventSource, root: "groups" }),
+    // v0.27: groups on 噜噜中转 (`hosted`) use one WebSocket per room (relay-socket.js); self-hosted Firebase: REST + SSE.
+    g, fb: createFirebase({ databaseURL, pairCode: g.routingId, fetch, EventSource, WebSocket, socket: hosted, root: "groups" }),
   }));
   const opener = async (path, data, { children = false } = {}) => {
     const { g } = await ready;

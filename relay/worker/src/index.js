@@ -10,8 +10,16 @@
 // accepts through the Hibernation API: between messages the object can be evicted and costs nothing. The object
 // sends ["put", {path, data}] / ["patch", …] frames; the Worker turns them into SSE events and adds keep-alives.
 // (DESIGN §4.4; the hibernation billing of a Worker-held socket is the one thing to confirm on a real account.)
+//
+// v0.27 「连接方式升级」 (core/socket.js, docs/upgrade-compat.md §30): `GET /pairs/<id>/ws` (and /groups/) with
+// `Upgrade: websocket` is passed straight through to the Durable Object, which accepts the client's socket with the
+// Hibernation API. Then the Worker is out of the way: one Worker request per connection, each frame the client sends
+// is 1/20 of a Durable Object request, frames to the client are free, and `{"op":"ping"}` is answered by the runtime
+// (setWebSocketAutoResponse) without waking the object. Writes, reads and subscriptions all go over the socket;
+// presence written over a socket is kept in the socket's attachment and reaches SQLite at most every 10 minutes.
 
 import { createRelay, SqlStore, HOSTED_ID, PAIR_CODE } from "../../core/relay.js";
+import { socketRoute, admitSocket, refusal, newSocketState, onFrame, onSocketGone, PING, PONG } from "../../core/socket.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -37,8 +45,25 @@ export default {
     if (url.pathname === "/" || url.pathname === "/_relay/health") return json(200, { ok: true, service: "lulupet-relay" });
     const m = /^\/(pairs|groups)\/([^/]+?)(?:\.json$|\/)/.exec(url.pathname);
     const ids = m?.[1] === "groups" || env.RELAY_MODE !== "compat" ? HOSTED_ID : PAIR_CODE;
-    if (!m || !ids.test(m[2])) return json(404, { error: "Not found" });
+    const route = socketRoute(url.pathname);
+    if (route) {
+      // v0.27: a client socket. Checked here so a bad one never costs a Durable Object request.
+      if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") return json(426, { error: "Upgrade Required" });
+      if (!ids.test(route.id)) return refuseSocket({ status: 404 });
+    } else if (!m || !ids.test(m[2])) return json(404, { error: "Not found" });
     const stub = env.PAIRS.get(env.PAIRS.idFromName(m[1] === "groups" ? `g:${m[2]}` : m[2]));
+    if (route) {
+      let res;
+      try {
+        const headers = new Headers(request.headers);
+        headers.set("x-relay-ip", request.headers.get("cf-connecting-ip") ?? "?");
+        res = await stub.fetch(new Request(request, { headers }));
+      } catch (e) {
+        res = unavailable(e);
+      }
+      if (res.status === 101) return res;
+      return refuseSocket({ status: res.status, retryAfter: Number(res.headers.get("retry-after")) || null });
+    }
     const headers = new Headers(request.headers);
     headers.set("x-relay-ip", request.headers.get("cf-connecting-ip") ?? "?");
     try {
@@ -66,6 +91,18 @@ export function unavailable(e) {
     status: 503,
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Retry-After": String(retryAfter), ...CORS },
   });
+}
+
+/**
+ * v0.27: a socket the relay does not take (unknown room, busy, over a limit, the object failed). A browser cannot read
+ * the status of a refused upgrade, so the socket is accepted and closed at once with 4000 + status (core/socket.js).
+ */
+export function refuseSocket(answer) {
+  const { code, reason } = refusal(answer);
+  const [client, server] = Object.values(new WebSocketPair());
+  server.accept();
+  server.close(code, reason);
+  return new Response(null, { status: 101, webSocket: client });
 }
 
 /** Durable Object answer (101 + WebSocket, or an error) → SSE response held by the Worker. */
@@ -105,6 +142,8 @@ function sseOverSocket(res) {
 export class PairRelay {
   constructor(ctx, env) {
     this.ctx = ctx;
+    // v0.27: `{"op":"ping"}` is answered by the runtime itself: a hibernated object is not woken and not billed.
+    try { ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG)); } catch { /* older runtime */ }
     const sql = ctx.storage.sql;
     const adapter = {
       all: (q, ...args) => sql.exec(q, ...args).toArray(),
@@ -115,13 +154,15 @@ export class PairRelay {
       store: new SqlStore(adapter),
       mode: env.RELAY_MODE === "compat" ? "compat" : "hosted",
       externalSinks: () => this.socketSinks(),
+      sockets: () => this.clientSockets(),
       // one object per room: the per-address new-room limit cannot be counted here (use a WAF rate limiting rule)
       limits: { newPairsPerHourPerIp: Number.POSITIVE_INFINITY },
     });
   }
 
+  /** The Worker's SSE bridges (attachments without `ws: 1`). */
   socketSinks() {
-    return this.ctx.getWebSockets().map((ws) => {
+    return this.ctx.getWebSockets().filter((ws) => this.handleOf(ws) === null).map((ws) => {
       const a = ws.deserializeAttachment() ?? {};
       return {
         segs: a.segs ?? [], q: a.q ?? null,
@@ -131,7 +172,42 @@ export class PairRelay {
     });
   }
 
+  /**
+   * v0.27: a client socket's handle for core/socket.js; its state is the attachment (kept across hibernation). One
+   * handle per socket per wake-up of the object, so every change of the state goes through the same object.
+   */
+  handleOf(ws) {
+    this.handles ??= new WeakMap();
+    if (this.handles.has(ws)) return this.handles.get(ws);
+    const a = ws.deserializeAttachment();
+    const h = a?.ws === 1 ? {
+      ws, state: a,
+      save: () => { try { ws.serializeAttachment(h.state); } catch { /* closed */ } },
+      send: (text) => { try { ws.send(text); } catch { /* gone */ } },
+      close: (code, reason) => { try { ws.close(code, reason); } catch { /* gone */ } },
+    } : null;
+    this.handles.set(ws, h);
+    return h;
+  }
+  clientSockets() {
+    return this.ctx.getWebSockets().map((ws) => this.handleOf(ws)).filter((h) => h !== null && !h.gone);
+  }
+  ridOf(state) { return state.root === "groups" ? `g:${state.id}` : state.id; }
+
   async fetch(request) {
+    const route = socketRoute(new URL(request.url).pathname);
+    if (route && (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket") {
+      const ok = admitSocket(this.relay, route);
+      if (!ok.rid) {
+        return new Response(JSON.stringify({ error: ok.error }), {
+          status: ok.status, headers: ok.retryAfter ? { "Retry-After": String(ok.retryAfter) } : {},
+        });
+      }
+      const [client, server] = Object.values(new WebSocketPair());
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment(newSocketState({ ...route, ip: request.headers.get("x-relay-ip") ?? "?", now: Date.now() }));
+      return new Response(null, { status: 101, webSocket: client });
+    }
     if (request.headers.get("Upgrade") === "websocket") {
       const s = this.relay.checkStreamRequest(request);
       if (s.error) return s.error;
@@ -146,10 +222,26 @@ export class PairRelay {
     return res;
   }
 
-  // Clients never send on the socket; the Worker only closes it.
-  webSocketMessage() {}
+  // SSE bridges: the Worker never sends on them, only closes them. Client sockets (v0.27): frames.
+  async webSocketMessage(ws, message) {
+    const h = this.handleOf(ws);
+    if (!h || h.gone) return;
+    const r = await onFrame(this.relay, this.ridOf(h.state), h, message);
+    if (r?.close) { this.gone(ws); h.close(r.close.code, r.close.reason); }
+    else if (r?.wrote) await this.armAlarm();
+  }
   webSocketClose(ws, code) {
+    this.gone(ws);
     try { ws.close(code === 1005 ? 1000 : code, "closed"); } catch { /* already closed */ }
+  }
+  webSocketError(ws) { this.gone(ws); }
+  /** A client socket is gone: its held presence is stored (core/socket.js onSocketGone). */
+  gone(ws) {
+    const h = this.handleOf(ws);
+    if (!h || h.gone) return;
+    h.gone = true;
+    onSocketGone(this.relay, this.ridOf(h.state), h);
+    h.save();
   }
 
   /** Daily housekeeping of this pair (idle TTL, message retention) — DESIGN §4.3. */

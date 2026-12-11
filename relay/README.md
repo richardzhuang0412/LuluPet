@@ -60,4 +60,44 @@ pruned once both seats' read cursors have passed them. `DELETE /pairs/<id>.json`
 Groups have their own limits (`GROUP_LIMITS`): 48 streams, 1,800 requests / 1,200 writes / 120 messages per
 minute, 240 presence writes per member per minute, 40,000 messages, 20 MB; group messages older than a year are
 pruned (read or not); idle groups go after 180 days; `DELETE /groups/<id>.json` deletes a group.
-Logs and metrics carry counts only — no pair ids, paths or bodies.
+Logs and metrics carry counts only — no pair ids, paths or bodies. Sockets: see "Sockets" below.
+
+## Sockets（v0.27「连接方式升级」，`core/socket.js`；兼容说明见 docs/upgrade-compat.md §30）
+
+托管中转上，每台设备每个房间开**一条 WebSocket**，写、读、订阅都走它；SSE + REST 照旧支持（老客户端、拦 WebSocket 的代理）。
+
+```
+GET /pairs/<路由 id>/ws     Upgrade: websocket          （群：/groups/<路由 id>/ws）
+```
+
+客户端 → 中转（文本帧，JSON；`id` 是客户端自己选的正整数，回答里原样带回；`path` 相对房间，"" = 房间本身，只能 DELETE）：
+
+```
+{"op":"get",   "id":1, "path":"presence/lulu", "query":"shallow=true", "etag":true}
+{"op":"put",   "id":2, "path":"members/m1", "body":{…}, "ifMatch":"null_etag"}
+{"op":"patch" | "post" | "delete", "id":3, "path":"…", "body":…}
+{"op":"sub",   "id":4, "path":"messages", "query":"orderBy=%22ts%22&startAt=1765000000001"}
+{"op":"unsub", "id":5, "sub":4}
+{"op":"ping"}                    （正好这几个字节：Worker 版由运行时自动回 {"op":"pong"}，不唤醒对象）
+```
+
+中转 → 客户端：
+
+```
+{"id":2, "status":200, "body":<JSON>, "etag":"…", "retryAfter":30}     回答（etag / retryAfter 和 REST 的 ETag / Retry-After 一样，有才带）
+{"sub":4, "ev":"put" | "patch", "data":{"path":"/", "data":…}}         订阅的事件（就是 SSE 事件；先回答 sub，再发快照）
+{"op":"pong"}
+```
+
+- 每个帧都走 REST 的同一段代码（`Relay.fetch` / `prepareStream`）：规则、大小、每房间限速、ETag / 412 完全相同。
+- socket 上写的 presence 留在这条 socket 的状态里（Durable Object 的附件，休眠后还在）并立刻广播；新节点、签退（`lastSeen` 0）、
+  上次存满 10 分钟、socket 断开时才写 SQLite。所有读都合并内存里的值。
+- 限制：每条 socket 帧令牌桶（配对 240 / 分钟，群 720 / 分钟），超了回 429，连续 60 次关闭（1008）；帧 > 约 68 KB 关闭（1009）；每条
+  socket ≤ 4 个订阅，每个订阅算一条流（`maxStreams`）。
+- 关闭码：1000 房间被删 / 正常；1007 不是帧；1008 帧太多；1009 帧太大；**4000 + HTTP 状态码** = 中转不接这条 socket（4404、4429、
+  4503…，原因是 `{"retryAfter": 秒}`）——先接住再关，浏览器才能知道状态码。
+- 金样本：`spec/ws-frames.json`（`npm run vectors:ws` 重新生成；`test/socket.test.mjs` 逐字节回放，网页和 Mac 的测试用它检查编解码）。
+- Node 版：`--no-ws` 拒绝所有升级（像拦 WebSocket 的代理，客户端自动退回 SSE + REST）；`--metrics-every <毫秒>` 统计行的间隔
+  （`http` / `upgrades` / `frames` / `presenceHeld` / `writeStatements`）。
+- 用量：`node --disable-warning=ExperimentalWarning scripts/measure-sockets.mjs`（真网页客户端、时间加速 100 倍，前后对比每台设备每小时的
+  Worker 请求、DO 请求、写入行数）。

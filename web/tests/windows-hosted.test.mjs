@@ -75,7 +75,19 @@ test("hosted, no Mac on my seat: Windows publishes its own identity, sealed; the
   const r = await pair(code);
   const calls = [];
   const realFetch = globalThis.fetch;
+  const RealWS = globalThis.WebSocket;
   globalThis.fetch = (url, init) => { calls.push(String(url)); return realFetch(url, init); };
+  // v0.27: hosted rooms talk over one socket per room; a frame's path is relative to the socket's room.
+  globalThis.WebSocket = class extends RealWS {
+    constructor(url) {
+      super(url);
+      this.room = String(url).replace(/^ws/, "http").replace(/\/ws$/, "");
+    }
+    send(text) {
+      try { const f = JSON.parse(text); if (typeof f.path === "string") calls.push(`${this.room}/${f.path}.json`); } catch { /* ping */ }
+      super.send(text);
+    }
+  };
   try {
     const ch = windowsClient({ code, seat: "lulu", local: { character: "lumei", mode: "friend", place: TOKYO } });
     await ch.start();
@@ -88,6 +100,7 @@ test("hosted, no Mac on my seat: Windows publishes its own identity, sealed; the
     ch.stop();
   } finally {
     globalThis.fetch = realFetch;
+    globalThis.WebSocket = RealWS;
   }
 });
 

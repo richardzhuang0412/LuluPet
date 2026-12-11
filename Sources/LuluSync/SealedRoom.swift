@@ -18,14 +18,19 @@ public struct SealedRoom: Sendable {
     let session: URLSession
     /// v0.25.1: the server's throttle hold (429 / 503 + Retry-After / daily limit), shared by every room.
     public let gate: RelayGate
+    /// v0.27: rooms on 噜噜中转 carry their requests and streams over one WebSocket (`RoomSocket`); nil = REST + SSE
+    /// only (self-hosted Firebase, custom sessions).
+    public let sockets: RoomSocketPool?
 
-    public init(databaseURL: String, section: String, id: String, sealer: Sealer?, session: URLSession = .shared, gate: RelayGate = .shared) {
+    public init(databaseURL: String, section: String, id: String, sealer: Sealer?, session: URLSession = .shared, gate: RelayGate = .shared,
+                sockets: RoomSocketPool? = nil) {
         self.databaseURL = databaseURL
         self.section = section
         self.id = id
         self.sealer = sealer
         self.session = session
         self.gate = gate
+        self.sockets = sockets
     }
 
     /// The answer to a request whose status the caller wants to see (conditional writes: 412).
@@ -75,6 +80,15 @@ public struct SealedRoom: Sendable {
     /// throttle answer starts a hold.
     func exchange(_ req: URLRequest) async throws -> (Data, URLResponse) {
         if let url = req.url { try gate.check(url) }
+        if let socket = sockets?.socket(for: self) {
+            do {
+                let (body, response) = try await socket.exchange(req)
+                gate.note(response, body: body)
+                return (body, response)
+            } catch RoomSocketUnavailable.useREST {
+                // no socket now: this one goes over REST
+            }
+        }
         let (body, response) = try await session.data(for: req)
         gate.note(response, body: body)
         return (body, response)
@@ -115,9 +129,34 @@ public struct SealedRoom: Sendable {
     /// Server-Sent Events from `url()`: every event (keep-alives too, so callers can detect a silent connection),
     /// passed through `open` when given. Ends with `.cancelled` on `cancel` / `auth_revoked`.
     public func eventStream(open: (@Sendable (SSEEvent) -> SSEEvent)? = nil, url makeURL: @escaping @Sendable () throws -> URL) -> AsyncThrowingStream<SSEEvent, Error> {
-        let session = session, gate = gate
+        let session = session, gate = gate, room = self
         return AsyncThrowingStream { continuation in
+            let subscription = SocketSubscription()
             let task = Task {
+                // v0.27: a subscription on the room's socket when there is one (the same events, keep-alives included).
+                if let pool = room.sockets, let socket = pool.socket(for: room) {
+                    do {
+                        let url = try makeURL()
+                        try gate.check(url)
+                        if let r = RelaySocketFrames.route(url, databaseURL: room.databaseURL, section: room.section, id: room.id) {
+                            let id = try await socket.subscribe(path: r.path, query: r.query,
+                                                                yield: { ev in continuation.yield(open?(ev) ?? ev) },
+                                                                finish: { error in continuation.finish(throwing: error) })
+                            subscription.set(socket, id)
+                            return
+                        }
+                    } catch RoomSocketUnavailable.useREST {
+                        // Not decided yet (or the socket is backing off): fail like a dropped stream; the caller's
+                        // back-off retries. Once the relay is known to have no sockets, SSE below.
+                        guard let rest = try? room.rootURL(), pool.isFallback(server: RelayGate.key(rest)) else {
+                            continuation.finish(throwing: URLError(.networkConnectionLost))
+                            return
+                        }
+                    } catch {
+                        continuation.finish(throwing: error)
+                        return
+                    }
+                }
                 do {
                     var req = URLRequest(url: try makeURL())
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -143,7 +182,10 @@ public struct SealedRoom: Sendable {
                     continuation.finish(throwing: error)
                 }
             }
-            continuation.onTermination = { _ in task.cancel() }
+            continuation.onTermination = { _ in
+                task.cancel()
+                subscription.cancel()
+            }
         }
     }
 

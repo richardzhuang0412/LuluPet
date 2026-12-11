@@ -64,7 +64,7 @@ export class Channel extends EventTarget {
    * lockName, lifecycle (false = no pagehide / visibility listeners), isHidden, now.
    * defaultOutfits {lulu?, lumei?}: the outfit published while no Mac has written my seat (§4.3).
    */
-  constructor({ config, store, deviceId, fetch, EventSource, scheduler, timing = {}, lock = true, lockName = LOCK_NAME,
+  constructor({ config, store, deviceId, fetch, EventSource, WebSocket, scheduler, timing = {}, lock = true, lockName = LOCK_NAME,
                 lifecycle, isHidden, now, defaultOutfits = {}, isOnline } = {}) {
     super();
     if (config?.seat !== "lulu" && config?.seat !== "lumei") throw new Error("config.seat must be lulu or lumei");
@@ -85,7 +85,7 @@ export class Channel extends EventTarget {
     this.givenScheduler = scheduler ?? null;
     // 噜噜中转 pairs: same paths on the relay, sealed / opened by pair-db.js; self-hosted: plain createFirebase().
     this.hosted = isHostedConfig(config);
-    this.fb = createPairDb(config, { fetch, EventSource });
+    this.fb = createPairDb(config, { fetch, EventSource, WebSocket });
 
     this.session = null;       // token of the running start(); async continuations of an older one are dropped
     this.active = false;       // started and owning the lock

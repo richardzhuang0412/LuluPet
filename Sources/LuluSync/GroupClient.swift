@@ -10,10 +10,13 @@ public final class GroupClient: Sendable {
     public let server: ServerKind
     public let dropped = DropCounter()
 
+    /// v0.27: a group on 噜噜中转 uses the room's WebSocket (`RoomSocketPool.forSession`: the app's shared session);
+    /// a self-hosted group stays on REST + SSE.
     public init(databaseURL: String, keys: GroupKeys, server: ServerKind, session: URLSession = .shared) {
         sealer = keys.sealer
         self.server = server
-        room = SealedRoom(databaseURL: databaseURL, section: SealedRoom.groups, id: keys.routingId, sealer: sealer, session: session)
+        room = SealedRoom(databaseURL: databaseURL, section: SealedRoom.groups, id: keys.routingId, sealer: sealer, session: session,
+                          sockets: server == .hosted ? RoomSocketPool.forSession(session) : nil)
     }
 
     /// Where a group lives: 噜噜中转 (`HostedRelay.url`: `--relay-url`, the profile's `relayURL`, the built-in one) or

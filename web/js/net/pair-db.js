@@ -20,11 +20,11 @@ import { pushHint, splitPresence, joinPresence } from "../core/hosted.js";
 
 export const isHostedConfig = (config) => config?.server === "hosted";
 
-export function createPairDb(config, { fetch, EventSource } = {}) {
+export function createPairDb(config, { fetch, EventSource, WebSocket } = {}) {
   if (!isHostedConfig(config)) {
     return createFirebase({ databaseURL: config?.databaseURL, pairCode: config?.pairCode, fetch, EventSource });
   }
-  return createSealedDb(config, { fetch, EventSource });
+  return createSealedDb(config, { fetch, EventSource, WebSocket });
 }
 
 // One derivation per code per page (HKDF is cheap, but every module makes its own db).
@@ -181,13 +181,14 @@ export class SealedEventSource {
   }
 }
 
-function createSealedDb(config, { fetch, EventSource }) {
+function createSealedDb(config, { fetch, EventSource, WebSocket }) {
   const secret = parseHostedCode(config.pairCode);
   if (!secret) throw new FirebaseError("badURL");
   const stats = { dropped: 0 };
   const ready = keysFor(secret).then((keys) => ({
     keys,
-    fb: createFirebase({ databaseURL: config.databaseURL, pairCode: keys.routingId, fetch, EventSource }),
+    // v0.27: one WebSocket per room on the relay (relay-socket.js), REST + SSE when it cannot be had.
+    fb: createFirebase({ databaseURL: config.databaseURL, pairCode: keys.routingId, fetch, EventSource, WebSocket, socket: true }),
   }));
   // A PATCH event's data is {child: value}: open each child at <path>/<child>.
   const opener = async (path, data, { children = false } = {}) => {

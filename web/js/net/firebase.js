@@ -4,6 +4,7 @@
 
 import { backoffAfter } from "../core/wire.js";
 import { RetryGate, jittered, afterHold } from "../core/retry.js";
+import { socketTransport } from "./relay-socket.js";
 
 const gates = new Map();
 const injected = new WeakMap();   // fetch implementation (tests) → its own gates
@@ -77,10 +78,18 @@ export function misconfigurationReason(err) {
  *   delPair({timeoutMs})                     → DELETE /pairs/<code>.json
  *   openEventSource(path, query)             → EventSource
  * Errors are FirebaseError.
+ * v0.27: `socket: true` (rooms on 噜噜中转 only) carries the requests and streams over one WebSocket per room
+ * (relay-socket.js), falling back to REST + SSE by itself. The page's own WebSocket is used unless `fetch` is injected
+ * (tests then pass `WebSocket` too, or stay on REST).
  */
-export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventSource: ESImpl, root = "pairs", gate } = {}) {
-  const doFetch = fetchImpl ?? globalThis.fetch?.bind(globalThis);
-  const ES = ESImpl ?? globalThis.EventSource;
+export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventSource: ESImpl, WebSocket: WSImpl, socket = false, root = "pairs", gate } = {}) {
+  let doFetch = fetchImpl ?? globalThis.fetch?.bind(globalThis);
+  let ES = ESImpl ?? globalThis.EventSource;
+  if (socket) {
+    const t = socketTransport({ databaseURL, root, id: pairCode, WebSocket: WSImpl ?? (fetchImpl ? null : globalThis.WebSocket), fetch: doFetch, EventSource: ES });
+    doFetch = t.fetch;
+    ES = t.EventSource;
+  }
   const url = (path, query) => buildURL(databaseURL, pairCode, path, query, root);
   // v0.25.1: one back-off gate per server, shared by every loop of this page (core/retry.js).
   const g = gate ?? gateFor(databaseURL, fetchImpl);

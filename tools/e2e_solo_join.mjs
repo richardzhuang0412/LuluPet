@@ -15,6 +15,11 @@
 // Chromium headless shell (SHELL_BIN=<path>). The Mac instance runs `--offscreen --profile tmp-xs-a`, sound off,
 // autoHideFullscreen=false; browsers are headless and muted. Ports are fixed and never 18765; processes, the profile
 // and its defaults domain are removed on exit. Nothing touches /Applications/LuluPet.app or com.lulupet.app.
+//
+// v0.27 sockets (relay only): LULU_E2E_SOCKET=ws (default: every client on one WebSocket per room), fallback (the relay
+// refuses sockets, `--no-ws`: everyone on REST + SSE), mixed (some clients talk like pre-v0.27 ones: the web tab has no WebSocket).
+// LULU_E2E_PORT_BASE moves the ports (default 18821, +2, +4). The relay's counters (HTTP requests, socket upgrades,
+// frames) are checked at the end.
 import { spawn, execFileSync } from "node:child_process";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
@@ -26,7 +31,11 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BACKEND = process.argv[2] === "firebase" ? "firebase" : "relay";
 const SHOTS = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : null;
-const PORTS = { relay: 18821, fake: 18823, site: 18825 };   // fixed, never 18765 (VM tooling); not the cross e2e's
+const SOCKET = process.env.LULU_E2E_SOCKET ?? "ws";   // v0.27: ws | fallback | mixed
+const PORT_BASE = Number(process.env.LULU_E2E_PORT_BASE ?? 18821);
+const PORTS = { relay: PORT_BASE, fake: PORT_BASE + 2, site: PORT_BASE + 4 };   // never 18765 (VM tooling); not the cross e2e's
+const MIN_SOCKETS = 3;   // the Mac, the web tab, the Windows renderer
+let relayOut = "";
 const BIN = join(ROOT, ".build/debug/LuluPet");
 const SUPPORT = join(homedir(), "Library/Application Support/LuluPet");
 const LOGS = join(homedir(), "Library/Logs/LuluPet");
@@ -91,7 +100,8 @@ process.on("SIGINT", async () => { await cleanup(); process.exit(1); });
 let baseURL;
 async function startBackend() {
   if (BACKEND === "relay") {
-    procs.push(spawn("node", ["--disable-warning=ExperimentalWarning", join(ROOT, "relay/node/server.mjs"), "--port", String(PORTS.relay), "--host", "127.0.0.1", "--mode", "hosted", "--db", join(work, "relay.sqlite")], { stdio: "ignore" }));
+    procs.push(spawn("node", ["--disable-warning=ExperimentalWarning", join(ROOT, "relay/node/server.mjs"), "--port", String(PORTS.relay), "--host", "127.0.0.1", "--mode", "hosted", "--metrics-every", "2000", ...(SOCKET === "fallback" ? ["--no-ws"] : []), "--db", join(work, "relay.sqlite")], { stdio: ["ignore", "pipe", "ignore"] }));
+    procs.at(-1).stdout.on("data", (d) => { relayOut += d; });
     baseURL = `http://127.0.0.1:${PORTS.relay}`;
   } else {
     procs.push(spawn("python3", [join(ROOT, "tools/fake_firebase.py"), "--port", String(PORTS.fake), "--cors"], { stdio: "ignore" }));
@@ -160,6 +170,9 @@ async function freshPage(name, { desktop = false } = {}) {
       localStorage.setItem("lulupet.devGroup", JSON.stringify({ heartbeatMs: 4000, noWander: true }));
     } catch { /* storage blocked */ }
   }, { relayURL: BACKEND === "relay" ? baseURL : null });
+  if (BACKEND === "relay" && SOCKET === "mixed" && !desktop) {
+    await ctx.addInitScript(() => { window.WebSocket = undefined; });   // a pre-v0.27 page: REST + SSE only
+  }
   if (desktop) {
     await ctx.addInitScript(() => {
       window.__lounge = { opened: [], badges: [], fullscreen: false, idle: 1 };
@@ -176,7 +189,7 @@ async function freshPage(name, { desktop = false } = {}) {
   page.requests = [];
   page.on("request", (r) => page.requests.push(r.url()));
   page.on("pageerror", (e) => pageErrors.push(`${name}: ${e}`));
-  page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) pageErrors.push(`${name}: ${m.text()}`); });
+  page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource|WebSocket connection to .* failed/.test(m.text())) pageErrors.push(`${name}: ${m.text()}`); });
   page.on("dialog", (d) => d.accept());
   await page.goto(site.url + "/index.html");
   await page.waitForSelector(".first-choice", { timeout: 20_000 });
@@ -304,6 +317,20 @@ async function main() {
   }
   await shot(web, "04-一个人用-在群里-客厅");
   ok(pageErrors.length === 0, "no page errors", pageErrors.slice(0, 6).join(" | "));
+  await checkSockets();
+}
+
+
+/** v0.27: the relay's last counters line (`--metrics-every 2000`) and the per-mode check. */
+async function checkSockets() {
+  if (BACKEND !== "relay") return;
+  await sleep(2500);
+  const lines = relayOut.split("\n").filter((l) => l.startsWith("metrics "));
+  const m = lines.length ? JSON.parse(lines.at(-1).slice(8)) : {};
+  log(`relay counters (${SOCKET}): http ${m.http} upgrades ${m.upgrades} frames ${m.frames} presenceHeld ${m.presenceHeld} writeStatements ${m.writeStatements}`);
+  if (SOCKET === "ws") ok(m.upgrades >= MIN_SOCKETS && m.frames > m.http, "everyone talked over sockets", JSON.stringify(m));
+  if (SOCKET === "fallback") ok(m.upgrades === 0 && m.http > 0, "no sockets: everything over REST + SSE", JSON.stringify(m));
+  if (SOCKET === "mixed") ok(m.upgrades >= 1 && m.http > 0 && m.frames > 0, "sockets and REST + SSE clients in one group", JSON.stringify(m));
 }
 
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });

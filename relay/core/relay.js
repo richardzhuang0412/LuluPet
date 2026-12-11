@@ -20,6 +20,14 @@
 //
 // Pairs and groups share the store: a group's rows live under the store key "g:<id>" (a pair's under "<id>"), so
 // the two spaces can never see each other's data even with the same id.
+//
+// v0.27 sockets (core/socket.js, docs/upgrade-compat.md §30): a client may also hold ONE WebSocket per room
+// (`GET /pairs/<id>/ws`) that carries its writes, reads and subscriptions as frames. Frames go through fetch() /
+// prepareStream() below, so they get exactly the rules, limits and statuses of REST. The one difference: a write of
+// `presence/<seat>` made over a socket is "volatile" — kept in the socket's own state (the Durable Object's
+// hibernation-safe attachment) and broadcast, but written to SQLite only when it is new, a sign-off (lastSeen 0), or
+// the stored copy is PRESENCE_PERSIST_MS old, and when the socket closes. Every read merges the volatile copies, so
+// REST / SSE clients see live presence whenever they ask.
 
 import { SqlStore } from "./sqlstore.js";
 import { DEFAULT_LIMITS, GROUP_LIMITS, Buckets } from "./limits.js";
@@ -29,6 +37,11 @@ import {
 import { GROUP_NODE_SECTIONS, checkGroupPath, validateGroupMessage, validateGroupNode, checkGroupWrite } from "./group-rules.js";
 
 export { SqlStore, DEFAULT_LIMITS, GROUP_LIMITS, HOSTED_ID, PAIR_CODE };
+
+/** v0.27: a socket's presence write reaches SQLite at most this often (else it stays in the socket's state; §30). */
+export const PRESENCE_PERSIST_MS = 600_000;
+/** v0.27: a socket's state, with the presence it holds, stays below this many characters (attachment limit 16 KB). */
+export const MAX_HELD_STATE = 12_000;
 
 /** Store key prefix of groups. */
 export const GROUP_KEY_PREFIX = "g:";
@@ -171,8 +184,11 @@ export class Relay {
    *        Durable Object's hibernating WebSockets): {segs, q, send(event, data), close()}
    * @param {(ev: object) => void} [o.onWrite]   after a committed write: {rid, segs, kind, value} (push hook, P2)
    * @param {boolean} [o.reject]           answer every pair request with 401 (tests, like fake_firebase --reject)
+   * @param {(rid: string) => Iterable<object>} [o.sockets]  v0.27: the room's client sockets (core/socket.js handles
+   *        {state, save(), send(text), close(code, reason)}) when the adapter keeps them itself (Durable Object
+   *        attachments); default: the ones registered with addSocket() (Node)
    */
-  constructor({ store, mode = "hosted", idPattern, limits = {}, now = () => Date.now(), externalSinks, onWrite, reject = false }) {
+  constructor({ store, mode = "hosted", idPattern, limits = {}, now = () => Date.now(), externalSinks, onWrite, reject = false, sockets }) {
     this.store = store;
     this.mode = mode;
     this.idPattern = idPattern ?? (mode === "hosted" ? HOSTED_ID : PAIR_CODE);
@@ -183,9 +199,11 @@ export class Relay {
     this.buckets = new Buckets(now);
     this.streams = new Map();   // rid → Set<sink>
     this.externalSinks = externalSinks ?? (() => []);
+    this.socketsByRoom = new Map();   // rid → Set<handle> (Node; the Durable Object passes `sockets`)
+    this.sockets = sockets ?? ((rid) => this.socketsByRoom.get(rid) ?? []);
     this.onWrite = onWrite ?? (() => {});
     this.reject = reject;
-    this.stats = { requests: 0, status: {}, streamsOpened: 0, messagesWritten: 0, bytesIn: 0 };
+    this.stats = { requests: 0, status: {}, streamsOpened: 0, messagesWritten: 0, bytesIn: 0, socketsOpened: 0, frames: 0, presenceHeld: 0 };
   }
 
   /** Rules and limits of a store key's space (pair or group). */
@@ -206,9 +224,101 @@ export class Relay {
 
   /** Counters only: no ids, no paths, no content (DESIGN §4.5). */
   metrics() {
-    let open = 0;
+    let open = 0, sockets = 0;
     for (const s of this.streams.values()) open += s.size;
-    return { ...this.stats, status: { ...this.stats.status }, streamsOpen: open, ...this.store.totals() };
+    for (const s of this.socketsByRoom.values()) sockets += s.size;
+    return { ...this.stats, status: { ...this.stats.status }, streamsOpen: open, socketsOpen: sockets, ...this.store.totals() };
+  }
+
+  // ---- v0.27 sockets: registry (Node) and volatile presence ----
+
+  addSocket(rid, handle) {
+    if (!this.socketsByRoom.has(rid)) this.socketsByRoom.set(rid, new Set());
+    this.socketsByRoom.get(rid).add(handle);
+  }
+  removeSocket(rid, handle) {
+    this.socketsByRoom.get(rid)?.delete(handle);
+    if (this.socketsByRoom.get(rid)?.size === 0) this.socketsByRoom.delete(rid);
+  }
+  socketCount(rid) {
+    let n = 0;
+    for (const _ of this.sockets(rid)) n++;
+    return n;
+  }
+
+  /** The volatile copy of node `name` and the socket holding it, or null. */
+  volatile(rid, name) {
+    for (const h of this.sockets(rid)) {
+      const e = h.state?.vol?.[name];
+      if (e) return { entry: e, holder: h };
+    }
+    return null;
+  }
+  /** Node `name` as clients should see it: the volatile copy if a socket holds one, else the stored row. */
+  nodeOf(rid, name) {
+    const v = this.volatile(rid, name);
+    return v ? v.entry.value : this.store.node(rid, name);
+  }
+  /** Every node of `section`, volatile copies merged in. */
+  nodesOf(rid, section) {
+    const rows = new Map(this.store.nodes(rid, section));
+    for (const h of this.sockets(rid)) {
+      for (const [name, e] of Object.entries(h.state?.vol ?? {})) {
+        if (name.startsWith(section + "/")) rows.set(name.slice(section.length + 1), e.value);
+      }
+    }
+    return [...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  }
+  /** Forgets every volatile copy of `name` (a stored write superseded it). */
+  dropVolatile(rid, name) {
+    for (const h of this.sockets(rid)) {
+      if (!h.state?.vol?.[name]) continue;
+      delete h.state.vol[name];
+      h.save?.();
+    }
+  }
+
+  /**
+   * v0.27: keeps a socket's presence write in that socket's state instead of SQLite (true), or says it must be stored
+   * now (false): the first write of the node, a sign-off (`lastSeen` 0), or the stored copy is PRESENCE_PERSIST_MS
+   * old. Either way the socket now holds the newest value (and when it was last stored).
+   */
+  holdPresence(rid, name, next, socket, now) {
+    const held = this.volatile(rid, name);
+    const savedAt = held?.entry.savedAt ?? (this.store.node(rid, name) === null ? null : 0);
+    const due = savedAt === null || next.lastSeen === 0 || now - savedAt >= PRESENCE_PERSIST_MS;
+    if (held && held.holder !== socket) { delete held.holder.state.vol[name]; held.holder.save?.(); }
+    if (!socket.state.vol) socket.state.vol = {};
+    delete socket.state.vol[name];
+    // The state is a Durable Object attachment (≤ 16 KB): a socket that would hold too much stores the write instead.
+    if (JSON.stringify(socket.state).length + JSON.stringify(next).length > MAX_HELD_STATE) { socket.save?.(); return false; }
+    socket.state.vol[name] = { value: next, savedAt: due ? now : savedAt, dirty: !due };
+    socket.save?.();
+    return !due;
+  }
+
+  /**
+   * A socket is gone (closed, errored): its volatile presence that is newer than the stored copy is written now, so
+   * `lastSeen` after a restart of the room is the last one this socket sent. Returns how many nodes were written.
+   */
+  flushSocket(rid, handle, now = this.now()) {
+    const vol = handle.state?.vol ?? {};
+    const dirty = Object.entries(vol).filter(([, e]) => e.dirty);
+    for (const name of Object.keys(vol)) delete vol[name];
+    if (!dirty.length || this.store.pair(rid) === null) return 0;
+    this.store.tx(() => {
+      // A stored write that came later dropped this copy already: anything still here is the newest value.
+      for (const [name, e] of dirty) this.account(rid, this.store.setNode(rid, name, e.value), now);
+    });
+    return dirty.length;
+  }
+
+  /** The room's bookkeeping row after a committed change of `delta` bytes (v0.25.1: one row per keep-alive). */
+  account(rid, delta, now) {
+    const pair = this.store.pair(rid);
+    if (pair === null) { if (delta > 0) this.store.touch(rid, now, delta); }
+    else if (now - pair.lastWrite >= TOUCH_EVERY_MS) this.store.touch(rid, now, delta);
+    else if (delta !== 0) this.store.addBytes(rid, delta);
   }
 
   async fetch(request, ctx = {}) {
@@ -218,7 +328,7 @@ export class Relay {
     return res;
   }
 
-  async handle(request, { ip = "?" } = {}) {
+  async handle(request, { ip = "?", socket = null } = {}) {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
     if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -260,7 +370,7 @@ export class Relay {
         this.stats.bytesIn += text.length;
         try { body = text === "" ? null : JSON.parse(text); } catch { return err(400, "Invalid data; couldn't parse JSON object."); }
       }
-      return this.write(rid, segs, info, method, body, ip, ifMatch);
+      return this.write(rid, segs, info, method, body, ip, ifMatch, socket);
     } catch (e) {
       if (e instanceof PreconditionFailed) return json(412, e.value, { ETag: etagOf(e.value) });
       if (e instanceof RuleError) return err(e.status, e.message);
@@ -299,7 +409,7 @@ export class Relay {
     if (info.section === null) {
       v = {};
       if (this.store.messageCount(rid) > 0) v.messages = true;
-      for (const s of this.space(rid).sections) if (this.store.nodes(rid, s).length) v[s] = true;
+      for (const s of this.space(rid).sections) if (this.nodesOf(rid, s).length) v[s] = true;
       return Object.keys(v).length ? v : null;
     }
     if (info.section === "messages") {
@@ -310,33 +420,35 @@ export class Relay {
         v = getIn(this.store.message(rid, info.key), info.rest);
       }
     } else if (info.seat === null) {
-      const rows = this.store.nodes(rid, info.section);
+      const rows = this.nodesOf(rid, info.section);
       v = rows.length ? Object.fromEntries(rows) : null;
     } else {
-      v = getIn(this.store.node(rid, `${info.section}/${info.seat}`), info.rest);
+      v = getIn(this.nodeOf(rid, `${info.section}/${info.seat}`), info.rest);
     }
     return q.shallow ? shallowOf(v) : v;
   }
 
   // ---- writes ----
 
-  write(rid, segs, info, method, body, ip, ifMatch = null) {
+  write(rid, segs, info, method, body, ip, ifMatch = null, socket = null) {
     const sp = this.space(rid);
     const lim = sp.limits;
     const node = (name) => this.store.node(rid, name);
     const now = this.now();
     const changes = [];   // {segs, kind: "put"|"patch", value}
     let result = body;
+    let held = false;     // v0.27: a socket's presence write kept in its state (§30)
 
     if (info.section === null) {
       if (method !== "DELETE") throw new RuleError(403, "Permission denied (write the pair root)");
-      this.deletePair(rid);
+      this.deletePair(rid, socket);
       return json(200, null);
     }
     if (method === "POST" && !(info.section === "messages" && info.key === null)) {
       throw new RuleError(403, "Permission denied (POST)");
     }
-    const creating = this.store.pair(rid) === null;
+    const pair0 = this.store.pair(rid);
+    const creating = pair0 === null;
     if (creating && method !== "DELETE" && !this.buckets.take(`ip:${ip}`, lim.newPairsPerHourPerIp / 60, lim.newPairsPerHourPerIp)) {
       return err(429, "Too many new pairs from this address");
     }
@@ -399,7 +511,7 @@ export class Relay {
       } else {
         if (info.seat === null) throw new RuleError(403, "Permission denied (write a whole section)");
         const name = `${info.section}/${info.seat}`;
-        const old = this.store.node(rid, name);
+        const old = this.nodeOf(rid, name);
         let next;
         if (method === "PATCH") {
           if (!isObj(body)) throw new RuleError(400, "Invalid data; couldn't parse JSON object.");
@@ -417,6 +529,11 @@ export class Relay {
         }
         sp.validateNode(info.section, info.seat, next);
         if (sp.group) checkGroupWrite({ node, section: info.section, seat: info.seat, old, next });
+        if (info.section === "presence") {
+          // v0.27: over a socket, a live presence write stays in that socket's state until it is due (§30).
+          if (socket?.state && next !== null && this.holdPresence(rid, name, next, socket, now)) { held = true; return; }
+          if (!socket?.state || next === null) this.dropVolatile(rid, name);
+        }
         delta += this.store.setNode(rid, name, next);
       }
       const pair = this.store.pair(rid);
@@ -424,21 +541,26 @@ export class Relay {
       // v0.25.1: rows written are what the Durable Object free tier runs out of first. `last_write` (indexed, only used
       // for the 180-day idle clean-up) moves at most once per TOUCH_EVERY_MS; `bytes` only when the size changed (same
       // row, no index entry). A keep-alive of the same size is one row written (the node), not three.
-      if (pair === null) { if (delta > 0) this.store.touch(rid, now, delta); }
-      else if (now - pair.lastWrite >= TOUCH_EVERY_MS) this.store.touch(rid, now, delta);
-      else if (delta !== 0) this.store.addBytes(rid, delta);
+      this.account(rid, delta, now);
     });
+    if (held) this.stats.presenceHeld++;
 
     for (const c of changes) this.publish(rid, c);
     for (const c of changes) this.onWrite({ rid, ...c });
     return json(200, method === "DELETE" ? null : result);
   }
 
-  /** 「删除我们的数据」: every row of the pair; open streams are closed. */
-  deletePair(rid) {
+  /** 「删除我们的数据」: every row of the pair; open streams and sockets are closed. */
+  deletePair(rid, requester = null) {
     this.store.tx(() => this.store.deletePair(rid));
     for (const s of [...this.sinks(rid)]) {
       try { s.close(); } catch { /* already gone */ }
+    }
+    for (const h of [...this.sockets(rid)]) {
+      if (h.state) { h.state.vol = {}; h.state.subs = []; }
+      h.save?.();
+      // The socket that asked is closed after its answer (core/socket.js).
+      if (h !== requester) try { h.close?.(1000, "deleted"); } catch { /* already gone */ }
     }
     this.streams.delete(rid);
   }
@@ -489,6 +611,16 @@ export class Relay {
   *sinks(rid) {
     yield* this.streams.get(rid) ?? [];
     yield* this.externalSinks(rid);
+    // v0.27: every subscription of a socket is one stream (counted against maxStreams like an SSE stream).
+    for (const h of this.sockets(rid)) {
+      for (const sub of h.state?.subs ?? []) {
+        yield {
+          segs: sub.segs, q: sub.q,
+          send: (event, data) => h.send(JSON.stringify({ sub: sub.id, ev: event, data })),
+          close: () => {},
+        };
+      }
+    }
   }
   streamCount(rid) {
     let n = 0;
