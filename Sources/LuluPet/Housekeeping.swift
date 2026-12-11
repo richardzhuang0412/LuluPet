@@ -26,6 +26,9 @@ final class HousekeepingScheduler {
         observers.append(NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rearmNow(reason: "clock changed") }
         })
+        observers.append(NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rearmNow(reason: "time zone changed") }
+        })
     }
 
     /// Something changed: re-arm once at the end of this run-loop turn (several changes coalesce).

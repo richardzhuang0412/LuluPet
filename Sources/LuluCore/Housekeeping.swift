@@ -16,10 +16,16 @@ public enum HousekeepingTask: String, CaseIterable, Sendable {
     case location
     // v0.18 eye drops: the next plan wake-up (slot time, nag, settings refresh, pending retry; wall clock, one-shot).
     case eyedrops
+    case customReminders
 
     /// Wall-clock deadlines (Unix seconds) keep their time across sleep and clock changes;
     /// the others are monotonic (system uptime, which stops while the Mac sleeps — like `Timer`).
-    public var isWallClock: Bool { self == .dndEnd || self == .hideEnd || self == .pomodoro || self == .weather || self == .updateCheck || self == .location || self == .eyedrops }
+    public var isWallClock: Bool {
+        switch self {
+        case .dndEnd, .hideEnd, .pomodoro, .weather, .updateCheck, .location, .eyedrops, .customReminders: return true
+        case .quiet, .doze, .rotation, .fidget, .water, .stand: return false
+        }
+    }
 }
 
 /// The pending deadlines; nil = not armed.
@@ -45,12 +51,14 @@ public struct HousekeepingDeadlines: Equatable, Sendable {
     public var location: TimeInterval?
     /// v0.18 eye drops (wall clock).
     public var eyedrops: TimeInterval?
+    /// Next enabled custom reminder (wall clock).
+    public var customReminders: TimeInterval?
 
     public init(quiet: TimeInterval? = nil, doze: TimeInterval? = nil, rotation: TimeInterval? = nil,
                 fidget: TimeInterval? = nil, dndEnd: TimeInterval? = nil, hideEnd: TimeInterval? = nil,
                 pomodoro: TimeInterval? = nil, water: TimeInterval? = nil, stand: TimeInterval? = nil,
                 weather: TimeInterval? = nil, updateCheck: TimeInterval? = nil, location: TimeInterval? = nil,
-                eyedrops: TimeInterval? = nil) {
+                eyedrops: TimeInterval? = nil, customReminders: TimeInterval? = nil) {
         self.quiet = quiet
         self.doze = doze
         self.rotation = rotation
@@ -64,6 +72,7 @@ public struct HousekeepingDeadlines: Equatable, Sendable {
         self.updateCheck = updateCheck
         self.location = location
         self.eyedrops = eyedrops
+        self.customReminders = customReminders
     }
 
     public subscript(task: HousekeepingTask) -> TimeInterval? {
@@ -81,6 +90,7 @@ public struct HousekeepingDeadlines: Equatable, Sendable {
         case .updateCheck: return updateCheck
         case .location: return location
         case .eyedrops: return eyedrops
+        case .customReminders: return customReminders
         }
     }
 

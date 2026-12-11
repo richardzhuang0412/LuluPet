@@ -1782,7 +1782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .rotation: rotationDue = nil; rotateOutfit()
         case .dndEnd: checkDNDExpiry(reason: "timer")
         case .hideEnd: hideTimeUp()
-        case .pomodoro, .water, .stand: tools.run(task)   // v0.10
+        case .pomodoro, .water, .stand, .customReminders: tools.run(task)
         case .eyedrops: eyedrops.run(task)   // v0.18
         case .weather: refreshWeather(force: true)   // v0.12: the job only exists (and is only due) when weather is needed
         case .updateCheck: updater.runAuto()   // v0.14: the daily update check

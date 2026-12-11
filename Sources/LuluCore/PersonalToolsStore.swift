@@ -35,6 +35,11 @@ public final class PersonalToolsStore: @unchecked Sendable {
 
     public func setReminder(_ r: ActiveTimeReminder?, for kind: ReminderKind) { save(r, "reminder.\(kind.rawValue)") }
 
+    public var customReminders: [CustomReminder] {
+        get { load("customReminders") ?? [] }
+        set { save(newValue, "customReminders") }
+    }
+
     /// v0.14.4 key `remindSnooze.water` / `remindSnooze.stand` (JSON `{"ackOf", "at"}`; absent = none): which partner
     /// reminder the current 「等会儿」 answers. Additive; older versions ignore it.
     public func remindSnooze(_ kind: ReminderKind) -> RemindSnoozeOrigin? { load("remindSnooze.\(kind.rawValue)") }

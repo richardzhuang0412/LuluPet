@@ -477,6 +477,14 @@ final class ToolsPrefsModel: ObservableObject {
         set { if newValue != access.get() { access.set(newValue) } }
     }
 
+    var customReminders: [CustomReminder] {
+        get { access.getCustomReminders() }
+        set {
+            objectWillChange.send()
+            access.setCustomReminders(newValue)
+        }
+    }
+
     init(_ access: PersonalToolsController.SettingsAccess) {
         self.access = access
         bag = access.changed.sink { [weak self] in self?.objectWillChange.send() }
@@ -485,6 +493,7 @@ final class ToolsPrefsModel: ObservableObject {
 
 private struct ToolsPage: View {
     @ObservedObject var model: ToolsPrefsModel
+    @State private var showCustomReminders = false
     /// v0.18 眼药水 (EyeDropsController's model; one per app).
     @ObservedObject var eyedrops: EyeDropsPanelModel = .shared
     private static let accent = Color(red: 0.91, green: 0.54, blue: 0.29)
@@ -506,7 +515,11 @@ private struct ToolsPage: View {
             HStack(spacing: 8) {
                 Text("🧰").font(.system(size: 26))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("小工具").font(.system(size: 17, weight: .bold, design: .rounded))
+                    HStack {
+                        Text("小工具").font(.system(size: 17, weight: .bold, design: .rounded))
+                        Spacer(minLength: 8)
+                        Button("自定义提醒…") { showCustomReminders = true }
+                    }
                     Text(eyedrops.attached ? "番茄钟、喝水、站立和眼药水提醒；改了马上生效" : "番茄钟、喝水和站立提醒；改了马上生效")
                         .font(.system(size: 12, design: .rounded)).foregroundStyle(.secondary)
                 }
@@ -549,6 +562,7 @@ private struct ToolsPage: View {
             }
         }
         .padding(22)
+        .sheet(isPresented: $showCustomReminders) { CustomRemindersView(model: model) }
     }
 
     // MARK: 眼药水 (v0.18)

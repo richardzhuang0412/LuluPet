@@ -1990,6 +1990,65 @@ do {
     check(ActiveTimeReminder.awayThreshold == 300 && ActiveTimeReminder.snoozeDelay == 600, "reminder constants")
 }
 
+// MARK: Custom reminders
+do {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+
+    let times = CustomReminder.Schedule.parseDailyTimes("16:00，10:00, 12:00, 10:00")
+    check(times == [600, 720, 960] && CustomReminder.Schedule.parseDailyTimes("10:00, 24:00") == nil,
+          "custom reminder: validates, sorts and deduplicates fixed times")
+    var daily = CustomReminder(title: "休息", schedule: .daily(minutes: times ?? []), anchor: date(11, 9))
+    for (hour, next) in [(10, date(11, 12)), (12, date(11, 16)), (16, date(12, 10))] {
+        check(daily.advanceIfDue(at: date(11, hour), calendar: calendar), "custom reminder: daily \(hour):00 fires")
+        check(daily.deadline(calendar: calendar) == next, "custom reminder: advances to the next fixed time")
+    }
+    check(!daily.advanceIfDue(at: date(11, 16), calendar: calendar), "custom reminder: no duplicate at the same time")
+
+    var interval = CustomReminder(title: "走一走", schedule: .interval(minutes: 45), anchor: date(11, 9))
+    check(!interval.advanceIfDue(at: date(11, 9, 44)), "custom reminder: interval doesn't fire early")
+    check(interval.advanceIfDue(at: date(11, 10, 30)) && interval.deadline() == date(11, 11, 15),
+          "custom reminder: missed intervals coalesce into one and restart the interval")
+
+    var shortInterval = CustomReminder(title: "起来活动", schedule: .interval(minutes: 1), anchor: date(11, 9))
+    check(shortInterval.advanceIfDue(at: date(11, 9, 1)), "custom reminder: short interval fires")
+    shortInterval.snooze(at: date(11, 9, 1))
+    check(shortInterval.deadline() == date(11, 9, 11) && !shortInterval.advanceIfDue(at: date(11, 9, 2)),
+          "custom reminder: snooze holds a due interval for ten minutes")
+    check(shortInterval.advanceIfDue(at: date(11, 9, 11)) && shortInterval.deadline() == date(11, 9, 12),
+          "custom reminder: a snoozed interval fires once and resumes its schedule")
+
+    var later = CustomReminder(title: "听一听", schedule: .daily(minutes: [720, 960]), anchor: date(11, 9))
+    check(later.advanceIfDue(at: date(11, 12), calendar: calendar), "custom reminder: midday time fires before snooze")
+    later.snooze(at: date(11, 12))
+    check(later.deadline(calendar: calendar) == date(11, 12, 10), "custom reminder: snooze also applies to fixed times")
+    check(later.edited(title: "改名", schedule: later.schedule, enabled: true, at: date(11, 12, 2)).snoozeUntil == date(11, 12, 10),
+          "custom reminder: changing the name keeps the snooze")
+    check(later.edited(title: later.title, schedule: .interval(minutes: 30), enabled: true, at: date(11, 12, 2)).deadline() == date(11, 12, 32),
+          "custom reminder: changing the schedule clears the snooze")
+    check(later.edited(title: later.title, schedule: later.schedule, enabled: false, at: date(11, 12, 2)).deadline() == nil,
+          "custom reminder: pausing clears the snooze")
+
+    let paused = CustomReminder(title: "暂停", schedule: .interval(minutes: 45), anchor: nil)
+    let key = "lulu-custom-reminder-test-\(UUID())"
+    let defaults = UserDefaults(suiteName: key)!
+    defer { defaults.removePersistentDomain(forName: key) }
+    let store = PersonalToolsStore(defaults: defaults)
+    check(store.customReminders.isEmpty && paused.deadline() == nil, "custom reminder: older profiles and paused items arm nothing")
+    store.customReminders = [interval, daily, paused, later]
+    check(PersonalToolsStore(defaults: defaults).customReminders == [interval, daily, paused, later],
+          "custom reminder: rules, anchors, pauses and snoozes persist")
+    check(later.advanceIfDue(at: date(11, 12, 10), calendar: calendar) && later.deadline(calendar: calendar) == date(11, 16),
+          "custom reminder: completing a snooze preserves the next fixed time")
+    let nextDue = date(11, 11, 15).timeIntervalSince1970
+    let deadlines = HousekeepingDeadlines(customReminders: nextDue)
+    check(Housekeeping.due(deadlines, uptime: 1, wall: nextDue) == [.customReminders],
+          "custom reminder: the housekeeping timer uses the wall clock")
+}
+
 do {
     var cal = Calendar(identifier: .gregorian)
     cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!

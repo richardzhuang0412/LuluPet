@@ -33,6 +33,8 @@ final class PersonalToolsController {
     struct SettingsAccess {
         var get: () -> ToolsSettings
         var set: (ToolsSettings) -> Void
+        var getCustomReminders: () -> [CustomReminder]
+        var setCustomReminders: ([CustomReminder]) -> Void
         /// B12: fires (before the change) whenever the live settings change, from any source (menu, panel, Settings).
         var changed: AnyPublisher<Void, Never>
     }
@@ -51,6 +53,8 @@ final class PersonalToolsController {
     private var pomodoro: PomodoroState
     private var waterLog: WaterLog
     private var reminders: [ReminderKind: ActiveTimeReminder] = [:]
+    private var customReminders: [CustomReminder]
+    private var presentedCustomReminders: Set<UUID> = []
     /// `--demo-pomodoro`: short phases for this run (not saved).
     private var demoPomodoroConfig: PomodoroConfig?
     private var observers: [NSObjectProtocol] = []
@@ -78,6 +82,8 @@ final class PersonalToolsController {
     var settingsAccess: SettingsAccess {
         SettingsAccess(get: { [weak self] in self?.settings ?? ToolsSettings() },
                        set: { [weak self] in self?.apply(settings: $0) },
+                       getCustomReminders: { [weak self] in self?.customReminders ?? [] },
+                       setCustomReminders: { [weak self] in self?.apply(customReminders: $0) },
                        changed: panel.objectWillChange.map { _ in () }.eraseToAnyPublisher())
     }
 
@@ -87,6 +93,7 @@ final class PersonalToolsController {
         settings = store.settings
         pomodoro = store.pomodoro
         waterLog = store.waterLog
+        customReminders = store.customReminders
         panel.apply = { [weak self] in self?.apply(settings: $0) }
         panel.act = { [weak self] in self?.menuAction($0) }
         panel.openSettings = { [weak self] in self?.onOpenSettings?() }
@@ -138,6 +145,11 @@ final class PersonalToolsController {
         d.pomodoro = pomodoroDue
         d.water = reminderDue[.water]
         d.stand = reminderDue[.stand]
+        if !customReminders.isEmpty, !env.blocked(), env.pet() != nil {
+            d.customReminders = customReminders.compactMap { reminder in
+                presentedCustomReminders.contains(reminder.id) ? nil : reminder.deadline()
+            }.min()?.timeIntervalSince1970
+        }
     }
 
     func run(_ task: HousekeepingTask) {
@@ -145,6 +157,7 @@ final class PersonalToolsController {
         case .pomodoro: pomodoroStep(reason: "timer")
         case .water: reminderStep(.water)
         case .stand: reminderStep(.stand)
+        case .customReminders: customReminderStep()
         default: break
         }
     }
@@ -304,6 +317,49 @@ final class PersonalToolsController {
     }
 
     // MARK: Reminders
+
+    private func customReminderStep() {
+        guard !env.blocked(), env.pet() != nil else { return }
+        let now = Date()
+        var due: [CustomReminder] = []
+        for index in customReminders.indices {
+            guard !presentedCustomReminders.contains(customReminders[index].id),
+                  customReminders[index].advanceIfDue(at: now) else { continue }
+            due.append(customReminders[index])
+        }
+        guard !due.isEmpty else { return }
+        store.customReminders = customReminders
+        for reminder in due {
+            presentedCustomReminders.insert(reminder.id)
+            env.showBubble(BubbleItem(
+                header: "⏰ 自定义提醒", content: .text(reminder.title), message: nil,
+                buttons: [BubbleButton(title: "完成了", action: { [weak self] in self?.finishCustomReminder(reminder) }),
+                          BubbleButton(title: "等会儿", action: { [weak self] in self?.finishCustomReminder(reminder, snooze: true) })],
+                onClose: { [weak self] in self?.finishCustomReminder(reminder) }))
+        }
+    }
+
+    private func finishCustomReminder(_ shown: CustomReminder, snooze: Bool = false) {
+        guard presentedCustomReminders.remove(shown.id) != nil else { return }
+        defer { env.needsArm() }
+        guard let index = customReminders.firstIndex(where: {
+            $0.id == shown.id && $0.anchor == shown.anchor && $0.schedule == shown.schedule
+        }) else { return }
+        let now = Date()
+        if snooze {
+            customReminders[index].snooze(at: now, delay: testSnoozeDelay ?? ActiveTimeReminder.snoozeDelay)
+        } else if !customReminders[index].advanceIfDue(at: now) {
+            return
+        }
+        store.customReminders = customReminders
+    }
+
+    private func apply(customReminders new: [CustomReminder]) {
+        guard new != customReminders else { return }
+        customReminders = new
+        store.customReminders = new
+        env.needsArm()
+    }
 
     private func interval(_ kind: ReminderKind) -> TimeInterval {
         kind == .water ? settings.waterInterval : settings.standInterval
