@@ -147,15 +147,33 @@ public struct OutfitChoice: Equatable, Sendable {
     public var title: String
     public var current: Bool
     public var enabled: Bool
+    /// v0.28: a trial outfit (outfits.json `"trial": true`), shown in the 「试玩造型」 submenu.
+    public var trial: Bool = false
+
+    public init(name: String, title: String, current: Bool, enabled: Bool, trial: Bool = false) {
+        self.name = name
+        self.title = title
+        self.current = current
+        self.enabled = enabled
+        self.trial = trial
+    }
+
+    /// Submenu title for the trial outfits.
+    public static let trialMenuTitle = "试玩造型"
 
     /// Seasonal outfits are marked 节日限定 and can only be chosen in season (or when it is the pinned one).
+    /// v0.28: `trials` are flagged `trial` and listed after the regular ones (each group in preference order);
+    /// a trial outfit can always be chosen (its season, if any, only matters to the rotation, which skips it).
     public static func list(outfits: [String], labels: [String: String], seasons: [String: String], current: String?,
-                            pinned: String?, on date: Date, calendar: Calendar = OutfitSeason.calendar) -> [OutfitChoice] {
-        outfits.map { o in
-            let seasonal = seasons[o] != nil
+                            pinned: String?, on date: Date, calendar: Calendar = OutfitSeason.calendar,
+                            trials: Set<String> = []) -> [OutfitChoice] {
+        let rows = outfits.map { o in
+            let trial = trials.contains(o)
+            let seasonal = seasons[o] != nil && !trial
             let label = labels[o] ?? o
             let ok = !seasonal || o == pinned || OutfitRules.isInSeason(o, seasons: seasons, on: date, calendar: calendar)
-            return OutfitChoice(name: o, title: seasonal ? label + "（节日限定）" : label, current: o == current, enabled: ok)
+            return OutfitChoice(name: o, title: seasonal ? label + "（节日限定）" : label, current: o == current, enabled: ok, trial: trial)
         }
+        return rows.filter { !$0.trial } + rows.filter(\.trial)
     }
 }

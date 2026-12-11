@@ -101,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var demoReminders: [(ReminderKind, TimeInterval)] = []   // --demo-reminder water@5,stand@9: that bubble pops at T s
         var demoMenuTools: String?         // --demo-menu-tools pomodoro|reminders: --demo-menu pops up that submenu instead
         var demoSnoozeDelay: TimeInterval?   // --demo-snooze-delay S: 等会儿 asks again after S s (test only)
-        var demoOutfitSteps: [(String, TimeInterval)] = []   // --demo-outfit change@2,back@4,choose:bear@6
+        var demoOutfitSteps: [(String, TimeInterval)] = []   // --demo-outfit change@2,back@4,choose:bear@6,happy@8
         // v0.11 modes (Task 2: welcome / settings / solo)
         var demoWelcome: Int?              // --demo-welcome N: open the welcome window on step N (1 mode, 2 character, 3 city, 4 pairing)
         var demoMode: PairMode?            // --mode solo|couple|friend: the mode of the --demo dummy config (and of --demo-welcome)
@@ -1659,7 +1659,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 setPinnedOutfit(pinned, for: character)
             }
             let forced = options.outfit.flatMap { all.contains($0) ? $0 : nil }
-            guard let o = forced ?? pinned ?? OutfitRules.launchOutfit(all, seasons: seasons, on: today) else {
+            guard let o = forced ?? pinned ?? OutfitRules.launchOutfit(sprites.regularOutfits(for: character), seasons: seasons, on: today) else {
                 NSLog("LuluPet: no sprites for %@ under %@", character.rawValue, sprites.root.path)
                 return
             }
@@ -2321,13 +2321,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isOutfitPinned: Bool { petCharacter.flatMap(pinnedOutfit(for:)) != nil }
 
     private func refreshOutfitMenu() {
-        let count = petCharacter.map { sprites.outfits(for: $0).count } ?? 0
+        let count = petCharacter.map { sprites.regularOutfits(for: $0).count } ?? 0
         statusMenu.setOutfitChangeEnabled(count > 1)
         statusMenu.setOutfitPinned(isOutfitPinned)
         guard let character = petCharacter else { return }
         let all = sprites.outfits(for: character)
         statusMenu.setOutfitChoices(OutfitChoice.list(outfits: all, labels: sprites.labels(for: character), seasons: sprites.seasons(for: character),
-                                                      current: outfit, pinned: pinnedOutfit(for: character), on: today),
+                                                      current: outfit, pinned: pinnedOutfit(for: character), on: today,
+                                                      trials: sprites.trials(for: character)),
                                     canGoBack: store.outfitHistory(for: character).canGoBack(valid: all, current: outfit))
     }
 
@@ -2403,7 +2404,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     private func switchToOtherOutfit(reason: String) -> String? {
         guard let pet, let character = petCharacter else { return nil }
-        guard let o = OutfitRules.next(after: outfit, outfits: sprites.outfits(for: character),
+        // v0.28: the rotation and 换个造型 never pick a trial outfit (those are only in 选择造型 → 试玩造型).
+        guard let o = OutfitRules.next(after: outfit, outfits: sprites.regularOutfits(for: character),
                                        seasons: sprites.seasons(for: character), on: today, using: &outfitRNG) else { return nil }
         if let old = outfit { rememberOutfit(old, for: character) }   // v0.8 换回上一个
         outfit = o
@@ -3549,6 +3551,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSLog("[lulu] demo: outfit %@", step)
                 if step == "change" { self.changeOutfit() } else if step == "back" { self.outfitBack() } else if step == "pin" { self.togglePin() }
                 else if step.hasPrefix("choose:") { self.chooseOutfit(String(step.dropFirst(7))) }
+                else if step == "happy" { self.pet?.playOnce(.happy) }   // v0.28 outfit review recordings
                 NSLog("[lulu] outfit menu: %@ (pinned %@)", self.statusMenu.outfitMenuDescription, self.petCharacter.flatMap(self.pinnedOutfit(for:)) ?? "-")
             }
         }

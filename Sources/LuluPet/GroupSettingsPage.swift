@@ -43,8 +43,10 @@ final class GroupSettingsModel: ObservableObject {
 
     func outfits(_ c: PetCharacter) -> [(id: String, label: String)] {
         guard let ctl = controller, let role = Role(rawValue: c.rawValue) else { return [] }
-        let labels = ctl.env.sprites.labels(for: role)
-        return ctl.env.sprites.outfits(for: role).map { ($0, labels[$0] ?? $0) }
+        let labels = ctl.env.sprites.labels(for: role), trials = ctl.env.sprites.trials(for: role)
+        // v0.28 trial outfits last, marked 试玩 (like 选择造型 → 试玩造型).
+        return ctl.env.sprites.regularOutfits(for: role).map { ($0, labels[$0] ?? $0) }
+            + ctl.env.sprites.outfits(for: role).filter(trials.contains).map { ($0, (labels[$0] ?? $0) + "（试玩）") }
     }
 
     func refresh() {

@@ -235,10 +235,14 @@
               大多数电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-x64.exe">LuluPet-Windows-Setup-x64.exe</a><br>
               骁龙（Snapdragon）等 ARM 电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-arm64.exe">LuluPet-Windows-Setup-arm64.exe</a><br>
               不知道是哪种：「设置 → 系统 → 系统信息」里「系统类型」写 x64 就选第一个，写 ARM 就选第二个。双击安装，被拦的话见 <a href="#windows-blocked">下面</a>。</td></tr>
+            <tr><th>🐧 Linux</th><td>Ubuntu / Debian 等用 .deb，别的发行版用 .AppImage（不用安装）。<br>
+              一般的电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.deb">LuluPet-Linux-x64.deb</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.AppImage">.AppImage</a><br>
+              ARM 电脑（树莓派 5 等）：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.deb">LuluPet-Linux-arm64.deb</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.AppImage">.AppImage</a><br>
+              不知道是哪种：终端里 <code>uname -m</code> 显示 x86_64 选第一个，aarch64 选第二个。.deb 用 <code>sudo apt install ./LuluPet-Linux-x64.deb</code> 安装，再从应用列表打开「噜噜桌宠」；菜单在顶栏右上角的 🍊。</td></tr>
             <tr><th>🌐 网页版</th><td>公司电脑、装不了软件时：用 Chrome 或 Edge 打开 <a href="./">app.richzlulupet.com</a> 就能用，不用下载（有安静的「极简模式」）。</td></tr>
             <tr><th>📱 iPhone</th><td>用 Safari 打开 <a href="./">app.richzlulupet.com</a> → 点「分享」→ <b>添加到主屏幕</b>，以后从主屏幕的噜噜图标打开。</td></tr>
           </table>
-          <p>Mac、Windows、网页版可以混着用，同一个配对码、同一个群都行。</p>
+          <p>Mac、Windows、Linux、网页版可以混着用，同一个配对码、同一个群都行。</p>
         </div>
       </details>
 
@@ -275,6 +279,7 @@
           <ul>
             <li><b>Mac</b>：点菜单栏 🍊 → <b>检查更新…</b>（有新版本时宠物也会冒出「有新版本 · 更新」），点一下自动下载、替换、重启。App 要放在「应用程序」文件夹里才能一键更新。</li>
             <li><b>Windows</b>：托盘 🍊 菜单里出现「⬆️ 有新版本 · 去下载」时，下载新的安装包（链接见<a href="#install">怎么下载安装</a>），直接双击覆盖安装。</li>
+            <li><b>Linux</b>：托盘 🍊 菜单里出现「⬆️ 有新版本 · 去下载」时，下载新的 .deb 再 <code>sudo apt install</code> 一次（AppImage 换成新文件）。</li>
             <li><b>网页版 / iPhone</b>：不用下载，看到「网页版有更新 · 刷新」点一下就好。</li>
           </ul>
           <p>配对、聊天记录和设置都会保留。两个人最好都用新版本。</p>
@@ -287,6 +292,7 @@
           <ul>
             <li><b>Mac</b>：🍊 → <b>退出</b>，再把「应用程序」里的 LuluPet 拖进废纸篓。</li>
             <li><b>Windows</b>：「设置 → 应用 → 已安装的应用」→ 找到「噜噜桌宠」→ 卸载。它会问要不要连数据一起删：选「否」的话，以后重装还能接着用。</li>
+            <li><b>Linux</b>：<code>sudo apt remove lulupet</code>（AppImage 直接删掉文件）。配对、聊天记录和设置留在 <code>~/.config/lulupet</code>，以后重装还能接着用，不要了可以删掉这个文件夹。</li>
             <li><b>网页版</b>：设置 → 连接 → 改连接设置… → <b>清除本机设置</b>，或者在浏览器里删掉这个网站的数据。装成 App 的，像普通 App 一样删掉。</li>
             <li><b>iPhone</b>：长按主屏幕上的噜噜图标 → 删除。</li>
           </ul>

@@ -555,3 +555,52 @@ WebSocket），而**每一次写**（55 秒一次的 presence 保活、消息、
 
   超出 $5 的部分：3000 人时 $66.37 → $0.47。要在真实账号上确认的：Worker 原样转交升级之后不再为这条连接计费（文档只说「建立连接需要
   一个请求」）、自动回复的 ping 是否算进 20:1。
+
+## 31. 噜妹两套新造型：草莓蛋糕裙（`strawberry`）、香芋紫背带裙（`lilac`）（v0.28）
+
+- 纯加东西：噜妹的造型名多了 `strawberry` / `lilac`（发出后**永远不能改名 / 复用**），排在 `pinkhood` 后面；噜妹 9 → 11 套，两只一共 20 → 22 套。都不是节日限定（`outfits.json` 只有 `label`）。线上格式、Firebase / 中转规则都不变：造型名本来就是任意的短字符串（≤ 64，不带 `/`、`..`），服务器不认造型名。
+- **老版本收到不认识的造型名**（消息的 `outfit`、presence 的 `outfit`、群成员资料 / presence 的 `outfit`）都已有兜底，不会崩、不会空白：
+  - 串门：`OutfitRules.visitorOutfit`（网页 `visitorOutfit`）——本机没有这套就穿该角色的默认造型（`lace`）。
+  - 「想 TA」泡泡：`ThinkOutfit.pick`——不认识的造型名退回「TA 最近一条消息的造型 → 默认造型」（第 12 节）。
+  - 客厅：Mac `GroupController.restyle`、网页 / Windows `lounge/clips.js lookOf`——只用本机有的造型，没有就画默认造型。
+  - 固定的造型 / 「换回上一个」：只在本机保存；装了新版本固定了新造型、再装回老版本时 `OutfitRules.resolvePin` 改成固定默认造型，历史栈里不存在的名字弹出时跳过（第 1 节 `pinnedOutfit` / `outfitHistory`）。
+- 也就是说：新版本的噜妹穿着草莓蛋糕裙去老版本那边串门，老版本那边看到的是蕾丝帽（默认造型），对方升级以后就对了。
+- 两套都只用自己的衣服（tasks/lessons.md 2026-12-01）：缺的动作和片段（`run` / `wave`、番茄钟专注的读书片段、喝水 / 站起来提醒的片段、表情反应片段）按原来的规则退回本造型自己的 idle / happy / react / quiet，不会中途换衣服；合体动画和天气片段照旧（和其他造型一样，是允许的例外）。对照表（预览图和处理细节在本地 `design/outfits-v2/build/README.md`）：
+
+  | 场合 | 草莓蛋糕裙 `strawberry`（`costume_lumei_strawberry_*`，`tools/make_strawberry_sources.py` 从 `lumei_more_07` 切出） | 香芋紫背带裙 `lilac` |
+  |---|---|---|
+  | idle / 停留姿势 | `idle_01`（第 31–52 帧来回播） | `lumei_clap_01` 第 3–34 帧 |
+  | quiet | `idle_01` 第 10 帧 | `lumei_clap_01` 第 9 帧 |
+  | react | `react_01`（捧手咯咯笑） | `lumei_dance_01` 第 15–27 帧 |
+  | happy | `happy_01`（大笑挥手） | `lumei_dance_02` 第 19–36 帧 |
+  | sleep | `fidget_01` 第 22 帧（闭眼）呼吸 | `lumei_dance_01` 第 18 帧（闭眼）呼吸 |
+  | 小动作 | `fidget_01`、`fidget_02` | `lumei_dance_01` 第 1–39 帧、`lumei_dance_02` 第 0–18 帧 |
+  | run / wave | 自己的 idle + 颠着走 / happy | 同左 |
+  | 单击搞笑片段、表情反应片段、喝水 / 站起来 / 休息 / 眼药水 | 没有（都只画了默认造型）→ react / happy | 同左 |
+  | 番茄钟专注 | quiet 静止帧 | 同左 |
+  | 客厅 | 走 = idle，拖 = react，跳 = happy，挥手 = react，困了 = sleep，嘘 / 专注 = quiet | 同左 |
+- `assets/cutout_fixes.json` 新选项 `"padTop": N`（`tools/build_sprites.py`）：抠图裁好以后在上面加 N 行透明，草莓蛋糕裙的原片取景顶满画面，不加的话在 App 里比别的套大一圈（App 把待机画布画成 170 pt 高）。只影响打包时生成的帧。
+- 网页 / Windows：`web/assets/manifest.json` 的 `characters.lumei.order` / `outfits` 多了两项，字段不变（第 20 节：manifest 的字段只能加）；老的网页缓存里的旧 manifest 没有这两套，同样走上面的兜底。没有新的本地设置键。
+
+## 32. 试玩造型（`"trial": true`）：只在「选择造型 → 试玩造型」里，不参加自动换装（v0.28 评审分支）
+
+- 25 套待评审的造型（噜妹 5 套：`dotdress` `pinkbear` `knitset` `tutu` `sunhat`；噜噜 20 套：`knitset` `frogcap` `ninja` `redcoat` `leafhood` `nightcap` `crayfish` `stitch` `bunnyhat` `bearwings` `snowscarf` `dino` `hula` `watermelon` `fairy` `robe` `crocbox` `army` `cowboy` `santa`）在 `assets/sprites.json` 里标了 `"trial": true`，原样写进 `Resources/Sprites/<角色>/outfits.json` 和 `web/assets/manifest.json` 的 `characters.<角色>.outfits.<id>.trial`（第 20 节：只加字段）。排在正式造型后面；正式造型还是噜噜 11 + 噜妹 11。
+- 新版本的规则（Mac `SpriteCatalog.trials` / `regularOutfits`、`OutfitChoice.list(trials:)`；网页 / Windows / Android `core/outfits.js regularOutfits`、`choices(..., trials)`、`ui/outfits.js outfitMenu`）：
+  - 「选择造型」里正式造型照旧，试玩的放在最后一个子菜单「试玩造型」里，随时能选（`santa` 虽然标了 `christmas`，在试玩菜单里不受季节限制）。
+  - 启动时的造型、每 30 分钟自动换装、「换个造型」**只从正式造型里挑**，所以用户不会被自动换成试玩造型；圣诞节优先也只给 `xmastree`。手动选了试玩造型、没固定的话，下一次自动换装会换回正式造型；固定了就一直穿着（和固定别的造型一样）。
+  - 群设置 / 网页客厅的造型下拉框：试玩的排在最后，名字后面加「（试玩）」。网页「单人设置」里不列试玩造型（和节日限定一样）。
+- 老版本：不认识 `trial` 字段（`OutfitIndex` 只读 `season` / `label`），会把试玩造型当普通造型（菜单里混在一起、参加自动换装）——只有装了这个评审分支打包的 App 才有这些造型，所以不影响线上用户。对方是老版本、我穿试玩造型串门：老版本没有这套 → 默认造型（第 31 节的兜底）。
+- 正式上线某一套 = 在 `assets/sprites.json` 里去掉它的 `"trial": true` 重新打包；不要的 = 删掉条目（造型名已经发出过就**不能复用**）。
+- **发版时（第 33 节）**：评审完，`stitch`、`cowboy` 删掉，其余 23 套都去掉了 `"trial": true`，所以发出去的 App / 网页里**没有试玩造型**；试玩造型的代码留着（没有试玩造型时「试玩造型」子菜单不出现），以后再有待评审的造型照这一节的规则走。
+
+## 33. 23 套新造型转正，删掉星际宝贝和牛仔（v0.28）
+
+- 评审结果（主人定的）：噜噜 `stitch`（星际宝贝连体衣，像迪士尼的史迪奇，有版权风险）和 `cowboy`（牛仔，素材不完整）**删掉**——`assets/sprites.json` 条目、只有它们用的源 GIF（`costume_lulu_stitch_idle_01`、`costume_lulu_cowboy_01` / `_02`）、`SOURCES.txt` 行、`cutout_fixes.json` 条目、生成的 `Resources/` 片段和网页精灵图都没了。这两个名字**永远不要复用**（评审分支打包的 App 发出过）。
+- 其余 23 套去掉 `"trial": true`，成了普通造型：进「选择造型」的普通列表、启动时的造型、每 30 分钟自动换装和「换个造型」，和别的造型一样。排在原来的造型后面，大致按评审分数从好到差：
+  - 噜噜（11 → 29）：`frogcap` `leafhood` `bearwings` `robe` `knitset` `redcoat` `nightcap` `dino` `hula` `crayfish` `fairy` `ninja` `bunnyhat` `snowscarf` `watermelon` `crocbox` `army` `santa`
+  - 噜妹（11 → 16）：`dotdress` `pinkbear` `knitset` `tutu` `sunhat`
+  - 一共 45 套（第 31 节的 `strawberry` / `lilac` 算在噜妹的 11 套里）。
+- `santa`（圣诞老人）保留 `"season": "christmas"`：现在和圣诞树一样是「节日限定」，只在 12 月能选、参加自动换装（当季权重 4，和圣诞树一样）；12 月启动时的造型还是圣诞树（排在前面的当季造型优先）。
+- 线上格式、Firebase / 中转规则都不变（造型名是任意短字符串，服务器不认造型名）；`outfits.json` / manifest 只是多了条目、少了 `trial` 字段。
+- **老版本收到不认识的造型名**（我穿着 `frogcap` 串门、发消息、群里的 presence）：第 31 节的兜底照旧——串门 `OutfitRules.visitorOutfit` / 网页 `visitorOutfit` 退回该角色的默认造型，「想 TA」泡泡 `ThinkOutfit.pick` 退回最近一条消息的造型 → 默认造型，客厅 Mac `GroupController.restyle`、网页 / Windows `lounge/clips.js lookOf` 只用本机有的造型。不会崩、不会空白，对方升级以后就对了。
+- 装过评审分支（有试玩造型）的 App 再装正式版：固定的是 `stitch` / `cowboy` 的话，`OutfitRules.resolvePin` 改成固定第一套能穿的造型；「换回上一个」历史里的这两个名字弹出时跳过（第 1 节）。

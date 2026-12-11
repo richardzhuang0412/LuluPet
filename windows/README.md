@@ -4,6 +4,8 @@
 >
 > 角色形象、动图和声音的版权归原作者所有，只供个人、非商业使用，详见 [NOTICE.md](../NOTICE.md)。
 
+同一份代码也打 Linux 的 .deb / AppImage（Linux 上的差别在 `linux.js`），见 [linux/README.md](../linux/README.md)。
+
 它把仓库里的网页版（`web/`）放进一个透明、无边框、置顶的窗口里，再加上 Mac 版的原版音效（`Resources/Sounds/`）。在同步上它就是网页版，所以能和 Mac、网页版、手机网页互通。
 
 ## 有什么

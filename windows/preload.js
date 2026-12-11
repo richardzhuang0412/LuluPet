@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("luluDesktop", {
   demoConfig: meta.demoConfig || null,
   petHidden: !!meta.petHidden,   // 托盘把桌宠藏起来时页面重新加载：保持「看不见」
   version: meta.version || "0.21.3",
+  platform: meta.platform === "linux" ? "linux" : "windows",   // 同一份代码打的 Windows / Linux 版（只影响显示的字）
 
   // 上报窗口内可交互元素的 DIP 区域给主进程（由主进程用原生 screen.getCursorScreenPoint 做零 DPI 偏差穿透判定）
   updateHitRegions(payload) {

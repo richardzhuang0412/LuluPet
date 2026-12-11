@@ -19,10 +19,12 @@ export function createOutfits({ scheduler, onChange }) {
 
   const dict = (k) => { const v = store.get(k, {}); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
   const ids = () => outfitIds(character).map((o) => o.id);
+  const trials = () => outfitIds(character).filter((o) => o.trial).map((o) => o.id);
+  const regular = () => O.regularOutfits(ids(), trials());   // v0.28: launch choice + rotation never pick a 试玩 outfit
   const seasons = () => Object.fromEntries(outfitIds(character).filter((o) => o.season).map((o) => [o.id, o.season]));
   const pinned = () => O.resolvePin(dict("outfitPinned")[character] ?? null, ids(), seasons(), Date.now(), TZ);
   const own = () => outfitOf(character, pinned(), dict("outfitCurrent")[character], macOutfit,
-    O.launchOutfit(ids(), seasons(), Date.now(), TZ));
+    O.launchOutfit(regular(), seasons(), Date.now(), TZ));
   const stack = () => O.decodeHistory(dict("outfitHistory")[character]);
 
   function setOwn(id, pushOld = true) {
@@ -44,7 +46,7 @@ export function createOutfits({ scheduler, onChange }) {
 
   function change() {
     if (yielding) return;
-    setOwn(O.nextOutfit(own(), ids(), seasons(), Date.now(), TZ, Math.random));
+    setOwn(O.nextOutfit(own(), regular(), seasons(), Date.now(), TZ, Math.random));
   }
 
   return {
@@ -79,11 +81,11 @@ export function createOutfits({ scheduler, onChange }) {
       arm();
       onChange();
     },
-    /** 选择造型 rows: [{id, label, enabled}] (节日限定 ones only in their season or when pinned). */
+    /** 选择造型 rows: [{id, label, enabled, trial}] (节日限定 ones only in their season or when pinned; 试玩 ones last). */
     list() {
       const labels = Object.fromEntries(ids().map((id) => [id, outfitLabel(character, id)]));
-      return O.choices(ids(), labels, seasons(), own(), dict("outfitPinned")[character] ?? null, Date.now(), TZ)
-        .map((c) => ({ id: c.name, label: c.title, enabled: c.enabled }));
+      return O.choices(ids(), labels, seasons(), own(), dict("outfitPinned")[character] ?? null, Date.now(), TZ, trials())
+        .map((c) => ({ id: c.name, label: c.title, enabled: c.enabled, trial: !!c.trial }));
     },
     label: () => outfitLabel(character, yielding ? outfitOf(character, macOutfit) : own()),
   };

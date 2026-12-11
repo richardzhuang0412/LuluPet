@@ -1,4 +1,4 @@
-// LuluPet Windows 透明原生桌宠主进程
+// LuluPet Windows / Linux 透明原生桌宠主进程（同一份代码；Linux 的分支和细节在 linux.js，见 linux/README.md）
 // 负责：内嵌本地静态服务（零侵入复用官方 web/ 与 Resources/Sounds/）、透明无边框置顶窗、
 // 透明区域鼠标穿透、原生右键菜单、系统托盘 🍊、全局快捷键与开机自启。
 
@@ -25,7 +25,23 @@ const crypto = require("crypto");
 const updateCheck = require("./update-check");
 const { createFullscreenProbe } = require("./fullscreen");
 const { createNotifier } = require("./notify");
-const isFullscreenNow = createFullscreenProbe({ execFile: require("child_process").execFile });
+const linux = require("./linux");
+const IS_LINUX = process.platform === "linux";
+const { execFile } = require("child_process");
+// 全屏：Windows 问 shell32（fullscreen.js），Linux 问 X11（linux.js，xprop）
+const isFullscreenNow = IS_LINUX ? linux.createX11FullscreenProbe({ execFile }) : createFullscreenProbe({ execFile });
+
+// Linux：默认走 XWayland（linux.js ozonePlatform 的注释）。窗口后端在这个文件运行之前就选好了：app.commandLine.appendSwitch
+// 在这里只改到子进程（Ubuntu 虚拟机实测：从应用列表打开时主进程是 Wayland、GPU 进程是 X11，窗口建了却画不出来）。
+// 安装包的 .desktop 和开机自启项都带着 --ozone-platform=x11；从终端敲 lulupet 这种没带的，带上它重新启动一次自己。
+if (IS_LINUX) {
+  const ozone = linux.ozonePlatform({ argv: process.argv, env: process.env });
+  if (ozone) {
+    const [cmd, ...args] = linux.relaunchCommand({ argv: process.argv, execPath: process.execPath, env: process.env, ozone });
+    require("child_process").spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+    process.exit(0);
+  }
+}
 
 // ---- 命令行参数解析（同时支持 --key=value 与 --key value，兼容 Electron/Chromium 参数规范） ----
 function parseArgs(argv) {
@@ -65,13 +81,17 @@ const TRAY_ICON_PATH = path.join(WEB_DIR, "icons", "favicon-32.png");
 // userData 下面明确用 setPath 指定，不跟着名字走，所以改名不会搬走数据。
 app.setName("噜噜桌宠");
 
-// 按 profile 隔离 userData，保证双宠本地测试时 localStorage / IndexedDB 互不干扰
+// 按 profile 隔离 userData，保证双宠本地测试时 localStorage / IndexedDB 互不干扰。
+// Windows：%APPDATA%\LuluPet-Windows；Linux：~/.config/lulupet（XDG_CONFIG_HOME）。
+const DATA_DIR = IS_LINUX ? "lulupet" : "LuluPet-Windows";
 if (cli.profile && cli.profile !== "default") {
   const safe = cli.profile.replace(/[^a-zA-Z0-9_-]/g, "_");
-  app.setPath("userData", path.join(app.getPath("appData"), `LuluPet-Windows-${safe}`));
+  app.setPath("userData", path.join(app.getPath("appData"), `${DATA_DIR}-${safe}`));
 } else {
-  app.setPath("userData", path.join(app.getPath("appData"), "LuluPet-Windows"));
+  app.setPath("userData", path.join(app.getPath("appData"), DATA_DIR));
 }
+// Linux：窗口和通知认 lulupet.desktop（安装包里的那个，图标、名字「噜噜桌宠」从它来）
+if (IS_LINUX && typeof app.setDesktopName === "function") app.setDesktopName(`${linux.DESKTOP_ID}.desktop`);
 
 // 为不同 profile 分配稳定的本地端口，确保重启后 localStorage 与聊天记录完整保留
 function portForProfile(profile) {
@@ -134,7 +154,11 @@ let hitState = {
   regions: [],        // 宠物、气泡、缩放角等常驻命中区（相对于主窗口左上角的 DIP 矩形）
   toolsRect: null,    // 右上角 💬 / 🍊 悬浮按钮区（仅悬停激活期间命中）
   forceSolid: false,  // 拖拽中、菜单/弹窗打开时强制禁止穿透
+  visuals: [],        // Linux：看得见的特效（爱心、zzz、影子…），窗口形状要把它们包进去（linux.js shapeRects）
 };
+// Linux：点穿靠窗口形状（linux.js 开头的说明），鼠标在不在窗口里看 webContents 的 input-event（Wayland 下问不到全局位置）
+let pointerInside = false;
+let lastShapeKey = "";
 let lastIgnoreMouse = null;
 let hoverToolsVisible = false;
 let hoverHideDeadline = 0;
@@ -152,11 +176,33 @@ function setHoverTools(on) {
   }
 }
 
+// Linux：桌宠模式下窗口只保留宠物 / 气泡 / 特效 / 悬停按钮那几块（setShape）；设置卡片、极简面板、拖动中、菜单开着时是整个矩形。
+// 「整个矩形」要给一块盖住整个窗口的矩形：setShape([]) 在 Linux（X11）上是空形状，窗口整个看不见
+// （Ubuntu 虚拟机实测：第一次打开的设置卡片 IsViewable，屏幕上却什么都没有）。比窗口大没关系，窗口外的部分不算。
+const FULL_SHAPE = [{ x: 0, y: 0, width: 16384, height: 16384 }];
+function applyShape() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  let rects = FULL_SHAPE;
+  if (currentMode === "pet" && !hitState.forceSolid) {
+    const b = mainWin.getBounds();
+    rects = linux.shapeRects({
+      regions: hitState.regions, visuals: hitState.visuals, tools: hoverToolsVisible ? hitState.toolsRect : null,
+      width: b.width, height: b.height,
+    });
+  }
+  const key = JSON.stringify(rects);
+  if (key === lastShapeKey) return;
+  lastShapeKey = key;
+  mainWin.setShape(rects);
+}
+
 function applyMouseIgnore(ignore) {
   if (!mainWin || mainWin.isDestroyed()) return;
+  if (IS_LINUX) { applyShape(); return; }
   const want = currentMode === "pet" && !hitState.forceSolid && !!ignore;
   if (want === lastIgnoreMouse) return;
   lastIgnoreMouse = want;
+  if (cli.debug) console.log(`[hit:${cli.profile}] ignoreMouse=${want} cursor=${JSON.stringify(screen.getCursorScreenPoint())} bounds=${JSON.stringify(mainWin.getBounds())}`);
   // 不使用 forward: true，完全由主进程精确 DIP 坐标驱动，杜绝 Windows 125%/150% DPI 错位
   mainWin.setIgnoreMouseEvents(want);
 }
@@ -171,6 +217,22 @@ function startCursorHitPoller() {
     }
     if (hitState.forceSolid) {
       applyMouseIgnore(false);
+      return;
+    }
+
+    if (IS_LINUX) {
+      // 形状外的地方本来就点穿；这里只管右上角 💬 / 🍊 什么时候出现（鼠标在宠物上），坐标只在鼠标在窗口里时可信
+      const now = Date.now();
+      let hit = false;
+      if (pointerInside) {
+        const pt = screen.getCursorScreenPoint();
+        const b = mainWin.getBounds();
+        const rx = pt.x - b.x, ry = pt.y - b.y;
+        hit = hitState.regions.some((r) => pointInRect(rx, ry, r)) || (hoverToolsVisible && pointInRect(rx, ry, hitState.toolsRect));
+      }
+      if (hit) { hoverHideDeadline = now + 1800; setHoverTools(true); }
+      else if (hoverToolsVisible && now > hoverHideDeadline) setHoverTools(false);
+      applyShape();
       return;
     }
 
@@ -332,7 +394,9 @@ function startStaticServer() {
             )
             .replace(
               '<script type="module" src="js/app.js"></script>',
-              '<link rel="stylesheet" href="/desktop-bridge/desktop.css">\n  <script src="/desktop-bridge/desktop-early.js"></script>\n  <script type="module" src="js/app.js"></script>'
+              '<link rel="stylesheet" href="/desktop-bridge/desktop.css">\n  <script src="/desktop-bridge/desktop-early.js"></script>\n  ' +
+                (IS_LINUX ? '<script src="/desktop-bridge/linux-idle.js"></script>\n  ' : "") +   // Linux：空闲检测（renderer/linux-idle.js）
+                '<script type="module" src="js/app.js"></script>'
             );
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
           res.end(patched);
@@ -405,7 +469,16 @@ function applyAlwaysOnTop() {
 }
 
 // 应用开机自启设置（静默启动当前应用；兼容开发态与打包后独立 exe）
+// Linux：XDG autostart（~/.config/autostart/lulupet.desktop），linux.js。
 function applyAutoLaunch(enabled) {
+  if (IS_LINUX) {
+    linux.setAutostart(enabled, {
+      file: linux.autostartPath({ profile: cli.profile, home: app.getPath("home") }),
+      command: linux.launchCommand({ execPath: process.execPath, isPackaged: app.isPackaged, appDir: path.resolve(__dirname), profile: cli.profile, argv: process.argv }),
+      profile: cli.profile,
+    });
+    return;
+  }
   try {
     if (process.platform === "win32") {
       const args = app.isPackaged ? [] : [path.resolve(__dirname)];
@@ -516,6 +589,13 @@ function createMainWindow() {
   }
   // 默认允许接收事件，待渲染进程加载完成后立即启用逐像素透明穿透
   win.setIgnoreMouseEvents(false);
+  if (IS_LINUX) {
+    win.webContents.on("input-event", (_e, input) => {
+      const t = input && input.type;
+      if (t === "mouseLeave") pointerInside = false;
+      else if (t === "mouseMove" || t === "mouseEnter" || t === "mouseDown") pointerInside = true;
+    });
+  }
 
   // 处理 petmode.js 的 window.open("", "lulu-panel", ...)：弹出清爽的原生暖色面板窗口
   win.webContents.setWindowOpenHandler(({ url, frameName, features }) => {
@@ -718,11 +798,11 @@ function trayTemplate() {
     { label: statusLabel, enabled: false },
     { type: "separator" },
     {
-      label: isPetHiddenByTray ? "显示桌宠 (Ctrl+Alt+L)" : "隐藏桌宠 (Ctrl+Alt+L)",
+      label: (isPetHiddenByTray ? "显示桌宠" : "隐藏桌宠") + hotkeyHint("L"),
       click: () => togglePetVisible(),
     },
     ...(solo ? [] : [{
-      label: "💬 打开传话 (Ctrl+Alt+M)",
+      label: "💬 打开传话" + hotkeyHint("M"),
       click: () => {
         if (isPetHiddenByTray) togglePetVisible();
         sendToRenderer("openCompose");
@@ -794,7 +874,7 @@ function trayTemplate() {
     ...(newerVersion ? [{ label: `⬆️ 有新版本 v${newerVersion} · 去下载`, click: () => shell.openExternal(updateCheck.RELEASE_PAGE) }] : []),
     { type: "separator" },
     {
-      label: "退出噜噜桌宠 (Ctrl+Alt+Q)",
+      label: "退出噜噜桌宠" + hotkeyHint("Q"),
       click: () => app.quit(),
     },
   ];
@@ -814,7 +894,9 @@ function rebuildTrayMenu() {
 
 function createTray() {
   const iconFile = fs.existsSync(TRAY_ICON_PATH) ? TRAY_ICON_PATH : ICON_PATH;
-  const img = nativeImage.createFromPath(iconFile).resize({ width: 16, height: 16 });
+  // Linux 的托盘（AppIndicator）自己按面板高度缩放，给 32 px 的原图更清楚
+  const raw = nativeImage.createFromPath(iconFile);
+  const img = IS_LINUX ? raw : raw.resize({ width: 16, height: 16 });
   tray = new Tray(img);
   tray.on("click", () => {
     if (!mainWin || mainWin.isDestroyed()) return;
@@ -835,8 +917,15 @@ function openFirebaseGuide() {
   if (isWebURL(FIREBASE_GUIDE_URL)) shell.openExternal(FIREBASE_GUIDE_URL);
 }
 
+// 全局快捷键：Windows 和纯 X11 的 Linux 有；Wayland 会话（Ubuntu / Fedora 的默认）不注册：那里要走 GNOME 的「全局快捷键」
+// 门户，第一次打开会先弹一个英文的「Add Keyboard Shortcuts」确认框，而且 Ubuntu 26.04 虚拟机实测每次启动只响应第一次按键
+// （之后 Ctrl+Alt+L / M 都没反应）。与其半好不好，不如不注册，菜单上也不写快捷键；托盘 🍊 和右键宠物都能做同样的事。
+const HOTKEYS = !IS_LINUX || !linux.isWaylandSession(process.env);
+const hotkeyHint = (key) => (HOTKEYS ? ` (Ctrl+Alt+${key})` : "");
+
 // 注册全局快捷键（与 macOS 版保持一致的键位习惯）
 function registerShortcuts() {
+  if (!HOTKEYS) return;
   // 仅主默认实例注册全局热键，避免本地双宠测试实例互相抢占热键
   if (cli.profile && cli.profile !== "default") return;
   try {
@@ -896,7 +985,7 @@ ipcMain.on("desktop:getMetaSync", (event) => {
   const version = appVersion();
   const demoConfig = pendingDemoConfig;
   pendingDemoConfig = null;
-  event.returnValue = { profile: cli.profile, version, demoConfig, petHidden: isPetHiddenByTray };
+  event.returnValue = { profile: cli.profile, version, demoConfig, petHidden: isPetHiddenByTray, platform: IS_LINUX ? "linux" : "windows" };
 });
 
 ipcMain.on("desktop:getPrefsSync", (event) => {
@@ -926,6 +1015,7 @@ ipcMain.on("desktop:updateHitRegions", (_event, payload = {}) => {
     regions: Array.isArray(payload.regions) ? payload.regions : [],
     toolsRect: payload.toolsRect || null,
     forceSolid: !!payload.forceSolid,
+    visuals: Array.isArray(payload.visuals) ? payload.visuals : [],
   };
   if (hitState.forceSolid) applyMouseIgnore(false);
 });
@@ -937,6 +1027,7 @@ ipcMain.on("desktop:setIgnoreMouseEvents", (_event, ignore) => {
 ipcMain.on("desktop:setWindowMode", (_event, mode) => {
   if (!mainWin || mainWin.isDestroyed()) return;
   currentMode = mode || "pet";
+  if (IS_LINUX) applyShape();   // 设置卡片 / 极简面板马上恢复成整个矩形，不等下一轮
   const wa = screen.getPrimaryDisplay().workArea;
   if (mode === "setup") {
     mainWin.setIgnoreMouseEvents(false);
@@ -1161,9 +1252,10 @@ ipcMain.on("desktop:windowControl", (_event, action) => {
   } else if (action === "quit") app.quit();
 });
 
-ipcMain.handle("desktop:getSystemIdleSeconds", () => {
-  try { return powerMonitor.getSystemIdleTime(); } catch { return 0; }
-});
+const systemIdle = () => { try { return powerMonitor.getSystemIdleTime(); } catch { return 0; } };
+// Linux：XWayland 下 powerMonitor 只看得到 X11 窗口里的输入，先问 GNOME 的 Mutter（linux.js createIdleProbe）
+const idleSeconds = IS_LINUX ? linux.createIdleProbe({ execFile, fallback: systemIdle }) : systemIdle;
+ipcMain.handle("desktop:getSystemIdleSeconds", () => idleSeconds());
 
 // 噜噜客厅：「开黑集合」来的时候问一次前面是不是全屏程序（fullscreen.js）；是的话客厅不弹，只在托盘上记新消息
 ipcMain.handle("desktop:isFullscreen", (event) => (fromApp(event) ? isFullscreenNow() : false));
@@ -1251,6 +1343,8 @@ app.whenReady().then(async () => {
     console.error("[demo] 启动参数有误，忽略演示配对：\n" + demo.problems.join("\n"));
     dialog.showErrorBox("噜噜桌宠：演示配对参数有误", demo.problems.join("\n") + "\n\n这次不使用这些参数，请在「连接」页自己填写。");
   }
+  // Linux：自启文件里写的是程序的路径（AppImage 挪了位置、deb 升级都可能变），每次启动按现在的重写一遍
+  if (IS_LINUX && desktopPrefs.autoLaunch) applyAutoLaunch(true);
   createMainWindow();
   createTray();
   registerShortcuts();
@@ -1278,5 +1372,5 @@ app.on("window-all-closed", () => {
   app.quit();
 });
 
-// 测试用（web/tests/windows-solo.test.mjs）：托盘菜单的内容
-module.exports = { trayTemplate };
+// 测试用（web/tests/windows-solo.test.mjs、linux-desktop.test.mjs）：托盘菜单的内容、开机自启
+module.exports = { trayTemplate, applyAutoLaunch };

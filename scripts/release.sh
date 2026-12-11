@@ -11,6 +11,7 @@
 # (scripts/windows_installers.sh build; checked with `verify`), LuluPet-Windows-Setup-x64.exe / -arm64.exe are attached
 # to the release too, after a privacy scan of the unpacked apps with the same secrets as the public tree. Otherwise
 # the release is Mac-only and says why. Nothing is built for Windows here.
+# Linux: the same for dist/linux/ (scripts/linux_installers.sh build): LuluPet-Linux-{x64,arm64}.{deb,AppImage}.
 #
 # Signing: dist/LuluPet.zip is signed (Ed25519) by scripts/update_signing_key.sh and uploaded as LuluPet.zip.sig; the app
 # refuses unsigned updates. Needs the private key (~/.config/lulupet/update_signing_key) and a real public key in
@@ -285,8 +286,23 @@ windows_assets() {
   while IFS= read -r f; do WIN_ASSETS+=("$f"); ok "$(basename "$f") ($(du -h "$f" | cut -f1 | tr -d ' '))"; done <<< "$out"
 }
 
+# Linux packages for this release, the same way (dist/linux, scripts/linux_installers.sh). Sets LIN_ASSETS.
+LIN_ASSETS=()
+linux_assets() {
+  step "Linux 安装包 / Linux packages (dist/linux)"
+  local out
+  if ! out="$(scripts/linux_installers.sh verify "$VER" 2>&1)"; then
+    warn "不附带 Linux 安装包 / no Linux packages attached: $out"
+    warn "要附带的话先运行 / to attach them: scripts/linux_installers.sh build"
+    return 0
+  fi
+  scripts/linux_installers.sh scan "$TMP/needles" | sed 's/^/  /' || die "Linux 安装包隐私检查没通过 / Linux package privacy scan failed"
+  local f
+  while IFS= read -r f; do LIN_ASSETS+=("$f"); ok "$(basename "$f") ($(du -h "$f" | cut -f1 | tr -d ' '))"; done <<< "$out"
+}
+
 release_notes() {
-  WIN="${#WIN_ASSETS[@]}" python3 - "$VER" <<'PY'
+  WIN="${#WIN_ASSETS[@]}" LIN="${#LIN_ASSETS[@]}" python3 - "$VER" <<'PY'
 import json, sys
 for e in json.load(open("assets/changelog.json", encoding="utf-8")):
     if e["version"] == sys.argv[1]:
@@ -301,6 +317,10 @@ for e in json.load(open("assets/changelog.json", encoding="utf-8")):
             print("\nWindows 10 / 11：下载 `LuluPet-Windows-Setup-x64.exe`（大多数电脑）或 `-arm64.exe`（骁龙等 ARM 电脑），"
                   "双击安装；第一次会出现「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」"
                   "（[说明](https://github.com/richardzhuang0412/LuluConnect/blob/main/windows/README.md#安装windows-10--11)）。")
+        if os.environ.get("LIN", "0") != "0":
+            print("\nLinux（Ubuntu / Debian 等，x64 或 arm64）：下载 `LuluPet-Linux-x64.deb` 用 `sudo apt install ./LuluPet-Linux-x64.deb` 安装，"
+                  "或者用 `.AppImage`（加执行权限后双击）；ARM 电脑选 `-arm64`"
+                  "（[说明](https://github.com/richardzhuang0412/LuluConnect/blob/main/linux/README.md)）。")
 PY
 }
 
@@ -323,12 +343,13 @@ publish_github() {
   ok "github main → ${C:0:7}"
 
   windows_assets
+  linux_assets
   local notes; notes="$(release_notes)"
   mkdir -p "$TMP/asset"
   cp dist/LuluPet.zip "$TMP/asset/LuluPet.zip"   # the in-app updater downloads the asset named LuluPet.zip …
   cp dist/LuluPet.zip.sig "$TMP/asset/LuluPet.zip.sig"   # … and checks the signature in LuluPet.zip.sig
   scripts/update_signing_key.sh verify "$TMP/asset/LuluPet.zip" "$TMP/asset/LuluPet.zip.sig" || die "上传前签名校验失败 / signature check failed before upload"
-  local f; for f in ${WIN_ASSETS[@]+"${WIN_ASSETS[@]}"}; do cp "$f" "$TMP/asset/"; done
+  local f; for f in ${WIN_ASSETS[@]+"${WIN_ASSETS[@]}"} ${LIN_ASSETS[@]+"${LIN_ASSETS[@]}"}; do cp "$f" "$TMP/asset/"; done
   gh release create "v$VER" --repo "$REPO" --target main --title "v$VER" --notes "$notes" "$TMP/asset/"*
   ok "GitHub release v$VER（附件 $(cd "$TMP/asset" && ls | tr '\n' ' ')）"
 }
@@ -340,9 +361,10 @@ run_tests
 if [[ $DRY == 1 ]]; then
   privacy_check "$(scripts/public_tree.sh)"
   windows_assets
+  linux_assets
   step "Dry run 通过 / passed — 正式发版会做 / a real run would:"
   echo "    build dist/LuluPet.app + zip → $([[ $INSTALL == 1 ]] && echo "install to $INSTALLED, ~/Desktop/LuluPet-v$VER.zip → ")commit on master → public tree → release branch → push github main → gh release v$VER"
-  echo "    Release assets: LuluPet.zip LuluPet.zip.sig$(for f in ${WIN_ASSETS[@]+"${WIN_ASSETS[@]}"}; do printf ' %s' "$(basename "$f")"; done)"
+  echo "    Release assets: LuluPet.zip LuluPet.zip.sig$(for f in ${WIN_ASSETS[@]+"${WIN_ASSETS[@]}"} ${LIN_ASSETS[@]+"${LIN_ASSETS[@]}"}; do printf ' %s' "$(basename "$f")"; done)"
   echo "    Release notes:"; release_notes | sed 's/^/      /'
   exit 0
 fi

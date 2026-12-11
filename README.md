@@ -9,7 +9,7 @@
 
 **你会得到：**
 
-- 🐾 **一只桌面宠物**：待机、小动作、换装（噜噜 11 套 / 噜妹 9 套）、跟着天气换样子，拖到哪儿待在哪儿，全屏时自动躲开。
+- 🐾 **一只桌面宠物**：待机、小动作、换装（噜噜 29 套 / 噜妹 16 套）、跟着天气换样子，拖到哪儿待在哪儿，全屏时自动躲开。
 - 💌 **两个人的小信使**：爱心、文字、78 个表情、叫 TA 喝水，都由你的宠物亲自跑到 TA 的桌面上去送；TA 不在线就先存着。
 - 🧰 **贴心小工具**：番茄钟、喝水 / 站立 / 眼药水提醒、勿扰模式、两边的天气和当地时间。
 - 👥 **和朋友们一起**：2–8 个人建一个群，大家的宠物待在同一个「客厅」里，聊天、发表情、喊开黑；不用配对、不用注册。
@@ -23,11 +23,12 @@
 | 🍎 **Mac**（Apple 芯片 M1 及以后，macOS 14+） | [LuluPet.zip](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet.zip)（约 190 MB） | 解压，**拖进「应用程序」再打开**；第一次会被系统拦一下，按 [Mac 安装](#mac-安装3-步) 放行一次 |
 | 🪟 **Windows 10 / 11**（大多数电脑） | [LuluPet-Windows-Setup-x64.exe](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-x64.exe) | 双击安装；出现「Windows 已保护你的电脑」时点「更多信息」→「仍要运行」。见 [Windows 安装](#windows-安装) |
 | 🪟 **Windows ARM 电脑**（骁龙 Snapdragon 等） | [LuluPet-Windows-Setup-arm64.exe](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-arm64.exe) | 同上 |
+| 🐧 **Linux**（Ubuntu / Debian 等，x64） | [LuluPet-Linux-x64.deb](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.deb) 或 [.AppImage](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.AppImage)；ARM 电脑用 [-arm64.deb](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.deb) / [.AppImage](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.AppImage) | `sudo apt install ./LuluPet-Linux-x64.deb`，再从应用列表打开「噜噜桌宠」。见 [Linux 安装](#linux-安装) |
 | 🌐 **公司电脑 / 装不了软件** | 不用下载 | 用 Chrome / Edge 打开 [app.richzlulupet.com](https://app.richzlulupet.com)（有安静的极简模式） |
 | 📱 **iPhone** | 不用下载 | Safari 打开 [app.richzlulupet.com](https://app.richzlulupet.com) → 分享 →「添加到主屏幕」，见 [iPhone 上](#iphone-上) |
 
 第一次打开会问你怎么用：**一个人**（不用配对）、**和 TA 配对**（一个人生成配对码发给 TA，TA 粘贴），或者**只和朋友们进群**（选一个人，再粘贴朋友发的群邀请；Mac 在 🍊 →「群…」里粘贴）。
-Mac、Windows、网页版可以混着用，同一个配对码、同一个群都行。已经装了的在 🍊 菜单里「检查更新」就能升级（Windows 托盘里会提示新版本）。
+Mac、Windows、Linux、网页版可以混着用，同一个配对码、同一个群都行。已经装了的在 🍊 菜单里「检查更新」就能升级（Windows / Linux 托盘里会提示新版本）。
 
 ## 从哪里开始
 
@@ -51,6 +52,12 @@ Mac、Windows、网页版可以混着用，同一个配对码、同一个群都�
 <!-- recent-changes:start -->
 ## 最近更新
 
+**v0.28.0（2026-12-10）**
+
+- 新增 25 套造型：噜妹有草莓蛋糕裙、香芋紫背带裙、波点红蝴蝶结裙、粉熊连体衣等，噜噜有青蛙帽星星裤、小叶子连体衣、古装黑袍、小恐龙、夏威夷草裙、小龙虾、圣诞老人（12 月限定）等。现在噜噜 29 套、噜妹 16 套
+- 新增 Linux 版：Ubuntu / Debian 等可以装 .deb，或者直接运行 AppImage；和 Mac、Windows、网页版互通
+- 新造型和原来的一样会自动轮换，也可以在「选择造型」里直接挑；TA 还没更新时，看到的是默认造型
+
 **v0.27.1（2026-12-10）**
 
 - 网页版和 Windows：连不上时宠物头上的提示不会再挡住 💬 和 🍊 按钮了，变成一个短短的「⚠️ 中转太挤」，点一下能看全文
@@ -64,11 +71,6 @@ Mac、Windows、网页版可以混着用，同一个配对码、同一个群都�
 - 公司网络或代理拦住这种连接时，会自动换回原来的方式，什么都不用设置
 - 和旧版本完全互通，混着用没问题；用自己 Firebase 的不受影响
 
-**v0.26.1（2026-12-10）**
-
-- 网页版和 Windows 配对时，连不上中转也能选座位了：两个座位照样列出来，按你的角色选那一边就能开始；旁边有「再读一次」，读到以后会补上对方的状态
-- 如果没看到状态就选了座位，进去以后会再核对一次，发现可能坐到 TA 那边时提醒你换过来
-
 完整的更新日志见 [CHANGELOG.md](CHANGELOG.md)。
 <!-- recent-changes:end -->
 
@@ -79,16 +81,17 @@ Mac、Windows、网页版可以混着用，同一个配对码、同一个群都�
 1. [功能一览](#功能一览)
 2. [Mac 安装（3 步）](#mac-安装3-步)
 3. [Windows 安装](#windows-安装)
-4. [第一次打开](#第一次打开)
-5. [两个人用：噜噜中转（默认）](#两个人用噜噜中转默认)
-6. [两个人用：Firebase 设置](#两个人用firebase-设置)
-7. [网页版：工作电脑和手机](#网页版工作电脑和手机)
-8. [Pixoo-64 像素屏（进阶）](#pixoo-64-像素屏进阶)
-9. [常见问题](#常见问题)
-10. [隐私](#隐私)
-11. [卸载](#卸载)
-12. [版权与素材](#版权与素材)
-13. [开发者](#开发者)
+4. [Linux 安装](#linux-安装)
+5. [第一次打开](#第一次打开)
+6. [两个人用：噜噜中转（默认）](#两个人用噜噜中转默认)
+7. [两个人用：Firebase 设置](#两个人用firebase-设置)
+8. [网页版：工作电脑和手机](#网页版工作电脑和手机)
+9. [Pixoo-64 像素屏（进阶）](#pixoo-64-像素屏进阶)
+10. [常见问题](#常见问题)
+11. [隐私](#隐私)
+12. [卸载](#卸载)
+13. [版权与素材](#版权与素材)
+14. [开发者](#开发者)
 
 ---
 
@@ -184,7 +187,7 @@ Mac、网页版和 Windows 可以在同一个群里。
 
 ### 换装和大小
 
-噜噜 11 套、噜妹 9 套造型（含节日限定），自动轮换，也能「选择造型」直接挑；鼠标移上去，拖右下角的小圆点等比例缩放。
+噜噜 29 套、噜妹 16 套造型（含节日限定），自动轮换，也能「选择造型」直接挑；鼠标移上去，拖右下角的小圆点等比例缩放。
 
 [![换装和大小](docs/demo/posters/outfits.png)](docs/demo/outfits.mp4)
 
@@ -298,6 +301,22 @@ App 没有程序坞图标，只在右上角菜单栏有个 🍊（设置里可�
 **更新**：有新版本时托盘 🍊 菜单里会出现「⬆️ 有新版本 · 去下载」，下载新的安装包直接双击覆盖安装，配对、聊天记录和设置都保留。
 **卸载**：「设置 → 应用 → 已安装的应用」→「噜噜桌宠」→ 卸载；会问要不要连数据一起删，选「否」以后重装还能接着用。
 更多（通知、开机启动、从源码运行）见 [windows/README.md](windows/README.md)。
+
+## Linux 安装
+
+> 和 Windows 版是同一个程序（透明桌宠、托盘 🍊、通知、开机自启、群和客厅都有）。在 Ubuntu 26.04（GNOME，Wayland）的虚拟机里测过；
+> 别的发行版 / 桌面应该也能用，遇到问题欢迎提 issue。
+
+1. **下载**：一般的电脑（Intel / AMD）用 `x64`，ARM 电脑（树莓派 5、骁龙笔记本、Apple 芯片 Mac 上的虚拟机）用 `arm64`；
+   不知道是哪种，在终端里运行 `uname -m`：`x86_64` 选 x64，`aarch64` 选 arm64。
+2. **安装**（二选一）：
+   - **.deb**（Ubuntu / Debian / Linux Mint 等，推荐）：`sudo apt install ./LuluPet-Linux-x64.deb`，装好后在应用列表里打开「噜噜桌宠」。
+   - **.AppImage**（别的发行版，不用安装）：`chmod +x LuluPet-Linux-x64.AppImage`，再双击或在终端里运行它。
+3. **第一次打开**：和 Windows 一样，选「一个人用 / 只加群（不用配对）」或「和 TA 配对」。菜单在顶栏右上角的 🍊 托盘图标里（右键宠物也有）。
+
+**更新**：托盘 🍊 菜单里出现「⬆️ 有新版本 · 去下载」时，下载新的包再装一次（.deb 直接 `sudo apt install` 新的那个），配对、聊天记录和设置都保留。
+**卸载**：`sudo apt remove lulupet`（AppImage 直接删掉文件）。数据在 `~/.config/lulupet`，不要了可以一起删。
+更多（Wayland、托盘、开机自启）见 [linux/README.md](linux/README.md)。
 
 ## 第一次打开
 
@@ -544,8 +563,9 @@ LuluPet 不收集任何数据。情侣 / 朋友模式有两种连法：**噜噜�
    defaults delete com.lulupet.app
    ```
 
-4. 网页版：在浏览器里删掉这个网站的数据（或者用网页版连接设置里的「清除本机设置」）；装成 App 或添加到主屏幕的，像普通 App 一样删掉。
-5. 两个人用的话，Firebase 里的消息在你们自己的项目里：不想留就去 Firebase 控制台删掉那个数据库或整个项目
+4. Windows：「设置 → 应用 → 已安装的应用」→「噜噜桌宠」→ 卸载；Linux：`sudo apt remove lulupet`（数据在 `~/.config/lulupet`，不要了自己删）。
+5. 网页版：在浏览器里删掉这个网站的数据（或者用网页版连接设置里的「清除本机设置」）；装成 App 或添加到主屏幕的，像普通 App 一样删掉。
+6. 两个人用的话，Firebase 里的消息在你们自己的项目里：不想留就去 Firebase 控制台删掉那个数据库或整个项目
    （只会影响你们两个人）。
 
 ## 版权与素材
@@ -631,4 +651,4 @@ scripts/update_signing_key.sh verify F F.sig   # 用 UpdateKey.swift 里的公�
 - 测试用临时密钥：`LULUPET_SIGNING_KEY_FILE=/tmp/k LULUPET_UPDATE_KEY_SWIFT=/tmp/K.swift scripts/update_signing_key.sh init`
   不会碰真实密钥或仓库文件。
 
-<!-- docs-synced: v0.27.1 -->
+<!-- docs-synced: v0.28.0 -->

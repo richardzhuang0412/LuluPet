@@ -25,6 +25,13 @@
                           gets all reactions.json visitor clips; other outfits only those made of their
                           own GIFs) -> Resources/Sprites/<character>/outfits.json
                           {"<outfit>": {"season": ..., "label": ...}}. Fidgets / stay may be empty lists.
+                          v0.28 trial outfits: "trial": true (an outfit built for the owner to try out) is copied into
+                          outfits.json as is; the apps list it only under 选择造型 → 试玩造型 and never pick it at
+                          launch or in the rotation (docs/upgrade-compat.md §32).
+                          Any clip spec may add "pingpong": true: its frames (after "frames") play forwards and back
+                          (a..b..a+1 looped; a one-shot ends one frame before it started), for single-clip outfits.
+                          "padTop": 0.3 adds that fraction of the clip's height as empty space above it: on `idle`
+                          it makes a close-up / boxed outfit smaller on screen (the app shows idle's canvas 170 pt tall).
                           `doze`: {"gif": ..., "frame": N, "period": 3.2, "depth": 0.02} synthesises the
                           `sleep` clip from one (eyes-closed) frame with a slow breathing scale, when no
                           real `sleep` clip is given.
@@ -36,6 +43,10 @@
                           fidgets / stay / doze show the character at idle's size. Any spec (and
                           `doze`) may add "scale": 1.05 as a manual fix on top
                           (check with python3 tools/scale_check.py).
+                          v0.28 trial outfits (see above): a clip spec may add "headroom": 0.3
+                          (empty canvas on top, so a seated idle is not blown up to a standing idle's 170 pt);
+                          cutout_fixes.json may add "fill" (re-fill see-through holes) and "drop" (cut away a
+                          differently coloured prop, e.g. balloons) — see fill_holes / drop_colours.
   assets/couples.json  -> Resources/Couples/<name>/meta.json   (hug / kiss / nuzzle; canvas fitted in MAX_H)
                           {"hug": {"gif": "couple_hug_01", "speed": 0.7, "facing": "lulu-left"}, ...}
                           Any spec may add "frames": [first, last] (inclusive) to cut jump cuts.
@@ -71,6 +82,11 @@
 
 Source GIFs (sprites, couples and stickers) are looked up in assets/gifs/ then assets/library/.
 Cutouts are cached in build/cut/<gif>/ (made by tools/cutout, compiled on demand).
+v0.28 trial outfits: a sprite source may instead be a pre-cut animated RGBA WebP, assets/gifs/<name>.webp (frames
+already cut out, e.g. one pet separated from a two-pet clip; its frame durations are the delays). It is used as is
+(no Vision pass, no crop). Any action spec may add "breathe": {"frame": N, "period": 3.2, "depth": 0.015}: the
+clip is then one still frame of that source with a slow breathing scale (like `doze`), for an outfit whose
+clips have no calm stretch to loop as idle.
 usage: python3 tools/build_sprites.py
 """
 import glob, hashlib, json, math, os, shutil, statistics, subprocess
@@ -97,8 +113,31 @@ def source_gif(gif):
     return src
 
 
+def precut_webp(gif, out):
+    """v0.28: assets/gifs/<gif>.webp (animated RGBA, already cut out) -> build/cut/<gif>/ as is. Re-extracted
+    when the file changes (its hash is kept in meta.json)."""
+    src = f'assets/gifs/{gif}.webp'
+    digest = hashlib.sha256(open(src, 'rb').read()).hexdigest()[:16]
+    if os.path.exists(f'{out}/meta.json') and json.load(open(f'{out}/meta.json')).get('precut') == digest:
+        return
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    im = Image.open(src)
+    delays = []
+    for i in range(im.n_frames):
+        im.seek(i)
+        im.convert('RGBA').save(f'{out}/{i:03d}.png')
+        delays.append(round((im.info.get('duration') or 100) / 1000, 4))
+    json.dump({'frames': im.n_frames, 'delays': delays, 'width': im.width, 'height': im.height, 'precut': digest},
+              open(f'{out}/meta.json', 'w'))
+    print(f'pre-cut {gif}: {im.n_frames} frames {im.width}x{im.height}')
+
+
 def ensure_cutout(gif):
     out = f'build/cut/{gif}'
+    if os.path.exists(f'assets/gifs/{gif}.webp'):
+        precut_webp(gif, out)
+        return out
     if not os.path.exists(f'{out}/meta.json'):
         src = source_gif(gif)
         if not os.path.exists('tools/cutout'):
@@ -108,7 +147,7 @@ def ensure_cutout(gif):
     return out
 
 
-# v0.9 optional per-GIF cutout clean-up: assets/cutout_fixes.json = {"<gif>": {"keep": "largest" | <fraction>, "open": <px radius, optional>}}.
+# v0.9 optional per-GIF cutout clean-up: assets/cutout_fixes.json = {"<gif>": {"keep": "largest" | <fraction>, "open": <px radius, optional>, "padTop": <px, optional, v0.28>}}.
 # Drops the mask's small leftovers (props, sticks, cushion crumbs): keeps only the connected alpha components
 # whose area is at least that fraction of the biggest one ("largest" = only the biggest), then re-crops all
 # frames to their shared bounding box. Applied once per cache (recorded in meta.json "fix").
@@ -129,6 +168,8 @@ def apply_cutout_fix(gif, out):
     imgs = []
     for p in paths:
         a = np.array(Image.open(p).convert('RGBA'))
+        if fix.get('drop'):   # a prop of another colour stuck to the character (balloons): see drop_colours
+            drop_colours(a, fix['drop'])
         lab, n = ndimage.label(a[..., 3] > 40, structure=np.ones((3, 3)))
         if n and fix.get('open'):   # morphological opening removes thin sticks / strings (radius in px)
             r = int(fix['open'])
@@ -142,16 +183,76 @@ def apply_cutout_fix(gif, out):
             ok = [i + 1 for i, ar in enumerate(areas) if ar >= big * frac - 0.5]
             a[~np.isin(lab, ok)] = 0
         imgs.append(a)
-    boxes = [Image.fromarray(a[..., 3]).point(lambda v: 255 if v > 40 else 0).getbbox() for a in imgs]
+    if fix.get('fill'):
+        fill_holes(gif, imgs, int(fix['fill']))
+    boxes =[Image.fromarray(a[..., 3]).point(lambda v: 255 if v > 40 else 0).getbbox() for a in imgs]
     boxes = [b for b in boxes if b]
     x0, y0 = max(0, min(b[0] for b in boxes) - 4), max(0, min(b[1] for b in boxes) - 4)
     x1 = min(imgs[0].shape[1], max(b[2] for b in boxes) + 4)
     y1 = min(imgs[0].shape[0], max(b[3] for b in boxes) + 4)
+    # v0.28 "padTop": N transparent rows above the crop. The app draws an outfit's idle canvas 170 pt tall, so a clip
+    # whose character fills its canvas (no jumps, framed tight like 草莓蛋糕裙) looks bigger than the other outfits;
+    # padding the canvas (every clip of that outfit alike) brings the character back to their size. Feet stay put.
+    pad = int(fix.get('padTop', 0))
     for p, a in zip(paths, imgs):
-        Image.fromarray(a[y0:y1, x0:x1]).save(p)
-    meta.update(width=x1 - x0, height=y1 - y0, fix=key)
+        a = a[y0:y1, x0:x1]
+        if pad:
+            a = np.concatenate([np.zeros((pad,) + a.shape[1:], a.dtype), a])
+        Image.fromarray(a).save(p)
+    meta.update(width=x1 - x0, height=y1 - y0 + pad, fix=key)
     json.dump(meta, open(f'{out}/meta.json', 'w'))
     print(f'cutout fix {gif}: {key} -> {x1 - x0}x{y1 - y0}')
+
+
+def drop_colours(a, drop):
+    """cutout_fixes "drop": {"x": [0, 0.2], "y": [0, 1], "keepHue": [15, 60], "minSat": 0.45} (v0.27 trial outfits):
+    inside that box (fractions of the frame), saturated pixels whose hue (degrees) is outside keepHue are made
+    transparent — e.g. red / blue balloons pressed against a yellow-orange 噜噜. Run before "keep"."""
+    import numpy as np
+    h, w = a.shape[:2]
+    x0, x1 = drop.get('x', [0, 1])
+    y0, y1 = drop.get('y', [0, 1])
+    box = a[round(y0 * h):round(y1 * h), round(x0 * w):round(x1 * w)]
+    hsv = np.array(Image.fromarray(box[..., :3]).convert('HSV')).astype(float)
+    hue, sat = hsv[..., 0] * 360 / 255, hsv[..., 1] / 255
+    lo, hi = drop.get('keepHue', [15, 60])
+    box[..., 3] = np.where((sat >= drop.get('minSat', 0.45)) & ((hue < lo) | (hue > hi)), 0, box[..., 3])
+
+
+def fill_holes(gif, imgs, max_area):
+    """cutout_fixes "fill": N (v0.27 trial outfits) — the Vision mask sometimes leaves see-through holes inside
+    the character (pink inner bunny ears, a pale belly). Holes enclosed by the character of at most N px, and the
+    half-transparent pixels 2 px or more inside its outline, are made opaque again with the source GIF's own
+    pixels (tools/cutout crops every frame to one box, so one offset maps the cutout onto the source)."""
+    import numpy as np
+    from scipy import ndimage
+    src = Image.open(source_gif(gif))
+    srcs = []
+    for i in range(src.n_frames):
+        src.seek(i)
+        srcs.append(np.array(src.convert('RGB')).astype(np.int16))
+    assert len(srcs) == len(imgs), f'{gif}: fill needs every source frame in the cutout ({len(imgs)} of {len(srcs)})'
+    h, w = imgs[0].shape[:2]
+    sh, sw = srcs[0].shape[:2]
+    ys, xs = np.nonzero(imgs[0][..., 3] == 255)
+    pick = np.linspace(0, len(ys) - 1, min(len(ys), 600)).astype(int)
+    ys, xs = ys[pick], xs[pick]
+    ref = imgs[0][ys, xs, :3].astype(np.int16)
+    best = min(((np.abs(srcs[0][ys + dy, xs + dx] - ref).sum(), dx, dy)
+                for dy in range(sh - h + 1) for dx in range(sw - w + 1)))
+    _, dx, dy = best
+    for a, s in zip(imgs, srcs):
+        s = s[dy:dy + h, dx:dx + w].astype(np.uint8)
+        m = a[..., 3] > 40
+        filled = ndimage.binary_fill_holes(m)
+        lab, n = ndimage.label(filled & ~m)
+        if n:
+            sizes = ndimage.sum(np.ones_like(lab), lab, range(1, n + 1))
+            filled = m | np.isin(lab, [i + 1 for i, sz in enumerate(sizes) if sz <= max_area])
+        inner = ndimage.binary_erosion(filled, iterations=2) | (filled & ~m)
+        fix = inner & (a[..., 3] < 255)
+        a[fix, :3] = s[fix]
+        a[fix, 3] = 255
 
 
 def parse_spec(spec):
@@ -167,21 +268,36 @@ def frame_range(spec):
     return (r[0], r[1] if len(r) > 1 else None) if r else None
 
 
+def spec_pingpong(spec):
+    """Optional {"pingpong": true}: the frames play forwards then backwards (without repeating the two ends)."""
+    return bool(spec.get('pingpong')) if isinstance(spec, dict) else False
+
+
+def spec_pad_top(spec):
+    """Optional {"padTop": 0.3}: empty space above the frames, as a fraction of their height."""
+    return float(spec.get('padTop', 0.0)) if isinstance(spec, dict) else 0.0
+
+
 def spec_scale(spec):
     """Optional manual size fix {"scale": 1.05} on top of the automatic body-height match."""
     return float(spec.get('scale', 1.0)) if isinstance(spec, dict) else 1.0
+
+
+def spec_headroom(spec):
+    """Optional {"headroom": 0.3}: empty space on top of the clip's canvas (see build_clip)."""
+    return float(spec.get('headroom', 0.0)) if isinstance(spec, dict) else 0.0
 
 
 # Per-outfit clip lists (v0.3): manifest key -> directory prefix.
 CLIP_LISTS = {'fidgets': 'fidget', 'stay': 'stay', 'clips': 'clip'}
 # v0.5 per-outfit settings (not clips): "label" (display name), "season" (see SEASONS) and
 # "reactionClips" (true = this outfit gets every reactions.json visitor clip of its character).
-OUTFIT_META = ('label', 'season', 'reactionClips')
+OUTFIT_META = ('label', 'season', 'reactionClips', 'trial')
 # LuluCore OutfitSeason raw values: springFestival = 春节 ±15 days, christmas = December.
 SEASONS = ('springFestival', 'christmas')
 
 
-def load_frames(src, frames_range=None):
+def load_frames(src, frames_range=None, pingpong=False):
     meta = json.load(open(f'{src}/meta.json'))
     frames = [Image.open(f).convert('RGBA') for f in sorted(glob.glob(f'{src}/*.png'))]
     delays = meta['delays'][:len(frames)]
@@ -190,6 +306,8 @@ def load_frames(src, frames_range=None):
         last = len(frames) - 1 if last is None else last
         assert 0 <= first <= last < len(frames), f'{src}: frames {frames_range} out of range (0..{len(frames) - 1})'
         frames, delays = frames[first:last + 1], delays[first:last + 1]
+    if pingpong and len(frames) > 2:
+        frames, delays = frames + frames[-2:0:-1], delays + delays[-2:0:-1]
     return frames, delays
 
 
@@ -245,25 +363,32 @@ def write_ref(dst, cid, delays, extra=None):
     json.dump(out, open(f'{dst}/meta.json', 'w'))
 
 
-def build_clip(src, dst, speed=1.0, flip=False, extra=None, frames_range=None, body=None, scale=1.0, max_h=MAX_H):
+def build_clip(src, dst, speed=1.0, flip=False, extra=None, frames_range=None, body=None, scale=1.0, max_h=MAX_H,
+               headroom=0.0, pingpong=False, pad_top=0.0):
     """`body`: target body height in output pixels (sprites: the character's size, see body_height);
-    None = fit the canvas into MAX_H (couples, which the app sizes on their own). `scale` multiplies."""
-    frames, delays = load_frames(src, frames_range)
+    None = fit the canvas into MAX_H (couples, which the app sizes on their own). `scale` multiplies.
+    `headroom`: empty canvas added on top, as a fraction of its height (a seated idle keeps a standing idle's
+    canvas height, so the app, which shows idle 170 pt tall, does not blow the seated character up).
+    `pingpong` / `pad_top`: see the "pingpong" / "padTop" clip spec options in the header."""
+    frames, delays = load_frames(src, frames_range, pingpong)
     w, h = max(f.width for f in frames), max(f.height for f in frames)
+    h = round(h * (1 + headroom))
     s = (body / body_height(frames) if body else min(1.0, max_h / h)) * scale
-    W, H = round(w * s), round(h * s)
+    h_canvas = h + round(h * pad_top)
+    W, H = round(w * s), round(h_canvas * s)
 
     def render():
         out = []
         for f in frames:
-            canvas = Image.new('RGBA', (w, h), (0, 0, 0, 0))
-            canvas.alpha_composite(f, ((w - f.width) // 2, h - f.height))   # bottom-aligned
+            canvas = Image.new('RGBA', (w, h_canvas), (0, 0, 0, 0))
+            canvas.alpha_composite(f, ((w - f.width) // 2, h_canvas - f.height))   # bottom-aligned
             if flip:
                 canvas = canvas.transpose(Image.FLIP_LEFT_RIGHT)
             out.append(canvas.resize((W, H), Image.LANCZOS))
         return out
 
-    cid = store_clip(('clip', src, frames_range, flip, W, H), render)
+    cid = store_clip(('clip', src, frames_range, flip, W, H, headroom) + (('pingpong',) if pingpong else ())
+                     + (('padTop', pad_top) if pad_top else ()), render)
     write_ref(dst, cid, [round(d / speed, 4) for d in delays], extra)
     return cid
 
@@ -412,8 +537,10 @@ for character, outfits in json.load(open('assets/sprites.json')).items():
         actions = dict(actions)
         info = {k: actions.pop(k) for k in OUTFIT_META if k in actions}
         assert info.get('season') in (None,) + SEASONS, f'{character}/{outfit}: unknown season {info.get("season")!r} (one of {SEASONS})'
-        if 'season' in info or 'label' in info:
-            meta[outfit] = {k: info[k] for k in ('season', 'label') if k in info}
+        assert info.get('trial') in (None, True), f'{character}/{outfit}: "trial" must be true or absent'
+        if 'season' in info or 'label' in info or 'trial' in info:
+            # "trial": true = built for review only, not yet picked to ship (LuluCore OutfitIndex.trials)
+            meta[outfit] = {k: info[k] for k in ('season', 'label', 'trial') if k in info}
         have = {parse_spec(x)[0] for k in CLIP_LISTS if k != 'clips' for x in actions.get(k) or []}
         # Reaction clips are the default costume's: only outfits with "reactionClips": true get them
         # all; any other outfit only those made of its own GIFs (never another costume's clips).
@@ -438,9 +565,16 @@ for character, outfits in json.load(open('assets/sprites.json')).items():
             if action in CLIP_LISTS or action in ('doze', 'quiet'):
                 continue
             gif, speed, facing = parse_spec(spec)
+            if isinstance(spec, dict) and spec.get('breathe'):   # v0.28: one still frame, breathing (no calm stretch to loop)
+                b = spec['breathe']
+                build_breath(ensure_cutout(gif), f'Resources/Sprites/{character}/{outfit}/{action}', b.get('frame', 0),
+                             b.get('period', 3.2), b.get('depth', 0.015), body=body, scale=spec_scale(spec))
+                print(f'sprite {character}/{outfit}/{action} <- {gif} frame {b.get("frame", 0)} (breathing)')
+                continue
             flip = action == 'run' and facing == 'left'   # the app expects run clips to face right
             cid = build_clip(ensure_cutout(gif), f'Resources/Sprites/{character}/{outfit}/{action}', speed, flip,
-                             frames_range=frame_range(spec), body=body, scale=spec_scale(spec))
+                             frames_range=frame_range(spec), body=body, scale=spec_scale(spec), headroom=spec_headroom(spec),
+                             pingpong=spec_pingpong(spec), pad_top=spec_pad_top(spec))
             print(f'sprite {character}/{outfit}/{action} <- {gif} x{speed}{" (flipped)" if flip else ""} [{cid}]')
         for key, prefix in CLIP_LISTS.items():
             specs = actions.get(key) or []
@@ -450,7 +584,8 @@ for character, outfits in json.load(open('assets/sprites.json')).items():
                 gif, speed, _ = parse_spec(spec)
                 name = spec.get('name', gif) if isinstance(spec, dict) else gif
                 cid = build_clip(ensure_cutout(gif), f'Resources/Sprites/{character}/{outfit}/{prefix}_{i}', speed,
-                                 frames_range=frame_range(spec), body=body, scale=spec_scale(spec))
+                                 frames_range=frame_range(spec), body=body, scale=spec_scale(spec),
+                                 headroom=spec_headroom(spec), pingpong=spec_pingpong(spec), pad_top=spec_pad_top(spec))
                 entry = {'name': name, 'dir': f'{prefix}_{i}'}
                 if isinstance(spec, dict) and spec.get('sound'):   # v0.9 clip-bound sound (sounds.json key)
                     entry['sound'] = spec['sound']

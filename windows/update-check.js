@@ -29,7 +29,7 @@ function isNewer(latest, current) {
 
 async function fetchLatest(url) {
   const res = await net.fetch(url, {
-    headers: { Accept: "application/vnd.github+json", "User-Agent": "LuluPet-Windows" },
+    headers: { Accept: "application/vnd.github+json", "User-Agent": process.platform === "linux" ? "LuluPet-Linux" : "LuluPet-Windows" },
     cache: "no-store",
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);

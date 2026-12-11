@@ -21,5 +21,17 @@
  "wx_C09": {"keep": "largest"},
  "wx_LR02": {"keep": "largest"},
  "wx_LR04": {"keep": "largest"},
- "sohu_125": {"keep": "largest"}
+ "sohu_125": {"keep": "largest"},
+ "costume_lumei_strawberry_idle_01": {"keep": "largest", "padTop": 26},
+ "costume_lumei_strawberry_react_01": {"keep": "largest", "padTop": 26},
+ "costume_lumei_strawberry_happy_01": {"keep": "largest", "padTop": 26},
+ "costume_lumei_strawberry_fidget_01": {"keep": "largest", "padTop": 26},
+ "costume_lumei_strawberry_fidget_02": {"keep": "largest", "padTop": 26},
+ "costume_lulu_bunnyhat_idle_01": {"keep": "largest", "fill": 4000},
+ "costume_lulu_bunnyhat_happy_01": {"keep": "largest", "open": 3, "fill": 2500, "drop": {"x": [0, 0.3], "y": [0.3, 1], "keepHue": [12, 65], "minSat": 0.22}},
+ "costume_lulu_bunnyhat_react_01": {"keep": "largest", "open": 3, "fill": 2500, "drop": {"x": [0, 0.3], "y": [0.3, 1], "keepHue": [12, 65], "minSat": 0.22}},
+ "costume_lulu_nightcap_idle_01": {"keep": "largest", "open": 3},
+ "costume_lulu_snowscarf_01": {"keep": "largest", "open": 6},
+ "costume_lulu_santa_01": {"keep": "largest", "open": 5},
+ "costume_lulu_crocbox_02": {"keep": "largest"}
 }

@@ -556,21 +556,39 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         outfitBackItem.isEnabled = canGoBack
         let m = chooseOutfitItem.submenu ?? NSMenu()
         m.removeAllItems()
-        for c in choices {
+        func row(_ c: OutfitChoice) -> NSMenuItem {
             let item = NSMenuItem(title: c.title, action: #selector(chooseOutfit(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = c.name
             item.state = c.current ? .on : .off
             item.isEnabled = c.enabled
+            return item
+        }
+        for c in choices where !c.trial { m.addItem(row(c)) }
+        // v0.28 trial outfits: only here, in their own submenu (never picked by the rotation).
+        let trials = choices.filter(\.trial)
+        if !trials.isEmpty {
+            m.addItem(.separator())
+            let sub = NSMenu()
+            for c in trials { sub.addItem(row(c)) }
+            let item = NSMenuItem(title: OutfitChoice.trialMenuTitle, action: nil, keyEquivalent: "")
+            item.submenu = sub
+            item.state = trials.contains(where: \.current) ? .mixed : .off
             m.addItem(item)
         }
         chooseOutfitItem.isEnabled = !choices.isEmpty
     }
 
-    /// For logs: "换回上一个 [enabled]; 选择造型: 经典 ✓, 小熊, …".
+    /// For logs: "换回上一个 [enabled]; 选择造型: 经典 ✓, 小熊, …; 试玩造型: 青蛙帽星星裤, …".
     var outfitMenuDescription: String {
-        "换回上一个 [\(outfitBackItem.isEnabled ? "enabled" : "disabled")]; 选择造型: "
-            + (chooseOutfitItem.submenu?.items ?? []).map { $0.title + ($0.state == .on ? " ✓" : "") + ($0.isEnabled ? "" : " (disabled)") }.joined(separator: ", ")
+        let describe = { (items: [NSMenuItem]) in
+            items.filter { !$0.isSeparatorItem && $0.submenu == nil }
+                .map { $0.title + ($0.state == .on ? " ✓" : "") + ($0.isEnabled ? "" : " (disabled)") }.joined(separator: ", ")
+        }
+        let items = chooseOutfitItem.submenu?.items ?? []
+        let trial = items.first { $0.submenu != nil }?.submenu?.items ?? []
+        return "换回上一个 [\(outfitBackItem.isEnabled ? "enabled" : "disabled")]; 选择造型: " + describe(items)
+            + (trial.isEmpty ? "" : "; \(OutfitChoice.trialMenuTitle): " + describe(trial))
     }
 
     func setOutfitPinned(_ pinned: Bool) {

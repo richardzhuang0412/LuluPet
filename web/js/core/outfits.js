@@ -96,16 +96,41 @@ export function canGoBack(stack, valid, current) {
   return stack.some((o) => o !== current && valid.includes(o));
 }
 
-/** 选择造型 rows: [{name, title, current, enabled}] — seasonal ones say 节日限定 and need their season (or the pin). */
-export function choices(outfits, labels, seasons, current, pinned, ms, tz) {
-  return outfits.map((o) => {
-    const seasonal = seasons?.[o] != null;
+/** 选择造型 rows: [{name, title, current, enabled, trial?}] — seasonal ones say 节日限定 and need their season (or the pin).
+ *  v0.28: `trials` (Set or array of trial outfit ids) are flagged `trial`, always choosable, listed after the regular ones. */
+export function choices(outfits, labels, seasons, current, pinned, ms, tz, trials = []) {
+  const isTrial = (o) => (trials instanceof Set ? trials.has(o) : trials.includes(o));
+  const rows = outfits.map((o) => {
+    const trial = isTrial(o);
+    const seasonal = seasons?.[o] != null && !trial;
     const label = labels?.[o] ?? o;
     return {
       name: o,
       title: seasonal ? `${label}（节日限定）` : label,
       current: o === current,
       enabled: !seasonal || o === pinned || isInSeason(o, seasons, ms, tz),
+      ...(trial ? { trial: true } : {}),
     };
   });
+  return [...rows.filter((r) => !r.trial), ...rows.filter((r) => r.trial)];
+}
+
+export const TRIAL_MENU_TITLE = "试玩造型";
+
+/** 选择造型 menu items (ui/menu.js shape) from rows [{id, label, enabled, trial}]: regular outfits, then (v0.28) the
+ *  试玩 ones in a 「试玩造型」 submenu. */
+export function outfitMenu(rows, current, choose) {
+  const item = (o) => ({ label: o.label, checked: o.id === current, radio: true, disabled: !o.enabled, onClick: () => choose(o.id) });
+  const trial = rows.filter((o) => o.trial);
+  return [
+    ...rows.filter((o) => !o.trial).map(item),
+    ...(trial.length ? [{ separator: true }, { label: TRIAL_MENU_TITLE, submenu: trial.map(item) }] : []),
+  ];
+}
+
+/** v0.28: `outfits` without `trials` (launch choice / rotation pool); all of them if every one is a trial outfit. */
+export function regularOutfits(outfits, trials = []) {
+  const isTrial = (o) => (trials instanceof Set ? trials.has(o) : trials.includes(o));
+  const r = outfits.filter((o) => !isTrial(o));
+  return r.length ? r : outfits;
 }

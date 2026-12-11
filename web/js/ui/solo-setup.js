@@ -23,8 +23,8 @@ export function createSoloSetup({ onSave }) {
   // ---- 角色 + 造型 ----
   const outfitSelect = h("select.lg-to", { "aria-label": "造型", onchange: (e) => { outfit = e.target.value; } });
   function fillOutfits() {
-    // 节日限定 outfits are left out here (they come by themselves in their season)
-    const ids = outfitIds(character).filter((o) => !o.season);
+    // 节日限定 outfits are left out here (they come by themselves in their season), and so are 试玩 ones (v0.28)
+    const ids = outfitIds(character).filter((o) => !o.season && !o.trial);
     setChildren(outfitSelect, ids.map((o) => h("option", { value: o.id }, outfitLabel(character, o.id) || o.id)));
     if (!ids.some((o) => o.id === outfit)) outfit = outfitOf(character);
     outfitSelect.value = outfit;

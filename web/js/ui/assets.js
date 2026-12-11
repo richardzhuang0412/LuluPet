@@ -49,7 +49,7 @@ export function outfitOf(character, ...wanted) {
 /** [{id, season}] of a character, in the manifest's order. */
 export function outfitIds(character) {
   const ch = manifest?.characters?.[characterOf(character)];
-  return ch ? ch.order.map((id) => ({ id, season: ch.outfits[id]?.season ?? null })) : [];
+  return ch ? ch.order.map((id) => ({ id, season: ch.outfits[id]?.season ?? null, trial: ch.outfits[id]?.trial === true })) : [];
 }
 
 /** The raw manifest (handed to W5's createWorld). */

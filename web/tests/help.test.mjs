@@ -57,7 +57,7 @@ test("help: no external or inline scripts / styles; a strict CSP of its own", ()
 test("help: links go only to the app, Firebase's console and the release downloads (no GitHub pages)", () => {
   const links = [...html.matchAll(/\bhref="([^"]+)"/g)].map((m) => m[1]).filter((u) => /^(https?:)?\/\//.test(u));
   assert.ok(links.length >= 4);
-  const ok = /^https:\/\/(console\.firebase\.google\.com|github\.com\/richardzhuang0412\/LuluConnect\/releases\/latest\/download\/LuluPet(\.zip|-Windows-Setup-(x64|arm64)\.exe))$/;
+  const ok = /^https:\/\/(console\.firebase\.google\.com|github\.com\/richardzhuang0412\/LuluConnect\/releases\/latest\/download\/LuluPet(\.zip|-Windows-Setup-(x64|arm64)\.exe|-Linux-(x64|arm64)\.(deb|AppImage)))$/;
   assert.deepEqual(links.filter((u) => !ok.test(u)), []);
   // Same download files as the README's 下载安装 table.
   const readme = read("README.md");

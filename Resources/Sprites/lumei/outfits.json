@@ -25,5 +25,26 @@
  },
  "pinkhood": {
   "label": "粉兜帽"
+ },
+ "strawberry": {
+  "label": "草莓蛋糕裙"
+ },
+ "lilac": {
+  "label": "香芋紫背带裙"
+ },
+ "dotdress": {
+  "label": "波点红蝴蝶结裙"
+ },
+ "pinkbear": {
+  "label": "粉熊连体衣"
+ },
+ "knitset": {
+  "label": "情侣毛线帽"
+ },
+ "tutu": {
+  "label": "粉蝴蝶结纱裙"
+ },
+ "sunhat": {
+  "label": "遮阳帽白裙"
  }
 }

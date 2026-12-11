@@ -473,7 +473,9 @@ export function profileFields(p, { look = true } = {}) {
   }));
   const outfit = h("select.lg-to", { "aria-label": "造型", onchange: (e) => { p.outfit = e.target.value || null; } });
   function fillOutfits() {
-    setChildren(outfit, outfitIds(p.character).map((o) => h("option", { value: o.id }, outfitLabel(p.character, o.id) || o.id)));
+    // v0.28 trial outfits last, marked 试玩 (like the Mac's group settings)
+    const all = outfitIds(p.character), sorted = [...all.filter((o) => !o.trial), ...all.filter((o) => o.trial)];
+    setChildren(outfit, sorted.map((o) => h("option", { value: o.id }, (outfitLabel(p.character, o.id) || o.id) + (o.trial ? "（试玩）" : ""))));
     outfit.value = p.outfit ?? outfitIds(p.character)[0]?.id ?? "";
     if (!p.outfit) p.outfit = outfit.value || null;
   }

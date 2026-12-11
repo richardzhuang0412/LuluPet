@@ -119,4 +119,7 @@ test("Windows settings: no Chrome hint, the desktop app's version (VM test v0.26
   assert.equal(versionLine("0.25.0", null), "网页版 v0.25.0");
   assert.equal(versionLine(null, null), "网页版");
   assert.equal(versionLine("0.25.0", { isDesktop: true, version: "0.26.0" }), "Windows 版 v0.26.0");
+  assert.equal(versionLine("0.25.0", { isDesktop: true, version: "0.26.0", platform: "windows" }), "Windows 版 v0.26.0");
+  assert.equal(versionLine("0.25.0", { isDesktop: true, version: "0.28.0", platform: "linux" }), "Linux 版 v0.28.0");
+  assert.equal(versionLine(null, { isDesktop: true, platform: "linux" }), "Linux 版");
 });

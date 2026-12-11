@@ -320,8 +320,10 @@ test("main.js: native dialogs say 噜噜桌宠 while userData stays put; idle de
   const named = main.indexOf('app.setName("噜噜桌宠")');
   assert.ok(named > 0, "app.setName(\"噜噜桌宠\")");
   // userData is always set explicitly from appData (not derived from the app name), so the rename does not move it.
-  assert.match(main, /app\.setPath\("userData", path\.join\(app\.getPath\("appData"\), "LuluPet-Windows"\)\)/);
-  assert.match(main, /app\.setPath\("userData", path\.join\(app\.getPath\("appData"\), `LuluPet-Windows-\$\{safe\}`\)\)/);
+  // Windows keeps %APPDATA%\LuluPet-Windows(-<profile>); the Linux build (same file) uses ~/.config/lulupet (linux-desktop.test.mjs).
+  assert.match(main, /const DATA_DIR = IS_LINUX \? "lulupet" : "LuluPet-Windows";/);
+  assert.match(main, /app\.setPath\("userData", path\.join\(app\.getPath\("appData"\), DATA_DIR\)\)/);
+  assert.match(main, /app\.setPath\("userData", path\.join\(app\.getPath\("appData"\), `\$\{DATA_DIR\}-\$\{safe\}`\)\)/);
   assert.ok(!/app\.getPath\("userData"\)/.test(main.slice(0, named)), "nothing reads userData before the rename");
   assert.match(main, /ALLOWED_PERMISSIONS = new Set\(\["notifications", "idle-detection"\]\)/);
   assert.equal((main.match(/ALLOWED_PERMISSIONS\.has\(permission\) && isAppURL\(/g) || []).length, 2, "request + check handlers");

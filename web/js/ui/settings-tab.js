@@ -22,9 +22,12 @@ export function keepAliveNote(desktop = null) {
   return desktop?.isDesktop ? null : "让它一直在线：Chrome 设置 → 性能 → 「始终保持这些网站处于活动状态」→ 添加这个网站。";
 }
 
-/** The version line at the bottom of 设置: 「网页版 v0.25.0」, or 「Windows 版 v0.25.0」 in the Windows client. */
+/** The version line at the bottom of 设置: 「网页版 v0.25.0」, or 「Windows 版 v0.25.0」 / 「Linux 版 v0.25.0」 in the desktop client. */
 export function versionLine(webVersion, desktop = null) {
-  if (desktop?.isDesktop) return desktop.version ? `Windows 版 v${desktop.version}` : "Windows 版";
+  if (desktop?.isDesktop) {
+    const name = desktop.platform === "linux" ? "Linux 版" : "Windows 版";
+    return desktop.version ? `${name} v${desktop.version}` : name;
+  }
   return webVersion ? `网页版 v${webVersion}` : "网页版";
 }
 

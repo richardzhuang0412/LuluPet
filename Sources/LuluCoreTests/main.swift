@@ -1209,9 +1209,77 @@ do {
     let res = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Sprites")
     let cat = SpriteCatalog(root: res)
     let lumei = cat.outfits(for: .lumei), lulu = cat.outfits(for: .lulu)
+    // v0.28: the trial outfits ("trial": true in outfits.json) of the review batches were promoted to regular outfits
+    // (星际宝贝 stitch / 牛仔 cowboy dropped): none is left, and the 「试玩造型」 code (tested on a fixture below) shows nothing.
+    func trialOutfits(_ ch: Role) -> Set<String> {
+        let data = try? Data(contentsOf: res.appendingPathComponent(ch.rawValue).appendingPathComponent("outfits.json"))
+        let obj = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+        return Set(obj.compactMap { k, v in (v as? [String: Any])?["trial"] as? Bool == true ? k : nil })
+    }
+    check(trialOutfits(.lulu).isEmpty && trialOutfits(.lumei).isEmpty && cat.trials(for: .lulu).isEmpty && cat.trials(for: .lumei).isEmpty,
+          "no trial outfits left (\(trialOutfits(.lulu).sorted()) \(trialOutfits(.lumei).sorted()))")
     check(lumei.first == "lace" && lulu.first == "classic", "shipped preferred outfits: lace / classic")
-    check(lumei.count == 9 && lulu.count == 11 && !lumei.contains("bow"), "shipped outfits: 9 噜妹 (no bow) + 11 噜噜 (\(lumei.count) + \(lulu.count))")
-    check(cat.seasons(for: .lulu) == ["xingshi": "springFestival", "xmastree": "christmas"] && cat.seasons(for: .lumei).isEmpty, "shipped seasons")
+    check(lumei.count == 16 && lulu.count == 29 && lumei.count + lulu.count == 45 && !lumei.contains("bow"),
+          "shipped outfits: 16 噜妹 (no bow) + 29 噜噜 (\(lumei.count) + \(lulu.count))")
+    check(Array(lulu.prefix(11)) == ["classic", "bear", "panda", "bee", "cherry", "xingshi", "pajama", "caishen", "xmastree", "dog", "yellowhat"]
+          && Array(lumei.prefix(11)) == ["lace", "xiaoxiang", "maid", "bluedress", "lion", "bonnet", "angel", "pinkbow", "pinkhood", "strawberry", "lilac"],
+          "the new outfits come after the existing ones (\(lulu) \(lumei))")
+    // Dropped before release (owner's review): 星际宝贝连体衣 (licensed-character look) and 牛仔 (incomplete). Never reuse the ids.
+    let fmDropped = FileManager.default
+    check(!lulu.contains("stitch") && !lulu.contains("cowboy") && cat.labels(for: .lulu)["stitch"] == nil && cat.labels(for: .lulu)["cowboy"] == nil
+          && !fmDropped.fileExists(atPath: res.appendingPathComponent("lulu/stitch").path)
+          && !fmDropped.fileExists(atPath: res.appendingPathComponent("lulu/cowboy").path), "stitch / cowboy are not shipped")
+    check(cat.seasons(for: .lulu) == ["xingshi": "springFestival", "xmastree": "christmas", "santa": "christmas"]
+          && cat.seasons(for: .lumei).isEmpty, "shipped seasons")
+    // New outfits batch A (were trial A): every role of each new outfit resolves inside that outfit (missing ones → its own idle), and every
+    // clip it can play is drawn in that look — its own costume_<character>_<outfit>_* sources or the listed source GIFs.
+    // The one accepted exception, like in every 噜噜 outfit, is the 放个屁 prank clip.
+    let trialA: [(Role, String, Set<String>)] = [
+        (.lumei, "dotdress", []), (.lumei, "pinkbear", ["lumei_dance_03", "lumei_dance_04"]), (.lumei, "knitset", []),
+        (.lumei, "tutu", []), (.lumei, "sunhat", []), (.lulu, "knitset", [])]
+    for (ch, o, sources) in trialA {
+        let tag = "\(ch.rawValue)/\(o)"
+        check((ch == .lumei ? lumei : lulu).contains(o), "batch A: \(tag) is shipped")
+        let ownIdle = cat.exactClip(ch, outfit: o, action: .idle)?.frames
+        check(ownIdle != nil && Action.base.allSatisfy { cat.exactClip(ch, outfit: o, action: $0) != nil }
+              && cat.exactClip(ch, outfit: o, action: .quiet)?.frames.count == 1, "batch A: \(tag) has its own idle / react / happy / quiet")
+        for a in Action.allCases {
+            let c = cat.clip(ch, outfit: o, action: a)?.frames
+            check(c != nil && (cat.exactClip(ch, outfit: o, action: a) != nil || c == ownIdle), "batch A: \(tag) \(a.rawValue) → own clip or own idle")
+        }
+        check(!cat.namedClips(ch, outfit: o, list: .stay).isEmpty, "batch A: \(tag) has a stay pose of its own")
+        let named = ClipList.allCases.flatMap { cat.namedClips(ch, outfit: o, list: $0).map(\.name) }
+        let foreign = named.filter { !$0.hasPrefix("costume_\(ch.rawValue)_\(o)_") && !sources.contains($0) && $0 != "lulu_fart_01" }
+        check(foreign.isEmpty, "batch A: \(tag) plays no clip drawn in another look (\(foreign))")
+    }
+    // Trial batch B (噜噜): every role resolves to a clip of the outfit itself — base actions, the missing ones
+    // (sleep / run / wave → its own idle), fidgets, stay poses and reaction clips — never another outfit's clip.
+    let trialB = ["frogcap", "ninja", "redcoat", "leafhood", "nightcap", "crayfish", "bunnyhat"]
+    check(Set(lulu).isSuperset(of: trialB), "batch B outfits built (\(lulu))")
+    let clipID = { (c: SpriteClip?) -> String? in c?.frames.first?.deletingLastPathComponent().lastPathComponent }
+    for o in trialB {
+        let own = Set(["idle", "react", "happy", "quiet", "sleep"].compactMap { a in
+            (try? Data(contentsOf: res.appendingPathComponent("lulu/\(o)/\(a)/meta.json")))
+                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["clip"] as? String }
+            + ClipList.allCases.flatMap { l in cat.namedClips(.lulu, outfit: o, list: l).compactMap { clipID($0.clip) } })
+        let idle = clipID(cat.clip(.lulu, outfit: o, action: .idle))
+        check(idle != nil && Action.allCases.allSatisfy { a in clipID(cat.clip(.lulu, outfit: o, action: a)).map(own.contains) == true },
+              "\(o): every action resolves to the outfit's own clips")
+        check(cat.exactClip(.lulu, outfit: o, action: .react) != nil && cat.exactClip(.lulu, outfit: o, action: .happy) != nil,
+              "\(o): react / happy built")
+        let foreign = Set(ClipList.allCases.flatMap { l in cat.namedClips(.lulu, outfit: o, list: l).map(\.name) })
+            .filter { !$0.hasPrefix("costume_lulu_\(o)_") && $0 != "lulu_fart_01" }
+        check(foreign.isEmpty, "\(o): fidgets / stay / reaction clips are its own (only the 放个屁 prank clip is shared) (\(foreign.sorted()))")
+    }
+    // Every outfit added in v0.28 is role-checked by one of the batch checks (A / B / C, or the strawberry / lilac test below).
+    let checkedNew: Set<String> = Set(trialA.map { "\($0.0.rawValue)/\($0.1)" } + trialB.map { "lulu/\($0)" }
+        + ["bearwings", "snowscarf", "dino", "hula", "watermelon", "fairy", "robe", "crocbox", "army", "santa"].map { "lulu/\($0)" }
+        + ["lumei/strawberry", "lumei/lilac"])
+    check(cat.regularOutfits(for: .lulu) == lulu && cat.regularOutfits(for: .lumei) == lumei,
+          "SpriteCatalog.regularOutfits (the app's rotation pool) = every outfit")
+    let newOutfits = Set(lumei.dropFirst(9).map { "lumei/\($0)" } + lulu.dropFirst(11).map { "lulu/\($0)" })
+    check(newOutfits == checkedNew && newOutfits.count == 7 + 18,
+          "v0.28 outfits: 7 噜妹 + 18 噜噜, each role-checked (unchecked: \(newOutfits.subtracting(checkedNew).sorted()), missing: \(checkedNew.subtracting(newOutfits).sorted()))")
     check(Set(cat.seasons(for: .lulu).values).allSatisfy { OutfitSeason(rawValue: $0) != nil }, "shipped seasons are known")
     let fm = FileManager.default
     var missing: [String] = []
@@ -1229,6 +1297,40 @@ do {
           "partial set falls back to its own idle")
     check(cat.namedClips(.lumei, outfit: "pinkhood", list: .fidgets).isEmpty && cat.namedClips(.lumei, outfit: "pinkhood", list: .stay).isEmpty
           && cat.namedClips(.lumei, outfit: "pinkbow", list: .fidgets).isEmpty, "partial sets: empty fidgets / stay")
+    // Trial batch C (噜噜, design/outfits-v2/trial-C): every role resolves inside the outfit itself — the base actions it
+    // has, the ones it lacks (sleep / run / wave fall back to its own idle), its fidgets / stay poses / reaction clips — and
+    // none of those clips is another outfit's (tasks/lessons.md 2026-12-01: no change of clothes mid-scene). The one
+    // allowed exception is the 「放个屁」 clip every 噜噜 outfit carries (allOutfits, like a couple clip).
+    let batchC = ["bearwings", "snowscarf", "dino", "hula", "watermelon", "fairy", "robe", "crocbox", "army", "santa"]
+    check(Set(batchC).isSubset(of: Set(lulu)), "batch C: all 10 built (\(lulu))")
+    check(cat.labels(for: .lulu)["bearwings"] == "小熊翅膀帽" && cat.seasons(for: .lulu)["santa"] == "christmas", "batch C: labels, 圣诞老人 is a christmas outfit")
+    func clipIDs(_ c: SpriteClip?) -> Set<String> { Set((c?.frames ?? []).map { $0.deletingLastPathComponent().lastPathComponent }) }
+    let everyOutfit: Set<String> = ["lulu_fart_01"]
+    func outfitClipIDs(_ ch: Role, _ o: String) -> Set<String> {
+        var ids = Set<String>()
+        for a in Action.allCases { ids.formUnion(clipIDs(cat.clip(ch, outfit: o, action: a))) }
+        ids.formUnion(clipIDs(cat.exactClip(ch, outfit: o, action: .quiet)))
+        for l in ClipList.allCases { for n in cat.namedClips(ch, outfit: o, list: l) where !everyOutfit.contains(n.name) { ids.formUnion(clipIDs(n.clip)) } }
+        return ids
+    }
+    for o in batchC {
+        let idle = cat.exactClip(.lulu, outfit: o, action: .idle)
+        check(idle != nil && cat.exactClip(.lulu, outfit: o, action: .react) != nil && cat.exactClip(.lulu, outfit: o, action: .happy) != nil
+              && cat.exactClip(.lulu, outfit: o, action: .quiet)?.frames.count == 1, "\(o): idle / react / happy / quiet built")
+        for a in [Action.sleep, .run, .wave] where cat.exactClip(.lulu, outfit: o, action: a) == nil {
+            check(cat.clip(.lulu, outfit: o, action: a)?.frames == idle?.frames, "\(o): missing \(a.rawValue) falls back to its own idle")
+        }
+        check(!cat.namedClips(.lulu, outfit: o, list: .stay).isEmpty, "\(o): has a stay pose of its own")
+        let names = ClipList.allCases.flatMap { cat.namedClips(.lulu, outfit: o, list: $0).map(\.name) }
+        let foreign = names.filter { !$0.hasPrefix("costume_lulu_\(o)_") && !everyOutfit.contains($0) && !(o == "bearwings" && $0 == "lulu_web_05") }
+        check(foreign.isEmpty, "\(o): every named clip is its own (\(foreign))")
+        let mine = outfitClipIDs(.lulu, o)
+        var shared: [String] = []
+        for (ch, list) in [(Role.lulu, lulu), (Role.lumei, lumei)] {
+            for other in list where !(ch == .lulu && other == o) && !mine.isDisjoint(with: outfitClipIDs(ch, other)) { shared.append("\(ch.rawValue)/\(other)") }
+        }
+        check(!mine.isEmpty && shared.isEmpty, "\(o): no clip shared with another outfit (\(shared))")
+    }
     // Reaction clips (the default costume's) only go to lace / classic, or to outfits made of those GIFs.
     // v0.25: the one exception is the 「放个屁」 clip, built into every 噜噜 outfit (like a couple clip).
     check(!cat.namedClips(.lumei, outfit: "lace", list: .clips).isEmpty && cat.namedClips(.lulu, outfit: "bear", list: .clips).map(\.name) == ["lulu_fart_01"]
@@ -1237,7 +1339,7 @@ do {
     // A default outfit never changes clothes (tasks/lessons.md 2026-12-01): none of the clips known to be drawn in
     // another look is among its fidgets / stay poses / reaction clips, nor named by a tool pool. Weather clips excepted.
     let otherLook: [(Role, String, Set<String>)] = [
-        (.lumei, "lace", ["lumei_more_07", "lumei_more_08", "lumei_dance_01", "lumei_pout_01", "lumei_clap_01", "lumei_idle_02", "tool_W09"]),
+        (.lumei, "lace", ["lumei_more_07", "lumei_more_08", "lumei_dance_01", "lumei_dance_02", "lumei_pout_01", "lumei_clap_01", "lumei_idle_02", "tool_W09"]),
         (.lulu, "classic", ["baidu_019", "tool_W05", "lulu_walk_02", "lulu_walk_03", "tool_S07", "lulu_fart_01"])]
     // v0.25 the one accepted exception (like the couple clips): lulu_fart_01 (blue shorts) is built as a named reaction
     // clip, and ONLY the 「放个屁」 sticker may reach it — never a fidget / stay pose, the click pool, the heart (poke)
@@ -1653,6 +1755,67 @@ do {
     check(abs(PowerProfile.tolerance(for: 0.1) - 0.01) < 1e-9 && PowerProfile.tolerance(for: 30) == 1, "timer tolerance 10 %, ≤ 1 s")
 }
 
+// MARK: v0.28 噜妹 草莓蛋糕裙 (strawberry) + 香芋紫背带裙 (lilac): drawn only in their own clothes
+do {
+    let cat = SpriteCatalog(root: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Sprites"))
+    let lumei = cat.outfits(for: .lumei)
+    check(Array(lumei[8..<11]) == ["pinkhood", "strawberry", "lilac"], "new 噜妹 outfits listed after pinkhood (\(lumei))")
+    let labels = cat.labels(for: .lumei)
+    check(labels["strawberry"] == "草莓蛋糕裙" && labels["lilac"] == "香芋紫背带裙", "new outfit labels (\(labels))")
+    check(cat.seasons(for: .lumei)["strawberry"] == nil && cat.seasons(for: .lumei)["lilac"] == nil, "new outfits are not seasonal")
+    // The clips each new outfit may show: its own source GIFs only (docs/upgrade-compat.md §31).
+    let ownGifs: [String: (String) -> Bool] = [
+        "strawberry": { $0.hasPrefix("costume_lumei_strawberry_") },
+        "lilac": { ["lumei_clap_01", "lumei_dance_01", "lumei_dance_02"].contains($0) },
+    ]
+    func clipID(_ c: SpriteClip?) -> String? { c?.frames.first?.deletingLastPathComponent().lastPathComponent }
+    var otherIDs = Set<String>()
+    for o in lumei where ownGifs[o] == nil {
+        for a in Action.allCases { if let id = clipID(cat.exactClip(.lumei, outfit: o, action: a)) { otherIDs.insert(id) } }
+        for l in ClipList.allCases { for c in cat.namedClips(.lumei, outfit: o, list: l) { if let id = clipID(c.clip) { otherIDs.insert(id) } } }
+    }
+    for (o, isOwn) in ownGifs.sorted(by: { $0.key < $1.key }) {
+        let idle = cat.exactClip(.lumei, outfit: o, action: .idle)
+        for a in [Action.idle, .react, .happy, .quiet, .sleep] {
+            check(cat.exactClip(.lumei, outfit: o, action: a) != nil, "\(o) has its own \(a.rawValue)")
+        }
+        check(cat.exactClip(.lumei, outfit: o, action: .quiet)?.frames.count == 1, "\(o) quiet is one still frame")
+        // run / wave are optional: they fall back to the outfit's OWN idle (callers then bob / play happy), never another outfit.
+        for a in [Action.run, .wave] {
+            check(cat.exactClip(.lumei, outfit: o, action: a) == nil && cat.clip(.lumei, outfit: o, action: a)?.frames == idle?.frames,
+                  "\(o) \(a.rawValue) falls back to its own idle")
+        }
+        let fidgets = cat.namedClips(.lumei, outfit: o, list: .fidgets), stay = cat.namedClips(.lumei, outfit: o, list: .stay)
+        let clips = cat.namedClips(.lumei, outfit: o, list: .clips)
+        check(fidgets.count == 2 && stay.count == 1, "\(o): 2 fidgets + 1 stay pose (\(fidgets.count), \(stay.count))")
+        check(stay.first?.clip.frames == idle?.frames, "\(o) stay pose = its idle")
+        check(clips.isEmpty, "\(o): no reaction clips (none is drawn in this look; stickers use its own react / happy)")
+        let names = (fidgets + stay + clips).map(\.name)
+        check(names.allSatisfy(isOwn), "\(o): every named clip is its own (\(names))")
+        // No clip of another outfit appears here, and none of these appears in another outfit (no mid-scene outfit change).
+        var ids = Set<String>()
+        for a in Action.allCases { if let id = clipID(cat.exactClip(.lumei, outfit: o, action: a)) { ids.insert(id) } }
+        for c in fidgets + stay + clips { if let id = clipID(c.clip) { ids.insert(id) } }
+        check(!ids.isEmpty && ids.isDisjoint(with: otherIDs), "\(o): no frames shared with another 噜妹 outfit")
+        // Tools: none of the tool pools names a clip this outfit has, so every reminder / pomodoro keeps her outfit
+        // (water / stand / break → happy, focus → the quiet still, as for the other partial outfits).
+        var rng = SystemRandomNumberGenerator()
+        let has = Set(names)
+        for k in ToolClips.Kind.allCases {
+            check(ToolClips.pick(k, for: .lumei, last: nil, has: { has.contains($0) }, using: &rng) == nil, "\(o): tool \(k.rawValue) plays no other-look clip")
+        }
+    }
+    // The menu (选择造型) lists both, enabled all year.
+    let choices = OutfitChoice.list(outfits: lumei, labels: labels, seasons: cat.seasons(for: .lumei), current: "strawberry", pinned: nil, on: Date())
+    check(choices.contains { $0.name == "strawberry" && $0.title == "草莓蛋糕裙" && $0.enabled && $0.current }
+          && choices.contains { $0.name == "lilac" && $0.title == "香芋紫背带裙" && $0.enabled && !$0.current }, "选择造型 lists the new outfits")
+    // A partner on an old version names an outfit we don't have: the visitor wears the preferred outfit (and so do we
+    // when an old partner gets ours) — docs/upgrade-compat.md §31.
+    check(OutfitRules.visitorOutfit(requested: "strawberry", available: lumei, fallback: "lace") == "strawberry", "visitor in 草莓蛋糕裙")
+    check(OutfitRules.visitorOutfit(requested: "strawberry", available: Array(lumei.prefix(9)), fallback: "lace") == "lace", "old client: unknown new outfit → lace")
+    check(OutfitRules.resolvePin("lilac", outfits: Array(lumei.prefix(9)), seasons: [:], on: Date()) == "lace", "old client: pin to a new outfit → lace")
+}
+
 // MARK: v0.8 shipped quiet frames (Resources/Sprites)
 do {
     let cat = SpriteCatalog(root: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Sprites"))
@@ -1729,6 +1892,32 @@ do {
     check(rows.map(\.enabled) == [true, true, false, true], "out-of-season outfit disabled")
     let pinnedRows = OutfitChoice.list(outfits: ["xingshi"], labels: labels, seasons: seasons, current: "xingshi", pinned: "xingshi", on: sept, calendar: ocal)
     check(pinnedRows.first?.enabled == true, "pinned seasonal outfit stays enabled")
+
+    // v0.28 trial outfits: listed after the regular ones (flagged → 「试玩造型」 submenu), always choosable (even a
+    // seasonal one out of season), and never in the launch choice / rotation pool.
+    let trialIdx = Data(#"{"frog":{"label":"青蛙帽","trial":true},"santa":{"label":"圣诞老人","trial":true,"season":"christmas"},"bear":{"label":"小熊"},"odd":{"trial":"yes"}}"#.utf8)
+    let trials = OutfitIndex.trials(trialIdx)
+    check(trials == ["frog", "santa"] && OutfitIndex.trials(nil).isEmpty && OutfitIndex.trials(Data("x".utf8)).isEmpty, "outfits.json trial parse: \(trials)")
+    let tAll = ["classic", "frog", "bear", "santa", "xingshi"]
+    let tSeasons = ["santa": "christmas", "xingshi": "springFestival"]
+    let regular = OutfitIndex.regular(tAll, trials: trials)
+    check(regular == ["classic", "bear", "xingshi"] && OutfitIndex.regular(["frog"], trials: trials) == ["frog"], "regular outfits: \(regular)")
+    let tRows = OutfitChoice.list(outfits: tAll, labels: ["classic": "经典", "frog": "青蛙帽", "bear": "小熊", "santa": "圣诞老人", "xingshi": "醒狮新年"],
+                                  seasons: tSeasons, current: "frog", pinned: nil, on: sept, calendar: ocal, trials: trials)
+    check(tRows.map(\.name) == ["classic", "bear", "xingshi", "frog", "santa"] && tRows.map(\.trial) == [false, false, false, true, true],
+          "trial rows last: \(tRows.map(\.name))")
+    check(tRows.map(\.title) == ["经典", "小熊", "醒狮新年（节日限定）", "青蛙帽", "圣诞老人"] && tRows.map(\.enabled) == [true, true, false, true, true]
+          && tRows.first { $0.current }?.name == "frog", "trial rows: plain titles, always enabled, current checked")
+    let dec = ocal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12))!
+    var trng = SystemRandomNumberGenerator()
+    var picked = Set<String>()
+    for _ in 0..<300 {
+        picked.insert(OutfitRules.next(after: "frog", outfits: regular, seasons: tSeasons, on: dec, calendar: ocal, using: &trng) ?? "nil")
+        picked.insert(OutfitRules.next(after: "classic", outfits: regular, seasons: tSeasons, on: dec, calendar: ocal, using: &trng) ?? "nil")
+    }
+    check(picked == ["classic", "bear"], "rotation from / around trial outfits never picks one (in-season trial santa skipped): \(picked)")
+    check(OutfitRules.launchOutfit(regular, seasons: tSeasons, on: dec, calendar: ocal) == "classic", "launch never picks a trial outfit (santa in December)")
+    check(OutfitRules.resolvePin("frog", outfits: tAll, seasons: tSeasons, on: dec, calendar: ocal) == "frog", "a pinned trial outfit is kept")
 }
 
 // v0.8.1 event-driven hover watch geometry

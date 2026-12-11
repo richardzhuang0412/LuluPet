@@ -64,6 +64,18 @@ public struct SpriteCatalog: Sendable {
         OutfitIndex.labels(outfitIndexData(character))
     }
 
+    /// v0.28 trial outfits (`"trial": true` in outfits.json): built for the owner to try on, not yet picked to
+    /// ship. They stay out of the launch choice and the 30-minute rotation (`regularOutfits`) and are listed
+    /// apart in 选择造型 (「试玩造型」); choosing / pinning one, or a partner's visit in one, still wears it.
+    public func trials(for character: Role) -> Set<String> {
+        OutfitIndex.trials(outfitIndexData(character))
+    }
+
+    /// `outfits(for:)` without the trial ones: what the launch choice and the rotation pick from.
+    public func regularOutfits(for character: Role) -> [String] {
+        OutfitIndex.regular(outfits(for: character), trials: trials(for: character))
+    }
+
     private func outfitIndexData(_ character: Role) -> Data? {
         try? Data(contentsOf: root.appendingPathComponent(character.rawValue).appendingPathComponent("outfits.json"))
     }
@@ -102,6 +114,16 @@ public struct SpriteCatalog: Sendable {
 public enum OutfitIndex {
     public static func seasons(_ data: Data?) -> [String: String] { field("season", data) }
     public static func labels(_ data: Data?) -> [String: String] { field("label", data) }
+    /// v0.28 outfits marked `"trial": true`.
+    public static func trials(_ data: Data?) -> Set<String> {
+        guard let data, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
+        return Set(obj.compactMap { k, v in (v as? [String: Any])?["trial"] as? Bool == true ? k : nil })
+    }
+    /// `outfits` without `trials`, in order (all of `outfits` if every one is a trial outfit).
+    public static func regular(_ outfits: [String], trials: Set<String>) -> [String] {
+        let r = outfits.filter { !trials.contains($0) }
+        return r.isEmpty ? outfits : r
+    }
 
     private static func field(_ key: String, _ data: Data?) -> [String: String] {
         guard let data, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }

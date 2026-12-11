@@ -894,3 +894,63 @@ sticker_haore.gif  cut from tenor_233.gif (library) crop x 0-240 y 0-240 frames 
 sticker_facai.gif  cut from vid_16.gif (library) crop x 0-391 y 32-400 frames 0-28, <=360 px wide (v0.15.0 user pick S59, tools/make_sticker_sources.py)
 sticker_shengdan.gif  cut from tenor_180.gif (library) crop x 0-240 y 0-240 frames 0-12, <=360 px wide (v0.15.0 user pick S60, tools/make_sticker_sources.py)
 sticker_fart.gif  cut from lulu_fart_01.gif (gifs) crop x 0-580 y 60-640 frames 0-29, 360 px wide (v0.22 prototype 「放个屁」, same method as tools/make_sticker_sources.py)
+lumei_dance_02.gif  https://www.bilibili.com/video/BV1SGgJ6wE13  (广东正能量《梗揪舞 噜噜噜妹》) 5.5-9.9s, 12fps — copied from assets/library (v0.28 香芋紫背带裙 lilac: happy frames 19-36, fidget frames 0-18)
+costume_lumei_strawberry_idle_01.gif  from lumei_more_07.gif (gifs) frames 31-52, ping-pong; watermark inpainted, dither removed, 1.5x Lanczos + unsharp, rows under the soles cropped (v0.28 草莓蛋糕裙, tools/make_strawberry_sources.py)
+costume_lumei_strawberry_react_01.gif  from lumei_more_07.gif (gifs) frames 58-81 (hands clasped, giggle); same processing (v0.28, tools/make_strawberry_sources.py)
+costume_lumei_strawberry_happy_01.gif  from lumei_more_07.gif (gifs) frames 129-150 (big smile, both hands waving); watermark inpainted (v0.28, tools/make_strawberry_sources.py)
+costume_lumei_strawberry_fidget_01.gif  from lumei_more_07.gif (gifs) frames 2-24 (sway + little kick, ends eyes closed = the doze frame 22) (v0.28, tools/make_strawberry_sources.py)
+costume_lumei_strawberry_fidget_02.gif  from lumei_more_07.gif (gifs) frames 86-112 (sway side to side) (v0.28, tools/make_strawberry_sources.py)
+# trial outfits, batch A (v0.28 review): costume_*.webp are pre-cut RGBA clips made by design/outfits-v2/trial-A/scripts/make_sources.py from the local library (two-pet clips: Vision instance masks + a watershed seam, the other pet removed)
+costume_lumei_dotdress_idle_01.webp  https://www.bilibili.com/video/BV18Thw6NEYs  (广东正能量《我叫噜妹》) = couple_stand_01 (2.0-5.0s) frames 20-35, ping-pong, 噜妹 only (噜噜 behind her removed)
+costume_lumei_dotdress_react_01.webp  https://www.bilibili.com/video/BV18Thw6NEYs  (广东正能量《我叫噜妹》) = couple_stand_01 frames 0-19, 噜妹 only
+costume_lumei_dotdress_happy_01.webp  https://www.bilibili.com/video/BV18Thw6NEYs  (广东正能量《我叫噜妹》) = couple_stand_01 frames 8-21, ping-pong, 噜妹 only
+costume_lumei_dotdress_fidget_01.webp  https://www.bilibili.com/video/BV18Thw6NEYs  (广东正能量《我叫噜妹》) = couple_shy_01 (10.8-13.9s, ping-pong), 噜妹 only
+costume_lulu_knitset_idle_01.webp  https://www.bilibili.com/video/BV1mRFczvEdy  = vid_12 (0.0-3.5s) frames 0-10, ping-pong, 噜噜 only (left)
+costume_lulu_knitset_react_01.webp  https://www.bilibili.com/video/BV1mRFczvEdy  = vid_12 frames 0-35, 噜噜 only
+costume_lulu_knitset_happy_01.webp  https://www.bilibili.com/video/BV1mRFczvEdy  = vid_12 frames 26-35, ping-pong, 噜噜 only
+costume_lumei_knitset_idle_01.webp  https://www.bilibili.com/video/BV1mRFczvEdy  = vid_12 frames 0-10, ping-pong, 噜妹 only (right)
+costume_lumei_knitset_react_01.webp  https://www.bilibili.com/video/BV1mRFczvEdy  = vid_12 frames 26-35 ping-pong + 0-11 ping-pong (one cut), 噜妹 only
+costume_lumei_knitset_happy_01.webp  https://www.bilibili.com/video/BV1mRFczvEdy  = vid_12 frames 26-35, ping-pong, 噜妹 only
+costume_lumei_pinkbear_idle_01.webp  https://www.bilibili.com/video/BV1SUbY6SEM9  (我的噜妹呢《噜妹欠揍舞》) = lumei_dance_03 frame 53 (one still; the app breathes it)
+costume_lumei_sunhat_idle_01.webp  https://www.bilibili.com/video/BV1JRtE6xEp7  (小小鱼仔丫《噜噜和噜妹的第一次约会》) = lumei_run_01 frame 4 (one still; the app breathes it)
+costume_lumei_sunhat_react_01.webp  https://www.bilibili.com/video/BV1JRtE6xEp7  (小小鱼仔丫《噜噜和噜妹的第一次约会》) = lumei_run_01 x3
+costume_lumei_tutu_idle_01.webp  = assets/gifs/lumei_more_02.gif frames 0-5, ping-pong, 60 px empty band on top (waist-up clip)
+costume_lumei_tutu_react_01.webp  = assets/gifs/lumei_more_02.gif frames 0-34, 60 px band on top
+costume_lumei_tutu_happy_01.webp  = assets/gifs/lumei_more_02.gif frames 26-34, ping-pong, 60 px band on top
+
+# 试用造型 B 批 (噜噜, trial outfits, "trial": true in sprites.json; not yet picked to ship). Cut by
+# design/outfits-v2/trial-B/make_sources.py from local library clips: frame range, optional ping-pong; background
+# removed by tools/build_sprites.py (Vision cutout + assets/cutout_fixes.json). Frame numbers are the library clip's.
+costume_lulu_frogcap_idle_01.gif  cut from lulu_idle_04.gif (library; https://www.bilibili.com/video/BV1ZeiXBiEdY 噜总日志《跟我一起扭呀》) frames 0-23, ping-pong
+costume_lulu_frogcap_react_01.gif  cut from lulu_idle_04.gif (library, same video) frames 24-35 (arms crossed), ping-pong
+costume_lulu_frogcap_happy_01.gif  cut from lulu_idle_04.gif (library, same video) frames 6-16, ping-pong
+costume_lulu_frogcap_fidget_01.gif  cut from lulu_idle_04.gif (library, same video) frames 0-71 (whole clip)
+costume_lulu_ninja_idle_01.gif  cut from sohu_155.gif (library; https://q6.itc.cn/q_70/images03/20251128/e7d076ada26a48759020b6de66c49da9.gif) frames 7-22, ping-pong
+costume_lulu_ninja_react_01.gif  cut from sohu_155.gif (library, same) frames 11-16 (blink / glance), ping-pong
+costume_lulu_ninja_happy_01.gif  cut from sohu_155.gif (library, same) frames 4-22 (steps up)
+costume_lulu_redcoat_idle_01.gif  cut from lulu_sit_03.gif (library; https://www.bilibili.com/video/BV1LMrZBtEUm 噜总日志《好累噜，不想动噜》) frames 2-36 (sitting in snow, waving), ping-pong
+costume_lulu_redcoat_react_01.gif  cut from lulu_walk_01.gif (library, same video) frames 1-13 (frame 0 is a jump cut)
+costume_lulu_redcoat_fidget_01.gif  cut from lulu_lie_02.gif (library, same video) frames 9-18 (lying in the snow, after the splash), ping-pong
+costume_lulu_leafhood_idle_01.gif  cut from lulu_web_04.gif (gifs; early idle candidate, URL in the list at the top of this file) frames 0-26
+costume_lulu_leafhood_react_01.gif  cut from lulu_web_04.gif (gifs) frames 12-22, ping-pong
+costume_lulu_leafhood_happy_01.gif  cut from lulu_web_04.gif (gifs) frames 23-26 + 0-3, ping-pong
+costume_lulu_nightcap_idle_01.gif  cut from sohu_102.gif (library; https://q4.itc.cn/q_70/images03/20251128/ce6896424f17482598393945a2c4edf6.gif) frames 0-20, ping-pong
+costume_lulu_crayfish_idle_01.gif  cut from baidu_012.gif (library; https://q5.itc.cn/q_70/images03/20251219/1223d68e6cdb4342966ccf9064ccf739.gif) frames 0-9, ping-pong
+costume_lulu_crayfish_react_01.gif  cut from baidu_012.gif (library, same) frames 3-8, ping-pong
+costume_lulu_crayfish_happy_01.gif  cut from baidu_012.gif (library, same) frames 8-12, ping-pong
+costume_lulu_bunnyhat_idle_01.gif  cut from sohu_095.gif (library; https://q4.itc.cn/q_70/images03/20251128/2eeb0708ef7a497784aac972e75e449b.gif) frames 10-18 (after the hat appears), ping-pong, 80 ms per frame
+costume_lulu_bunnyhat_happy_01.gif  cut from sohu_086.gif (library; https://q3.itc.cn/q_70/images03/20251128/b6634d288f824f8bb625f245ae0c83d3.gif) frames 0-38
+costume_lulu_bunnyhat_react_01.gif  cut from sohu_086.gif (library, same) frames 8-20, ping-pong
+# trial outfits batch C (噜噜 小熊翅膀帽 … 圣诞老人; 小熊翅膀帽 uses lulu_web_05 above as is), made by design/outfits-v2/trial-C/scripts/make_gifs.py. 军装 skips baidu_101 frames 0-6 (caption 八嘎牙噜); sohu_043 (rifle) is not used.
+costume_lulu_snowscarf_01.gif  https://media.tenor.com/_uMI-g5YsK4AAAAC/capylulu-capybara.gif  cut from tenor_183.gif (library) full frame 240x240, frames 0-5, Lanczos x1.67 + unsharp -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_snowscarf_02.gif  https://media.tenor.com/AeK2A8T8D1AAAAAC/capylulu-capybara.gif  cut from tenor_096.gif (library) full frame 240x240, frames 14-33, Lanczos x1.67 + unsharp -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_dino_01.gif  https://q5.itc.cn/q_70/images03/20260111/6439695ffff5430e8361035a4cb4bdaf.gif  cut from baidu_082.gif (library) full frame 400x400, frames 1-10, Lanczos x1.00 -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_dino_02.gif  https://q5.itc.cn/q_70/images03/20260111/6439695ffff5430e8361035a4cb4bdaf.gif  cut from baidu_082.gif (library) full frame 400x400, frames 0-10, Lanczos x1.00 -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_hula_01.gif  https://q4.itc.cn/q_70/images03/20251128/02597e2f9e04440aa950644dfbd4feba.gif  cut from sohu_093.gif (library) full frame 640x640, frames 0-15, Lanczos x0.62 -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_watermelon_01.gif  https://q0.itc.cn/q_70/images03/20251128/0d660462958e4a30a03b620523f8de99.gif  cut from sohu_001.gif (library) full frame 240x240, frames 0-24, Lanczos x1.67 + unsharp -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_fairy_01.gif  https://q5.itc.cn/q_70/images03/20251128/b38b0686d86f4d049ee143d4945388b5.gif  cut from sohu_129.gif (library) full frame 400x400, frames 0-30, Lanczos x1.00 -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_robe_01.gif  https://q5.itc.cn/q_70/images03/20251222/2482e60c8d3b41f2b14374beed9fca40.gif  cut from baidu_049.gif (library) full frame 640x640, frames 0-40, Lanczos x0.62 -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_crocbox_01.gif  https://media.tenor.com/n31sWPO6sN4AAAAC/capylulu-capybara.gif  cut from tenor_228.gif (library) full frame 240x240, frames 0-9, Lanczos x1.67 + unsharp -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_crocbox_02.gif  https://media.tenor.com/59Ctr1z_V7cAAAAC/capylulu-capybara.gif  cut from tenor_005.gif (library) full frame 240x240, frames 0-13, Lanczos x1.67 + unsharp -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_army_01.gif  https://q5.itc.cn/q_70/images03/20251128/bbfeabd4bd6348469155fa75673c4132.gif  cut from baidu_101.gif (library) full frame 320x320, frames 7-31, Lanczos x1.25 + unsharp -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)
+costume_lulu_santa_01.gif  https://media.tenor.com/0DeDWddoEQwAAAAC/capylulu-capybara.gif  cut from tenor_180.gif (library) full frame 240x240, frames 3-8, Lanczos x1.67 + unsharp -> 400x400 (trial outfit batch C, design/outfits-v2/trial-C, 2026-12-10)

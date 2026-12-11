@@ -158,6 +158,9 @@
     ".notice:not([hidden])",
   ];
 
+  // Linux 窗口形状要包进去的「只看得见、不用点」的东西（都在宠物旁边）
+  const VISUAL_SELECTORS = ".lw-fx *, .lw-zzz, .lw-shadow, .lw-think, .lw-sign, .lw-loading-note";
+
   function toRectObj(r, pad = 0) {
     if (!r || r.width <= 0 || r.height <= 0) return null;
     return {
@@ -194,6 +197,15 @@
     const toolsRect = toolsEl ? toRectObj(toolsEl.getBoundingClientRect(), 10) : null;
 
     const payload = { regions, toolsRect, forceSolid };
+    // Linux：窗口形状只画形状里面的像素（windows/linux.js），所以特效（爱心、zzz、屁、影子…）也要报上去
+    if (api.platform === "linux") {
+      const visuals = [];
+      for (const el of document.querySelectorAll(VISUAL_SELECTORS)) {
+        const rect = toRectObj(el.getBoundingClientRect(), 6);
+        if (rect) visuals.push(rect);
+      }
+      payload.visuals = visuals;
+    }
     const j = JSON.stringify(payload);
     if (force || j !== lastHitPayloadJson) {
       lastHitPayloadJson = j;
@@ -228,7 +240,7 @@
     bar.id = "win-card-bar";
     bar.className = "win-card-bar";
     bar.innerHTML =
-      '<div class="win-card-title"><span>🍊</span><span>噜噜桌宠 · Windows 透明桌面版</span></div>' +
+      `<div class="win-card-title"><span>🍊</span><span>噜噜桌宠 · ${api.platform === "linux" ? "Linux" : "Windows"} 透明桌面版</span></div>` +
       '<div class="win-card-actions">' +
       '<button type="button" class="win-card-btn" data-act="minimize" title="最小化">─</button>' +
       '<button type="button" class="win-card-btn close" data-act="close" title="关闭">✕</button>' +
@@ -275,7 +287,7 @@
       // 替换 Mac 相关提示文案为 Windows/跨平台通用提示
       const intro = box.querySelector("p.muted");
       if (intro && intro.textContent.includes("Mac")) {
-        intro.textContent = "支持 Windows ↔ Windows、Windows ↔ Mac 及 iPhone 跨设备互通。两个人填同一个 Firebase 数据库地址和配对码，各自选不同座位即可。";
+        intro.textContent = "支持 Windows、Linux、Mac 和网页版 / iPhone 互通。两个人填同一个 Firebase 数据库地址和配对码，各自选不同座位即可。";
       }
 
       // 在配对码输入框下方添加「生成 24 位配对码」「复制配对码」按钮

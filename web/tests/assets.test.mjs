@@ -230,3 +230,35 @@ test('budgets (spec §5)', () => {
   const total = manifestBytes.length + [...referencedFiles()].reduce((n, f) => n + size(f), 0);
   assert.ok(total <= BUDGET.total, `total ${total} B`);
 });
+
+// v0.28 噜妹 草莓蛋糕裙 / 香芋紫背带裙 (docs/upgrade-compat.md §31): in the manifest after pinkhood, not seasonal, and
+// every clip they can play is drawn in their own clothes (no frames shared with any other outfit).
+test('v0.28 new 噜妹 outfits: strawberry + lilac', async () => {
+  const { choices, visitorOutfit } = await import('../js/core/outfits.js');
+  const lumei = manifest.characters.lumei;
+  // every outfit is a regular one (v0.28 review outfits promoted: web/tests/trial-outfits.test.mjs)
+  assert.equal(lumei.order.length, 16, '噜妹 has 16 outfits');
+  assert.equal(manifest.characters.lulu.order.length, 29, '噜噜 has 29 outfits');
+  assert.deepEqual(lumei.order.slice(8, 11), ['pinkhood', 'strawberry', 'lilac']);
+  assert.equal(lumei.outfits.strawberry.label, '草莓蛋糕裙');
+  assert.equal(lumei.outfits.lilac.label, '香芋紫背带裙');
+  const filesOf = (o) => new Set([...Object.values(o.actions), ...o.fidgets, ...Object.values(o.named ?? {})].map((k) => manifest.clips[k].file));
+  const others = new Set(lumei.order.filter((o) => o !== 'strawberry' && o !== 'lilac').flatMap((o) => [...filesOf(lumei.outfits[o])]));
+  for (const id of ['strawberry', 'lilac']) {
+    const o = lumei.outfits[id];
+    assert.equal(o.season ?? null, null, `${id} is not seasonal`);
+    for (const a of ['idle', 'react', 'happy', 'quiet', 'sleep']) assert.ok(o.actions[a], `${id} has ${a}`);
+    assert.equal(o.fidgets.length, 2, `${id} fidgets`);
+    assert.deepEqual(o.extras ?? [], [], `${id} has no reaction clips`);
+    assert.equal(o.named[o.stay[0]], o.actions.idle, `${id} stays in its idle`);
+    for (const f of filesOf(o)) assert.ok(!others.has(f), `${id}: ${f} is not another outfit's clip`);
+    for (const pool of Object.values(manifest.toolClips).map((k) => k.lumei ?? [])) {
+      for (const n of pool) assert.ok(!o.named[n], `${id}: tool clip ${n} not in this outfit (it keeps happy / quiet)`);
+    }
+  }
+  const labels = Object.fromEntries(lumei.order.map((o) => [o, lumei.outfits[o].label]));
+  const rows = choices(lumei.order, labels, {}, 'lilac', null, Date.UTC(2026, 6, 1), 'UTC');
+  assert.ok(rows.some((r) => r.name === 'strawberry' && r.title === '草莓蛋糕裙' && r.enabled));
+  assert.ok(rows.some((r) => r.name === 'lilac' && r.title === '香芋紫背带裙' && r.enabled && r.current));
+  assert.equal(visitorOutfit('strawberry', lumei.order.slice(0, 9), 'lace'), 'lace', 'an old client without it shows lace');
+});

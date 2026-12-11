@@ -788,7 +788,7 @@ async function run(config) {
         { separator: true },
         { label: "换个造型", disabled: outfits.yielding(), title: yieldHint, onClick: () => outfits.change() },
         { label: "换回上一个", disabled: !outfits.canGoBack(), onClick: () => outfits.back() },
-        { label: "选择造型", disabled: outfits.yielding(), hint: outfits.label(), submenu: outfits.list().map((o) => ({ label: o.label, checked: o.id === outfits.current(), radio: true, disabled: !o.enabled, onClick: () => outfits.choose(o.id) })) },
+        { label: "选择造型", disabled: outfits.yielding(), hint: outfits.label(), submenu: v2.outfits.outfitMenu(outfits.list(), outfits.current(), (id) => outfits.choose(id)) },
         { label: "固定这套造型", checked: outfits.isPinned(), disabled: outfits.yielding(), onClick: () => outfits.togglePin() },
         yieldHint ? { note: yieldHint } : null,
         { separator: true },

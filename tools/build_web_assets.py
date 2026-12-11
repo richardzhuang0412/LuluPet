@@ -204,7 +204,7 @@ def outfit_plan(character):
         d = f'{base}/{o}'
         info = index.get(o, {})
         outfits[o] = {
-            'label': info.get('label', o), 'season': info.get('season'),
+            'label': info.get('label', o), 'season': info.get('season'), 'trial': info.get('trial') is True,
             'actions': {a: u for a in ACTIONS if (u := clip_use(f'{d}/{a}'))},
             'fidgets': clip_index(f'{d}/fidgets.json', d),
             'stay': clip_index(f'{d}/stay.json', d),
@@ -331,7 +331,8 @@ def build_clips():
                       'fidgetNames': [n for n, _, _ in spec['fidgets']],
                       'stay': [n for n, _, _ in spec['stay']],
                       'extras': [n for n, _, _ in spec['extras']],
-                      'named': named, 'clipSounds': sounds}
+                      'named': named, 'clipSounds': sounds,
+                      **({'trial': True} if spec['trial'] else {})}   # v0.28 trial outfits (outfits.json "trial")
         wout = {look: [dict({'name': n, 'clip': key_of[u]}, **({'sound': s} if s else {})) for n, u, s in entries]
                 for look, entries in weather.items()}
         characters[c] = {'order': order, 'outfits': out, 'weather': wout}
