@@ -12,7 +12,7 @@ import { describe } from "./ui/describe.js";
 import { createCompose } from "./ui/compose.js";
 import { createWeatherCard, snapshotFor } from "./ui/weather-card.js";
 import { createAwayCard } from "./ui/away-card.js";
-import { createSetup, noteHostedPartner } from "./ui/setup.js";
+import { createSetup, noteHostedPartner, watchBlindSeat } from "./ui/setup.js";
 import { createSoloSetup } from "./ui/solo-setup.js";
 import { helpButton } from "./ui/help.js";
 import { createPip, pipSupported } from "./ui/pip.js";
@@ -837,7 +837,9 @@ async function run(config) {
     view.main.hidden = elsewhere && !isPetPopup();
     refreshUi();
   });
+  const blindSeat = watchBlindSeat(config);   // a seat picked while the seats could not be read: checked once
   on("mySeat", ({ presence, yielding, identity }) => {
+    blindSeat.mySeat(presence);
     state.mine = presence || null;
     state.yielding = !!yielding;
     if (identity) state.identity = identity;
@@ -850,6 +852,7 @@ async function run(config) {
   on("partner", ({ presence, online }) => {
     state.partnerKnown = true;
     state.partner = presence || null;
+    blindSeat.partner(presence);
     noteHostedPartner(config, presence);   // 噜噜中转: TA's Mac too old for the hosted protocol → one toast
     state.online = !!online;
     if (state.wasOnline === false && state.online) world.cheer();

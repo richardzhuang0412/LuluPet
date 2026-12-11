@@ -21,7 +21,7 @@ import { createOutfits } from "../outfits.js";
 import { createHistoryTab } from "../history-tab.js";
 import { createToolsTab } from "../tools-tab.js";
 import { createSettingsTab, versionLine } from "../settings-tab.js";
-import { createSetup, noteHostedPartner } from "../setup.js";
+import { createSetup, noteHostedPartner, watchBlindSeat } from "../setup.js";
 import { openMenu } from "../menu.js";
 import { openSheet, openTodos, openChangelog, setupTodos, whatsNew, isStandalone } from "../sheets.js";
 import * as notify from "../notify.js";
@@ -403,7 +403,9 @@ export async function runMinimal(config, { version }) {
     host.hidden = elsewhere;
     refresh();
   });
+  const blindSeat = watchBlindSeat(config);   // a seat picked while the seats could not be read: checked once
   on("mySeat", ({ presence, yielding, identity }) => {
+    blindSeat.mySeat(presence);
     state.mine = presence || null;
     state.yielding = !!yielding;
     if (identity) state.identity = identity;
@@ -415,6 +417,7 @@ export async function runMinimal(config, { version }) {
   on("partner", ({ presence, online }) => {
     state.partnerKnown = true;
     state.partner = presence || null;
+    blindSeat.partner(presence);
     noteHostedPartner(config, presence);   // 噜噜中转: TA's Mac too old for the hosted protocol → one toast
     state.online = !!online;
     renderPartner();

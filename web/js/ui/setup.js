@@ -8,11 +8,11 @@
 import { h, setChildren, ago, toast, copyText } from "./dom.js";
 import { pairCode, checkDatabaseURL, deleteHistory, hostedCode, storedConfig, parseConfig, createPairDb,
   relayNotOpen, partnerTooOldForRelay } from "./deps.js";
-import { store } from "./store.js";
+import { store, deviceId } from "./store.js";
 import { helpButton } from "./help.js";
 import { outfitLabel } from "./assets.js";
+import { SEAT_NAME, SEAT_UNVERIFIED_KEY, createSeatCheck, seatReadFailure, blindSeatNote, blindSeatLine, initialPick } from "../core/seat-pick.js";
 
-const SEAT_NAME = { lulu: "噜噜座", lumei: "噜妹座" };
 
 /** GET /pairs/{code}/presence.json → {lulu, lumei} (10 s timeout). Throws {status} / Error. */
 export async function readSeats(db, code) {
@@ -34,7 +34,7 @@ export async function readHostedSeats(config) {
     const j = await createPairDb(config).get("presence", { timeoutMs: 10_000 });
     return { lulu: j?.lulu ?? null, lumei: j?.lumei ?? null };
   } catch (e) {
-    throw Object.assign(new Error("relay"), { status: e?.status ?? null });
+    throw Object.assign(new Error("relay"), { status: e?.status ?? null, kind: e?.kind ?? null });
   }
 }
 
@@ -52,22 +52,6 @@ function seatLine(seat, p) {
   return `${SEAT_NAME[seat]}：${parts.join(" · ")}`;
 }
 
-function errorLine(e) {
-  const s = e?.status;
-  if (s === 404) return "数据库地址有误 (HTTP 404)";
-  if (s === 401 || s === 403) return `数据库规则拒绝访问 (HTTP ${s})`;
-  if (s === 400) return "数据库规则缺少 ts 索引 (HTTP 400)";
-  if (s) return `读不到座位 (HTTP ${s})`;
-  return "网络断开，读不到座位（公司网络或代理可能拦了 firebaseio.com）";
-}
-
-function relayErrorLine(e) {
-  const s = e?.status;
-  if (s === 429) return "噜噜中转现在太忙，过一会儿再试 (HTTP 429)";
-  if (s) return `噜噜中转出错了 (HTTP ${s})`;
-  return "连不上噜噜中转（网络断开，或公司网络 / 代理拦住了它）";
-}
-
 /** First use of the relay (DESIGN §6.2): what goes through it, honestly, in a few lines. */
 export const RELAY_PRIVACY = [
   "你们的消息会经过作者运行的服务器（噜噜中转）转发，但在离开电脑之前就用配对码加密了，只有你们俩能看：文字、表情、提醒，城市、造型、心情，作者都读不到。",
@@ -78,9 +62,13 @@ export const RELAY_PRIVACY = [
 
 /**
  * The settings form. `onSave(config)` when a seat is confirmed; `seatsReader(db, code)` (dev swaps a fake one) for
- * Firebase, `hostedSeatsReader(config)` for the relay.
+ * Firebase, `hostedSeatsReader(config)` for the relay. v0.26.1: when the seats can't be read (relay busy / down, no
+ * network) both seats are still offered, without their state; the pick is checked once the app can read them.
  */
-export function createSetup({ current, onSave, heading = null, seatsReader = readSeats, hostedSeatsReader = readHostedSeats }) {
+export function createSetup({ current, onSave, heading = null, seatsReader = readSeats, hostedSeatsReader = readHostedSeats,
+  isOnline = () => globalThis.navigator?.onLine !== false }) {
+  // The character this person already uses (一个人用 → 和 TA 配对): preselected when the seats can't be read.
+  const preferred = current?.server === "solo" && (current.character === "lulu" || current.character === "lumei") ? current.character : null;
   // 一个人用 (no pair yet): adding a pair is a new pair, exactly like the first run (设置 → 连接 →「和 TA 配对…」).
   if (current?.server === "solo") current = null;
   // Existing pairs keep their server; a new pair starts on 噜噜中转.
@@ -146,13 +134,17 @@ export function createSetup({ current, onSave, heading = null, seatsReader = rea
   codeInput.addEventListener("input", checkCode);
   rcodeInput.addEventListener("input", checkRcode);
 
+  // The seat picked so far for `code` (kept when the seats are read again); failed reads of `code` in a row.
+  let pick = { code: null, seat: null };
+  let failures = 0;
+
   async function read() {
-    let pending;   // {config, seats()}
+    let pending;   // {make(seat), seats(), code, hosted}
     if (server === "hosted") {
       const secret = checkRcode();
       if (!secret) { rcodeMsg.textContent ||= "请先生成或粘贴配对码"; rcodeMsg.className = "field-msg bad"; return; }
       const cfg = parseConfig({ server: "hosted", pairCode: hostedCode.stored(secret), seat: "lulu" });
-      pending = { make: (seat) => ({ ...cfg, seat }), seats: () => hostedSeatsReader(cfg), errorLine: relayErrorLine, code: cfg.pairCode };
+      pending = { make: (seat) => ({ ...cfg, seat }), seats: () => hostedSeatsReader(cfg), code: cfg.pairCode, hosted: true };
     } else {
       const db = checkDb(), code = checkCode();
       if (!db || !code) {
@@ -160,43 +152,64 @@ export function createSetup({ current, onSave, heading = null, seatsReader = rea
         if (!code) codeMsg.textContent ||= "请先填配对码";
         return;
       }
-      pending = { make: (seat) => ({ databaseURL: db, pairCode: code, seat }), seats: () => seatsReader(db, code), errorLine, code };
+      pending = { make: (seat) => ({ databaseURL: db, pairCode: code, seat }), seats: () => seatsReader(db, code), code, hosted: false };
     }
+    const sameCode = pick.code === pending.code;
+    if (!sameCode) { pick = { code: pending.code, seat: null }; failures = 0; }
     readBtn.disabled = true;
-    setChildren(seatBox, h("div.muted", "正在读两个座位…"));
-    seatBox.hidden = false;
+    // Reading again (「再读一次」): the seats stay as they are (and stay pickable) until the answer is in.
+    if (sameCode && !seatBox.hidden && seatBox.querySelector(".seat-option")) setReading(true);
+    else { setChildren(seatBox, h("div.muted", "正在读两个座位…")); seatBox.hidden = false; }
     try {
-      showSeats(pending, await pending.seats());
+      const seats = await pending.seats();
+      failures = 0;
+      showSeats(pending, seats, null);
     } catch (e) {
-      setChildren(seatBox, h("div.field-msg.bad", "未连接：" + pending.errorLine(e)));
+      failures += 1;
+      const why = seatReadFailure(e, { hosted: pending.hosted, online: isOnline(), failures });
+      if (why.blocking) setChildren(seatBox, h("div.field-msg.bad", "未连接：" + why.text));
+      else showSeats(pending, null, why.text);
     } finally {
       readBtn.disabled = false;
     }
   }
 
-  function showSeats(pending, seats) {
-    const hosted = server === "hosted";
-    let picked = current?.pairCode === pending.code ? current.seat : null;
-    const confirm = h("button.btn.primary", { type: "button", disabled: !picked, onclick: () => {
-      if (!picked) return;
-      const cfg = pending.make(picked);
+  function setReading(on) {
+    for (const b of seatBox.querySelectorAll("button.reread")) { b.disabled = on; b.textContent = on ? "正在读…" : "再读一次"; }
+  }
+
+  /** `seats` null = they could not be read (`reason` says why): both are offered anyway; 「再读一次」 fills them in. */
+  function showSeats(pending, seats, reason) {
+    const hosted = pending.hosted;
+    const known = seats != null;
+    if (pick.seat == null) pick.seat = initialPick({ current, code: pending.code, preferred, read: known });
+    const confirm = h("button.btn.primary", { type: "button", disabled: !pick.seat, onclick: () => {
+      if (!pick.seat) return;
+      const cfg = pending.make(pick.seat);
       store.set("config", hosted ? storedConfig(cfg) : cfg);
+      // Picked without seeing the seats: the app checks the pick once it can read them (js/ui/seat-check.js).
+      if (known) store.remove(SEAT_UNVERIFIED_KEY);
+      else store.set(SEAT_UNVERIFIED_KEY, { seat: pick.seat, character: preferred });
       onSave(cfg);
     } }, current ? "保存" : "开始");
     const options = ["lulu", "lumei"].map((seat) => {
-      const radio = h("input", { type: "radio", name: "seat", value: seat, checked: picked === seat });
-      radio.addEventListener("change", () => { picked = seat; confirm.disabled = false; });
-      return h("label.seat-option", radio, h("span.seat-text", seatLine(seat, seats[seat])));
+      const radio = h("input", { type: "radio", name: "seat", value: seat, checked: pick.seat === seat });
+      radio.addEventListener("change", () => { pick.seat = seat; confirm.disabled = false; });
+      return h("label.seat-option", radio, h("span.seat-text", known ? seatLine(seat, seats[seat]) : blindSeatLine(seat)));
     });
-    const old = ["lulu", "lumei"].some((s) => partnerTooOldForRelay(seats[s]));
+    const old = known && ["lulu", "lumei"].some((s) => partnerTooOldForRelay(seats[s]));
+    const reread = known ? null : h("button.btn.small.reread", { type: "button", onclick: () => read() }, "再读一次");
     setChildren(seatBox,
       h("div.seat-q", hosted ? "我坐哪一边？" : "我的 Mac 坐的是哪一边？"),
       h("div.muted.small", hosted
         ? "两个人各坐一边。家里有 Mac 的话，选你自己那台 Mac 的座位（看「最后在线」和造型认一下）；新配对就选你的角色那边。"
         : "选你自己那台 Mac 的座位（看「最后在线」和造型认一下）。选错会抢 TA 的座位。"),
       options,
+      known ? null : h("div.field-msg.seat-unread", blindSeatNote(reason, { hosted })),
+      // 「再读一次」 that failed again (or was held back by the relay's "wait") still visibly did something.
+      !known && failures > 1 ? h("div.muted.small", `又读了一次，还是读不到（第 ${failures} 次）。不用等，选好就可以开始`) : null,
       hosted && old ? h("div.field-msg.bad", "有一边的噜噜桌宠版本太旧，需要升级才能用噜噜中转。") : null,
-      h("div.row-end", confirm));
+      h("div.row-end", reread, confirm));
   }
 
   const clearBtn = h("button.btn.danger", { type: "button", onclick: () => {
@@ -268,4 +281,13 @@ export function noteHostedPartner(config, presence) {
   if (warnedOld || config?.server !== "hosted" || !partnerTooOldForRelay(presence)) return;
   warnedOld = true;
   toast("TA 需要升级噜噜桌宠才能继续用噜噜中转", 8000);
+}
+
+/**
+ * After a seat was picked without reading the seats (v0.26.1): once both seats can be read, one hint if someone
+ * else's device is on my seat and the other seat was never used (core/seat-pick.js). Feed it the channel's
+ * `mySeat` / `partner` presences.
+ */
+export function watchBlindSeat(config) {
+  return createSeatCheck({ config, myDevice: deviceId(), st: store, show: (text) => toast(text, 15_000) });
 }
