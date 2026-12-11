@@ -12,10 +12,14 @@
 # to the release too, after a privacy scan of the unpacked apps with the same secrets as the public tree. Otherwise
 # the release is Mac-only and says why. Nothing is built for Windows here.
 # Linux: the same for dist/linux/ (scripts/linux_installers.sh build): LuluPet-Linux-{x64,arm64}.{deb,AppImage}.
+# Android (实验版): the same for dist/android/ (scripts/android_build.sh build): LuluPet-Android.apk.
 #
 # Signing: dist/LuluPet.zip is signed (Ed25519) by scripts/update_signing_key.sh and uploaded as LuluPet.zip.sig; the app
 # refuses unsigned updates. Needs the private key (~/.config/lulupet/update_signing_key) and a real public key in
 # Sources/LuluCore/UpdateKey.swift (both from `scripts/update_signing_key.sh init`); refuses to run without them.
+# The attached Windows installers and Linux packages are signed with the same key: each gets a <name>.sig asset
+# (e.g. LuluPet-Windows-Setup-x64.exe.sig). The Windows / Linux clients' one-click update (windows/update-check.js) only
+# runs an installer / AppImage whose .sig verifies against windows/update-key.js (= the key in UpdateKey.swift).
 #
 # Before running: bump VERSION, add the x.y.z entry at the top of assets/changelog.json (copied to
 # Resources/changelog.json) and sync the docs (scripts/check_docs_sync.sh; see docs/DOCS_SYNC.md).
@@ -82,6 +86,8 @@ preflight() {
   want="$(sed -n 's/.*publicKeyBase64 = "\(.*\)".*/\1/p' Sources/LuluCore/UpdateKey.swift)"
   have="$(scripts/update_signing_key.sh pubkey 2>/dev/null)" || die "没有更新签名私钥 / no update signing key — run scripts/update_signing_key.sh init"
   [[ -n "$want" && "$want" == "$have" ]] || die "UpdateKey.swift 的公钥和本机私钥不匹配 / compiled public key does not match the local private key"
+  local winkey; winkey="$(sed -n 's/.*publicKeyBase64: "\(.*\)".*/\1/p' windows/update-key.js)"
+  [[ "$winkey" == "$want" ]] || die "windows/update-key.js 的公钥和 UpdateKey.swift 不一样 / windows/update-key.js differs from UpdateKey.swift"
   ok "更新签名密钥就绪 / update signing key ready"
 
   local branch; branch="$(git rev-parse --abbrev-ref HEAD)"
@@ -301,8 +307,37 @@ linux_assets() {
   while IFS= read -r f; do LIN_ASSETS+=("$f"); ok "$(basename "$f") ($(du -h "$f" | cut -f1 | tr -d ' '))"; done <<< "$out"
 }
 
+# Android APK (实验版) for this release, the same way (dist/android, scripts/android_build.sh). Sets AND_ASSETS.
+AND_ASSETS=()
+android_assets() {
+  step "Android 安装包（实验版）/ Android APK (dist/android)"
+  local out
+  if ! out="$(scripts/android_build.sh verify "$VER" 2>&1)"; then
+    warn "不附带 Android 安装包 / no Android APK attached: $out"
+    warn "要附带的话先运行 / to attach it: scripts/android_build.sh build"
+    return 0
+  fi
+  scripts/android_build.sh scan "$TMP/needles" | sed 's/^/  /' || die "Android APK 隐私检查没通过 / Android APK privacy scan failed"
+  local f
+  while IFS= read -r f; do AND_ASSETS+=("$f"); ok "$(basename "$f") ($(du -h "$f" | cut -f1 | tr -d ' '))"; done <<< "$out"
+}
+
+# Copies the Windows installers / Linux packages into the upload folder and signs each with the update key (the same
+# Ed25519 key as LuluPet.zip.sig): <name>.sig next to it, checked against the compiled-in public key before upload.
+# The Windows / Linux one-click update refuses an installer whose .sig is missing or does not verify.
+sign_installers() {
+  local f
+  for f in ${WIN_ASSETS[@]+"${WIN_ASSETS[@]}"} ${LIN_ASSETS[@]+"${LIN_ASSETS[@]}"}; do
+    cp "$f" "$TMP/asset/"
+    scripts/update_signing_key.sh sign "$f" > "$TMP/asset/$(basename "$f").sig" || die "签名失败 / signing failed: $(basename "$f")"
+    scripts/update_signing_key.sh verify "$TMP/asset/$(basename "$f")" "$TMP/asset/$(basename "$f").sig" \
+      || die "$(basename "$f").sig 和编进去的公钥对不上 / signature does not verify"
+    ok "$(basename "$f").sig（Ed25519）"
+  done
+}
+
 release_notes() {
-  WIN="${#WIN_ASSETS[@]}" LIN="${#LIN_ASSETS[@]}" python3 - "$VER" <<'PY'
+  WIN="${#WIN_ASSETS[@]}" LIN="${#LIN_ASSETS[@]}" AND="${#AND_ASSETS[@]}" python3 - "$VER" <<'PY'
 import json, sys
 for e in json.load(open("assets/changelog.json", encoding="utf-8")):
     if e["version"] == sys.argv[1]:
@@ -321,6 +356,9 @@ for e in json.load(open("assets/changelog.json", encoding="utf-8")):
             print("\nLinux（Ubuntu / Debian 等，x64 或 arm64）：下载 `LuluPet-Linux-x64.deb` 用 `sudo apt install ./LuluPet-Linux-x64.deb` 安装，"
                   "或者用 `.AppImage`（加执行权限后双击）；ARM 电脑选 `-arm64`"
                   "（[说明](https://github.com/richardzhuang0412/LuluConnect/blob/main/linux/README.md)）。")
+        if os.environ.get("AND", "0") != "0":
+            print("\n安卓（实验版，还没在真机上大量测试）：手机上下载 `LuluPet-Android.apk` 点开安装，允许「安装未知应用」"
+                  "（[说明](https://github.com/richardzhuang0412/LuluConnect#安卓安装实验版)）。")
 PY
 }
 
@@ -344,12 +382,14 @@ publish_github() {
 
   windows_assets
   linux_assets
+  android_assets
   local notes; notes="$(release_notes)"
   mkdir -p "$TMP/asset"
   cp dist/LuluPet.zip "$TMP/asset/LuluPet.zip"   # the in-app updater downloads the asset named LuluPet.zip …
   cp dist/LuluPet.zip.sig "$TMP/asset/LuluPet.zip.sig"   # … and checks the signature in LuluPet.zip.sig
   scripts/update_signing_key.sh verify "$TMP/asset/LuluPet.zip" "$TMP/asset/LuluPet.zip.sig" || die "上传前签名校验失败 / signature check failed before upload"
-  local f; for f in ${WIN_ASSETS[@]+"${WIN_ASSETS[@]}"} ${LIN_ASSETS[@]+"${LIN_ASSETS[@]}"}; do cp "$f" "$TMP/asset/"; done
+  sign_installers
+  local f; for f in ${AND_ASSETS[@]+"${AND_ASSETS[@]}"}; do cp "$f" "$TMP/asset/"; done   # the APK is not signed with the update key (Android has its own signature)
   gh release create "v$VER" --repo "$REPO" --target main --title "v$VER" --notes "$notes" "$TMP/asset/"*
   ok "GitHub release v$VER（附件 $(cd "$TMP/asset" && ls | tr '\n' ' ')）"
 }
@@ -362,9 +402,10 @@ if [[ $DRY == 1 ]]; then
   privacy_check "$(scripts/public_tree.sh)"
   windows_assets
   linux_assets
+  android_assets
   step "Dry run 通过 / passed — 正式发版会做 / a real run would:"
   echo "    build dist/LuluPet.app + zip → $([[ $INSTALL == 1 ]] && echo "install to $INSTALLED, ~/Desktop/LuluPet-v$VER.zip → ")commit on master → public tree → release branch → push github main → gh release v$VER"
-  echo "    Release assets: LuluPet.zip LuluPet.zip.sig$(for f in ${WIN_ASSETS[@]+"${WIN_ASSETS[@]}"} ${LIN_ASSETS[@]+"${LIN_ASSETS[@]}"}; do printf ' %s' "$(basename "$f")"; done)"
+  echo "    Release assets: LuluPet.zip LuluPet.zip.sig$(for f in ${WIN_ASSETS[@]+"${WIN_ASSETS[@]}"} ${LIN_ASSETS[@]+"${LIN_ASSETS[@]}"}; do printf ' %s %s.sig' "$(basename "$f")" "$(basename "$f")"; done)$(for f in ${AND_ASSETS[@]+"${AND_ASSETS[@]}"}; do printf ' %s' "$(basename "$f")"; done)"
   echo "    Release notes:"; release_notes | sed 's/^/      /'
   exit 0
 fi

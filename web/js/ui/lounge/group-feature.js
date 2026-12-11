@@ -60,6 +60,12 @@ function createActivity() {
 const activity = createActivity();
 
 /**
+ * The 客厅 in its own framed window (Windows: the bridge has openLounge) instead of in the 「客厅」 tab. The Android
+ * app's bridge has none: its 客厅 stays in the tab, like the web's.
+ */
+export const loungeInOwnWindow = (desktop) => typeof desktop?.openLounge === "function";
+
+/**
  * Test knobs, set by hand in the browser console like `lulupet.devRelayURL` (tools/e2e_groups_cross.mjs):
  * localStorage `lulupet.devGroup` = {"heartbeatMs": 1000–45000, "noWander": true}. Absent or invalid = normal.
  */
@@ -75,7 +81,7 @@ const stickerApi = { list: friendStickers, byId: (id) => { const s = stickerById
 /**
  * deviceId: this browser's; isQuiet(): 勿扰 / 专注 on (a 集合 then only shows a badge); openRoom(): bring the 客厅 up
  * (the panel's tab, or on Windows the 客厅 window); onBadge(n): unread group lines while the room is closed;
- * desktop: window.luluDesktop on Windows (else null).
+ * desktop: window.luluDesktop on Windows / Android (else null).
  */
 export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom = () => {}, onBadge = () => {}, openSettings = () => {}, desktop = null, look = () => ({}), myLook = () => ({}) }) {
   let config = loadGroupConfig();
@@ -147,7 +153,7 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
       onPopout: () => popout(),
     });
     // Windows: the 客厅 window is another renderer of the same origin; it reaches the controller over a BroadcastChannel.
-    if (desktop) {
+    if (loungeInOwnWindow(desktop)) {
       bridge = broadcastEndpoint("controller");
       if (bridge) unbridge = controller.attach(bridge, { local: false });
     }
@@ -195,7 +201,7 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
         h("button.lg-btn.primary", { type: "button", onclick: () => openSettings() }, "去设置里建群 / 加入群"))));
       return;
     }
-    if (desktop) {   // Windows: the 客厅 is its own framed window
+    if (loungeInOwnWindow(desktop)) {   // Windows: the 客厅 is its own framed window
       setChildren(pane, h("div.lounge", h("div.lg-empty",
         h("div", "客厅在单独的窗口里（托盘 🍊 →「打开客厅」也行）。"),
         h("button.lg-btn.primary", { type: "button", onclick: () => desktop.openLounge?.() }, "🏠 打开客厅"))));

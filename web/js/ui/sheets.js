@@ -50,8 +50,8 @@ export function openSheet({ icon, title, subtitle, body }) {
 // Without installing, the 桌宠小窗 popup (js/ui/petpopup.js) is the fallback.
 let installPrompt = null;
 const installListeners = new Set();
-window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; for (const fn of installListeners) fn(); });
-window.addEventListener("appinstalled", () => { installPrompt = null; for (const fn of installListeners) fn(); });
+globalThis.window?.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; for (const fn of installListeners) fn(); });
+globalThis.window?.addEventListener("appinstalled", () => { installPrompt = null; for (const fn of installListeners) fn(); });
 /** Chrome offered to install (the button can show its dialog). */
 export const canInstall = () => !!installPrompt;
 export function onInstallable(fn) { installListeners.add(fn); }

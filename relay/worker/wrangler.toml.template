@@ -25,6 +25,17 @@ class_name = "PairRelay"
 tag = "v1"
 new_sqlite_classes = ["PairRelay"]
 
+# §38 daily aggregate statistics (relay/README.md "Statistics"): one RelayStats object for the whole relay. Nothing is
+# counted until the read token is installed as a secret too (scripts/relay_stats_setup.sh prints the command):
+#   npx wrangler secret put STATS_TOKEN < ~/LuluPet-keys/relay-stats-token
+[[durable_objects.bindings]]
+name = "STATS"
+class_name = "RelayStats"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RelayStats"]
+
 [observability]
 enabled = true
 head_sampling_rate = 0.01   # request logs carry the URL, i.e. the routing id: keep sampling low, retention short

@@ -1,0 +1,59 @@
+/* 噜噜桌宠 Android：只在 App 里加载（WebAssets.kt 插进 index.html）。
+   and-pet = 悬浮窗里的那一只（?window=pet，透明背景，什么都不挡）；and-app = App 里的完整网页版。 */
+
+/* ---- 悬浮窗：全透明，只留宠物和气泡 ---- */
+html.and-pet,
+html.and-pet body {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  overflow: hidden;
+}
+html.and-pet body.pet-mode .world-frame,
+html.and-pet body.pet-mode .lw-world,
+html.and-pet body.pet-mode .lw-stage {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+html.and-pet body.pet-mode .lw-sky,
+html.and-pet body.pet-mode .lw-ground,
+html.and-pet body.pet-mode .titlebar,
+html.and-pet body.pet-mode #pin-btn,
+html.and-pet body.pet-mode .world-tools {
+  display: none !important;
+}
+html.and-pet body.pet-mode .lw-bubble {
+  box-shadow: 0 6px 20px rgba(40, 22, 8, 0.22), 0 1px 4px rgba(40, 22, 8, 0.12);
+}
+/* 手指按住不出系统的长按选择 / 放大镜 */
+html.and-pet * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ---- App 里：设置页顶上的「Android」一节 ---- */
+.and-section .and-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.and-section .and-line {
+  margin: 4px 0 0;
+}
+
+/* 停在「噜噜在屏幕上」页面时（悬浮窗开着），按钮更大一点 */
+body.is-parked .parked-card .and-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+/* 「开机自动启动」开关和下面的说明之间留点空 */
+.and-section .and-autostart {
+  margin-top: 10px;
+}

@@ -88,6 +88,14 @@ export const RETRY_AFTER_S = 30;
 /** v0.25.1: a room's `last_write` is kept to this precision (it only feeds the 180-day idle clean-up). */
 export const TOUCH_EVERY_MS = 3_600_000;
 const err = (status, message) => json(status, { error: message }, status === 429 ? { "Retry-After": String(RETRY_AFTER_S) } : {});
+/**
+ * A room's request bucket ("room": every request of the room is refused) or write bucket ("writes": its writes are)
+ * is empty. The 429 says which in `X-Relay-Throttle`, so the Cloudflare Worker can answer the next ones of the same
+ * kind itself for a moment without waking the Durable Object (worker/src/index.js). Other 429s (one message
+ * bucket, one group slot, the stream cap) never carry it: they must not hold back the rest of the room.
+ */
+export const THROTTLE_HEADER = "X-Relay-Throttle";
+const throttled = (scope) => json(429, { error: "Too many requests" }, { "Retry-After": String(RETRY_AFTER_S), [THROTTLE_HEADER]: scope });
 
 const PUSH_CHARS = "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
 /** Firebase-style push key: 8 chars of time, 12 random (same shape as web/js/core/pushkey.js). */
@@ -187,8 +195,10 @@ export class Relay {
    * @param {(rid: string) => Iterable<object>} [o.sockets]  v0.27: the room's client sockets (core/socket.js handles
    *        {state, save(), send(text), close(code, reason)}) when the adapter keeps them itself (Durable Object
    *        attachments); default: the ones registered with addSocket() (Node)
+   * @param {(raw: object) => void} [o.statsSink]  §38: receives a socket's frame counters (core/stats.js socketBatch,
+   *        ids still in clear: the sink seals them) when it closes or every few hours; null = frames are not counted
    */
-  constructor({ store, mode = "hosted", idPattern, limits = {}, now = () => Date.now(), externalSinks, onWrite, reject = false, sockets }) {
+  constructor({ store, mode = "hosted", idPattern, limits = {}, now = () => Date.now(), externalSinks, onWrite, reject = false, sockets, statsSink = null }) {
     this.store = store;
     this.mode = mode;
     this.idPattern = idPattern ?? (mode === "hosted" ? HOSTED_ID : PAIR_CODE);
@@ -203,6 +213,7 @@ export class Relay {
     this.sockets = sockets ?? ((rid) => this.socketsByRoom.get(rid) ?? []);
     this.onWrite = onWrite ?? (() => {});
     this.reject = reject;
+    this.statsSink = statsSink;
     this.stats = { requests: 0, status: {}, streamsOpened: 0, messagesWritten: 0, bytesIn: 0, socketsOpened: 0, frames: 0, presenceHeld: 0 };
   }
 
@@ -342,7 +353,7 @@ export class Relay {
 
     const sp = this.space(rid);
     const lim = sp.limits;
-    if (!this.buckets.take(`r:${rid}`, lim.requestsPerMin, lim.requestBurst)) return err(429, "Too many requests");
+    if (!this.buckets.take(`r:${rid}`, lim.requestsPerMin, lim.requestBurst)) return throttled("room");
     try {
       const info = sp.checkPath(segs);
       const q = parseQuery(url.searchParams);
@@ -359,7 +370,7 @@ export class Relay {
       const ifMatch = request.headers.get("if-match");
       if (ifMatch !== null && !(method === "PUT" || method === "DELETE")) throw new RuleError(400, "if-match is supported on PUT and DELETE only");
       if (ifMatch !== null && info.section === null) throw new RuleError(400, "if-match on the root");
-      if (!this.buckets.take(`w:${rid}`, lim.writesPerMin, lim.writeBurst)) return err(429, "Too many requests");
+      if (!this.buckets.take(`w:${rid}`, lim.writesPerMin, lim.writeBurst)) return throttled("writes");
       let body = null;
       if (method !== "DELETE") {
         const cap = this.mode === "compat" ? SIZE.compatBody : SIZE.body;
@@ -650,7 +661,7 @@ export class Relay {
     if (!parsed) return { error: err(404, "Not found") };
     if (this.reject) return { error: err(401, "Permission denied") };
     const sp = this.space(parsed.rid);
-    if (!this.buckets.take(`r:${parsed.rid}`, sp.limits.requestsPerMin, sp.limits.requestBurst)) return { error: err(429, "Too many requests") };
+    if (!this.buckets.take(`r:${parsed.rid}`, sp.limits.requestsPerMin, sp.limits.requestBurst)) return { error: throttled("room") };
     try {
       const info = sp.checkPath(parsed.segs);
       const q = parseQuery(url.searchParams);

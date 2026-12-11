@@ -15,6 +15,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onWhatsNew: (() -> Void)?
     var onSetupTodos: (() -> Void)?
     var onCheckUpdate: (() -> Void)?   // v0.14 检查更新…
+    var onFeedback: (() -> Void)?      // v0.29 意见反馈…
     var onUpdateTapped: (() -> Void)?  // v0.14 「有新版本 vX」
     var onPingUpgrade: (() -> Void)?   // v0.15.5 「TA 还在用 vX」 line → 叫 TA 升级
     /// v0.12: 「天气小组件」 toggled (the new state).
@@ -122,6 +123,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let checkUpdateItem = NSMenuItem(title: "检查更新…", action: #selector(checkUpdate), keyEquivalent: "")
     private let updateLine = NSMenuItem(title: "", action: #selector(updateTapped), keyEquivalent: "")
     private let whatsNewItem = NSMenuItem(title: "更新日志…", action: #selector(openWhatsNew), keyEquivalent: "")
+    let feedbackItem = NSMenuItem(title: "意见反馈…", action: #selector(openFeedback), keyEquivalent: "")
     private let quitItem = NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
 
     private var connection: PairChannel.ConnectionState?
@@ -252,6 +254,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(updateLine)
         checkUpdateItem.target = self
         menu.addItem(checkUpdateItem)
+        feedbackItem.target = self
+        menu.addItem(feedbackItem)
         menu.addItem(.separator())
         quitItem.target = NSApp
         menu.addItem(quitItem)
@@ -657,6 +661,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func openSettings() { onSettings?() }
     @objc private func openWhatsNew() { onWhatsNew?() }
     @objc private func checkUpdate() { onCheckUpdate?() }
+    @objc private func openFeedback() { onFeedback?() }
     @objc private func updateTapped() { onUpdateTapped?() }
 
     /// v0.14: 「有新版本 vX」 (clicking it starts the update); nil = hidden.

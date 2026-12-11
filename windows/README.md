@@ -44,7 +44,12 @@
 - 聊天记录、配对信息和设置不在安装文件夹里（在 `%APPDATA%\LuluPet-Windows`），换位置不影响。「开始」菜单、桌面快捷方式和开机启动都指向你选的位置。
 - 没有「为所有用户安装」：那要管理员权限（UAC），而且每个 Windows 用户的数据本来就是分开的；一台电脑几个人用，各自装一次即可。
 
-**更新**：有新版本时，托盘 🍊 菜单里会出现「⬆️ 有新版本 vX.Y.Z · 去下载」，并弹一次系统通知；点它打开下载页，下载新的安装包直接双击安装即可（覆盖旧版本，配对、聊天记录和设置都保留）；「选择安装位置」页会自动填上你上次装的位置，直接点「安装」。这时换一个位置也行：旧位置的程序会被删掉，开机启动和快捷方式跟着改到新位置。不会自动下载或安装。
+**更新（一键）**：有新版本时，托盘 🍊 菜单、右键桌宠的菜单和「设置」最下面会出现「⬆️ 更新到 vX.Y.Z（一键）」，并弹一次系统通知。点它 → 确认框「现在更新到 vX.Y.Z？大约 1–2 分钟，会自动重新打开」→「现在更新」：自动下载这台电脑对应的安装包（ARM 电脑上装的是 x64 版的话，换成 arm64 版），检查签名，然后在后台装到**原来的位置**（自己选的文件夹也一样），装好自动重新打开。配对、聊天记录、设置和开机启动都保留。从不自己装：不点就只是提醒。
+
+- 安全：只从 GitHub 的发布页下载，并且安装包必须带作者的签名（和 Mac 版一键更新同一把钥匙）；签名对不上、没有签名，就不运行，提示「这次没能自动更新」，可以点「去下载」手动装。
+- 菜单里还有一行「去 GitHub 下载 vX.Y.Z 的安装包」：手动更新也照旧——下载新的安装包双击安装即可（覆盖旧版本，数据保留）；「选择安装位置」页会自动填上你上次装的位置，直接点「安装」。这时换一个位置也行：旧位置的程序会被删掉，开机启动和快捷方式跟着改到新位置。
+- v0.28.x 及以前的版本还没有一键更新（只有「去下载」），从它们升级要手动装一次；之后的版本都能一键更新。
+- 一键更新会关掉这个安装文件夹里所有正在运行的噜噜桌宠，然后只重新打开默认的那个（带 `--profile` 的测试实例要自己再打开）。
 
 **卸载**：「设置 → 应用 → 已安装的应用」里找到「噜噜桌宠」→ 卸载（或「开始」菜单里右键它 → 卸载）。卸载会删掉程序（装在自己选的位置时，那个文件夹空了也一起删）、「开始」菜单和桌面快捷方式、开机启动项，并问你要不要连聊天记录、配对信息和设置一起删除（在 `%APPDATA%\LuluPet-Windows`）；选「否」会保留，以后重新安装还能接着用。
 
@@ -199,7 +204,7 @@ scripts/windows_installers.sh build    # → dist/windows/LuluPet-Windows-Setup-
 ```
 
 - 在 Mac 上就能打包（electron-builder 会把 Electron、NSIS 下载到它自己的缓存 `~/Library/Caches/electron*`）；Windows 上用 `.github/workflows/windows-installers.yml`（手动触发，产物是 workflow artifact）。
-- 打进去的东西：`app.asar` 里是 `main.js`、`preload.js`、`update-check.js`、`overrides.json`、`renderer/`（没有 npm 运行时依赖）；`resources/` 里是 `web/`（去掉 `tests/`、`js/ui/dev/`，和 `scripts/deploy_web.sh` 一样，`version.json` 写成 VERSION）、`Resources/Sounds/`、`VERSION`。`main.js` 在安装版里从 `process.resourcesPath` 找它们，源码运行时从仓库根目录找。
+- 打进去的东西：`app.asar` 里是 `main.js`、`preload.js`、`update-check.js`、`update-key.js`、`overrides.json`、`renderer/`（没有 npm 运行时依赖）；`resources/` 里是 `web/`（去掉 `tests/`、`js/ui/dev/`，和 `scripts/deploy_web.sh` 一样，`version.json` 写成 VERSION）、`Resources/Sounds/`、`VERSION`。`main.js` 在安装版里从 `process.resourcesPath` 找它们，源码运行时从仓库根目录找。
 - `appId` 是 `LuluPet.Windows`，和 `main.js` 的 AppUserModelID 一样；安装程序建的「开始」菜单快捷方式带这个 id，所以系统通知照常能弹，`main.js` 启动时看到快捷方式已经对了就不会再改它。
 - 安装程序的定制（只装给当前用户、欢迎页、完成页的桌面快捷方式选项、卸载时删开机启动项、问要不要删数据）在 `windows/packaging/installer.nsh`（必须是带 BOM 的 UTF-8）。
 - 选择安装位置（`allowToChangeInstallationDirectory: true`）：electron-builder 自己的目录页，覆盖安装时从 `HKCU\Software\<guid>\InstallLocation` 预填；选的路径里没有 `LuluPet` 就在后面加 `\LuluPet`（它的 `instFilesPre`）。`installer.nsh` 加了：
@@ -208,4 +213,10 @@ scripts/windows_installers.sh build    # → dist/windows/LuluPet-Windows-Setup-
   - `un.onUninstSuccess`：卸载完（不是覆盖安装）把 `$INSTDIR` 的上一层（用户选的那个文件夹）在空的时候删掉，默认位置的 `Programs` 不碰。
   - `web/tests/windows-installer.test.mjs` 固定这些选择；虚拟机实测见 `design/v0271-win-installdir/`。
 - 打包完会检查解开的安装版里没有 Firebase 数据库地址、用户目录路径、邮箱；`scripts/release.sh` 发版时再用真实的数据库地址 / 配对码查一遍，然后把两个安装包附到 GitHub Release（只在 `dist/windows/manifest.txt` 的版本等于这次的 VERSION、而且是从已提交的代码打的时候）。
-- 没有代码签名：签名证书（OV 每年约 200–400 美元，或 Azure Trusted Signing 每月约 10 美元但要求公司 / 一定年限的个人身份验证）有了以后，在 `electron-builder.yml` 的 `win` 下配置，SmartScreen 警告会随下载量减少直到消失；那时也可以考虑自动更新（electron-updater）。
+- 没有代码签名：签名证书（OV 每年约 200–400 美元，或 Azure Trusted Signing 每月约 10 美元但要求公司 / 一定年限的个人身份验证）有了以后，在 `electron-builder.yml` 的 `win` 下配置，SmartScreen 警告会随下载量减少直到消失。
+- 一键更新（`windows/update-check.js`，v0.29）不靠代码签名，靠和 Mac 版一样的 Ed25519 签名：
+  - `scripts/release.sh` 用发版电脑上的私钥（`~/.config/lulupet/update_signing_key`，`scripts/update_signing_key.sh`）给每个附带的安装包签名，多传一个 `<名字>.sig`（例如 `LuluPet-Windows-Setup-x64.exe.sig`，base64 文本）。公钥编在 `windows/update-key.js`（= `Sources/LuluCore/UpdateKey.swift`，`update_signing_key.sh init` 两个一起改，测试检查两边一样）。
+  - 客户端：只认 `https://github.com/richardzhuang0412/LuluConnect/releases/download/…` 和 GitHub 的下载服务器（`release-assets.githubusercontent.com`、`objects.githubusercontent.com`），每一跳跳转都检查；签名在内存里验过，把同样的字节写进一个新的临时文件夹再运行。没有 `.sig`、签名不对 → 不运行。
+  - 运行：`安装包 /S --updated --force-run /D=<现在的安装文件夹>`（`/D=` 必须在最后、不加引号，所以用 `windowsVerbatimArguments`），然后自己退出；electron-builder 的安装包在静默 + `--force-run` 时装完会重新打开程序（带 `--updated`）。只在安装版里（安装文件夹里有 `Uninstall LuluPet.exe`）才一键，解压版 / 源码运行只「去下载」。
+  - 选哪个安装包：`process.arch` 是 arm64 → arm64；x64 时再看注册表 `HKLM\…\Session Manager\Environment` 的 `PROCESSOR_ARCHITECTURE`，是 `ARM64`（x64 版在 ARM 电脑上模拟运行）→ 换成 arm64，别的都 x64（选错 arm64 在 x64 电脑上打不开，所以只在确定时才选）。
+  - 测试：`--update-feed=<URL>`（旧名 `--update-check-url`）换掉 GitHub 的地址，http 只认本机；是本机地址时安装包也可以从本机下，`--update-test-key=<base64 公钥>` 换成测试公钥（真的 GitHub 地址永远用编进去的公钥）。重新打开时这些参数都不带。单元测试 `web/tests/windows-update.test.mjs`，虚拟机实测 `design/v029-win-update/`。

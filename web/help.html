@@ -239,10 +239,13 @@
               一般的电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.deb">LuluPet-Linux-x64.deb</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.AppImage">.AppImage</a><br>
               ARM 电脑（树莓派 5 等）：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.deb">LuluPet-Linux-arm64.deb</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.AppImage">.AppImage</a><br>
               不知道是哪种：终端里 <code>uname -m</code> 显示 x86_64 选第一个，aarch64 选第二个。.deb 用 <code>sudo apt install ./LuluPet-Linux-x64.deb</code> 安装，再从应用列表打开「噜噜桌宠」；菜单在顶栏右上角的 🍊。</td></tr>
+            <tr><th>🤖 安卓（实验版）</th><td>Android 8 及以上。在手机浏览器里下载 <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Android.apk">LuluPet-Android.apk</a>，点开安装；手机问「安装未知应用」时点「设置」→ 允许，返回继续装。<br>
+              打开后按提示允许通知、打开「显示在其他应用上层」（悬浮窗），噜噜就能浮在别的 App 上面。<br>
+              <span class="muted small">实验版：还没在真机上大量测试，国产手机可能会被清后台，见 <a href="#android-online">安卓：保持在线</a>。</span></td></tr>
             <tr><th>🌐 网页版</th><td>公司电脑、装不了软件时：用 Chrome 或 Edge 打开 <a href="./">app.richzlulupet.com</a> 就能用，不用下载（有安静的「极简模式」）。</td></tr>
             <tr><th>📱 iPhone</th><td>用 Safari 打开 <a href="./">app.richzlulupet.com</a> → 点「分享」→ <b>添加到主屏幕</b>，以后从主屏幕的噜噜图标打开。</td></tr>
           </table>
-          <p>Mac、Windows、Linux、网页版可以混着用，同一个配对码、同一个群都行。</p>
+          <p>Mac、Windows、Linux、安卓、网页版可以混着用，同一个配对码、同一个群都行。</p>
         </div>
       </details>
 
@@ -278,8 +281,9 @@
         <div class="ans">
           <ul>
             <li><b>Mac</b>：点菜单栏 🍊 → <b>检查更新…</b>（有新版本时宠物也会冒出「有新版本 · 更新」），点一下自动下载、替换、重启。App 要放在「应用程序」文件夹里才能一键更新。</li>
-            <li><b>Windows</b>：托盘 🍊 菜单里出现「⬆️ 有新版本 · 去下载」时，下载新的安装包（链接见<a href="#install">怎么下载安装</a>），直接双击覆盖安装。</li>
-            <li><b>Linux</b>：托盘 🍊 菜单里出现「⬆️ 有新版本 · 去下载」时，下载新的 .deb 再 <code>sudo apt install</code> 一次（AppImage 换成新文件）。</li>
+            <li><b>Windows</b>：托盘 🍊 菜单里出现「⬆️ 更新到 vX（一键）」时点它，确认后会自动下载、检查签名、装好并重新打开（v0.29 起）。更老的版本菜单里是「⬆️ 有新版本 · 去下载」：下载新的安装包（链接见<a href="#install">怎么下载安装</a>），直接双击覆盖安装。</li>
+            <li><b>Linux</b>：AppImage 版托盘 🍊 菜单里出现「⬆️ 更新到 vX（一键）」时点它即可（v0.29 起）；.deb 版出现「⬆️ 有新版本 · 去下载」时，下载新的 .deb 再 <code>sudo apt install</code> 一次。</li>
+            <li><b>安卓（实验版）</b>：App 的 设置 →「📱 Android」里出现「有新版本 · 去下载」（也会弹一次通知）时点一下，下载新的 APK 点开覆盖安装。</li>
             <li><b>网页版 / iPhone</b>：不用下载，看到「网页版有更新 · 刷新」点一下就好。</li>
           </ul>
           <p>配对、聊天记录和设置都会保留。两个人最好都用新版本。</p>
@@ -293,6 +297,7 @@
             <li><b>Mac</b>：🍊 → <b>退出</b>，再把「应用程序」里的 LuluPet 拖进废纸篓。</li>
             <li><b>Windows</b>：「设置 → 应用 → 已安装的应用」→ 找到「噜噜桌宠」→ 卸载。它会问要不要连数据一起删：选「否」的话，以后重装还能接着用。</li>
             <li><b>Linux</b>：<code>sudo apt remove lulupet</code>（AppImage 直接删掉文件）。配对、聊天记录和设置留在 <code>~/.config/lulupet</code>，以后重装还能接着用，不要了可以删掉这个文件夹。</li>
+            <li><b>安卓</b>：先点「噜噜在线中」通知上的「退出」，再长按 App 图标 → 卸载（会清掉手机上的配对和聊天记录）。</li>
             <li><b>网页版</b>：设置 → 连接 → 改连接设置… → <b>清除本机设置</b>，或者在浏览器里删掉这个网站的数据。装成 App 的，像普通 App 一样删掉。</li>
             <li><b>iPhone</b>：长按主屏幕上的噜噜图标 → 删除。</li>
           </ul>
@@ -309,6 +314,27 @@
           </ul>
           <p>这是因为安装包没有买微软的代码签名证书，Windows 不认识它，不是病毒提示。只在第一次安装时会这样。</p>
           <p class="muted small">装好后宠物在桌面上，菜单在右下角托盘的 🍊 里（右键宠物也有）。</p>
+        </div>
+      </details>
+
+      <details id="android-online">
+        <summary>安卓：保持在线（开机自启、电池优化、国产手机的后台设置）</summary>
+        <div class="ans">
+          <p>安卓 App 靠常驻通知「噜噜在线中」一直连着。手机为了省电可能会掐断它，TA 的消息就收不到了。三步：</p>
+          <ul>
+            <li><b>开机自动启动</b>：App 的 设置 →「📱 Android」→「开机自动启动」打开（第一次打开悬浮窗时会自动打开）。重启手机后不用先打开 App。</li>
+            <li><b>电池优化</b>：同一个地方点「让噜噜不受电池优化」→ 系统问「允许在后台运行 / 忽略电池优化」时选 <b>允许</b>。显示「电池优化：已关闭 ✓」就好了。</li>
+            <li><b>手机自己的后台管理</b>（App 认得出是哪家，设置里会有说明和「打开 ×× 的后台设置」按钮）：
+              <ul>
+                <li><b>小米 / 红米</b>：手机管家 → 应用管理 → 权限 →「自启动管理」打开噜噜桌宠；噜噜桌宠的「省电策略」选 <b>无限制</b>；最近任务里给噜噜的卡片加锁。</li>
+                <li><b>华为 / 荣耀</b>：设置 → 电池 →「应用启动管理」→ 噜噜桌宠关掉「自动管理」（改成 <b>手动管理</b>），三个开关（自启动、关联启动、后台活动）都打开。</li>
+                <li><b>OPPO / 一加 / realme</b>：设置 → 应用 → 自启动 打开噜噜桌宠；噜噜桌宠的「耗电管理」打开「允许后台行为」。</li>
+                <li><b>vivo / iQOO</b>：i 管家 → 应用管理 → 权限管理 →「自启动」打开噜噜桌宠；设置 → 电池 →「后台耗电管理」（老版本「后台高耗电」）里允许它。</li>
+                <li><b>三星</b>：设置 → 电池 →「后台使用限制」：噜噜桌宠不要在「休眠应用」「深度休眠应用」里；应用 → 噜噜桌宠 → 电池 选「不受限制」。</li>
+              </ul>
+            </li>
+          </ul>
+          <p class="muted small">噜噜很省电：没消息的时候每 55 秒只有一个很小的心跳。在系统设置里「强行停止」过的话，要手动打开一次 App 才会恢复开机自启。</p>
         </div>
       </details>
 
@@ -332,6 +358,18 @@
             <li><b>朋友</b>：可以选同一个角色；朋友动作优先，亲密动作也能用。抱抱、亲亲这类表情排在后面，见面时随机的互动只挑朋友动作，自己发了抱抱、亲亲才会抱、会亲。两只是同一个角色时，各自开心、冒爱心。</li>
             <li>群（客厅）里没有亲密表情。</li>
           </ul>
+        </div>
+      </details>
+
+      <details id="feedback">
+        <summary>怎么给作者提意见？</summary>
+        <div class="ans">
+          <p>在 App 里就能直接写给作者：遇到的 bug、想要的功能、夸夸都可以。</p>
+          <ul>
+            <li><b>Mac</b>：🍊 → <b>意见反馈…</b>（或 设置 → 通用 最下面的「💬 意见反馈…」）。</li>
+            <li><b>网页版 / Windows / Linux / 安卓</b>：设置 → 更多 → <b>💬 意见反馈</b>；Windows / Linux 托盘 🍊 里也有「💬 意见反馈…」。</li>
+          </ul>
+          <p>选一类，写下想说的，联系方式选填（想让作者回你时留个小红书昵称或邮箱），点「发送」。只发你写的内容和平台、版本号，不会发聊天记录、配对码或别的任何东西，也不会自动发。</p>
         </div>
       </details>
     </section>

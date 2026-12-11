@@ -6,6 +6,13 @@
  * - attrs: on* → addEventListener; `dataset` object; booleans toggle attributes; everything else setAttribute
  * - children: strings (as text nodes), nodes, null/false (skipped), arrays (flattened)
  */
+/**
+ * A DOM node from any window. The panel / 客厅 may live in another window than this script (the 桌宠小窗's panel
+ * popup, the PiP, the Android app's panel window): a node made there is not `instanceof Node` of this window, and must
+ * not be turned into the text "[object HTMLCanvasElement]".
+ */
+const isNode = (x) => x instanceof Node || (x != null && typeof x === "object" && typeof x.nodeType === "number" && typeof x.nodeName === "string");
+
 export function h(sel, attrs, ...children) {
   const m = /^([a-z0-9-]+)?((?:[.#][\w-]+)*)$/i.exec(sel);
   const el = document.createElement(m[1] || "div");
@@ -13,7 +20,7 @@ export function h(sel, attrs, ...children) {
     if (part[0] === ".") el.classList.add(part.slice(1));
     else el.id = part.slice(1);
   }
-  if (attrs && (typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs))) {
+  if (attrs && (typeof attrs !== "object" || isNode(attrs) || Array.isArray(attrs))) {
     children.unshift(attrs);
     attrs = null;
   }
@@ -32,7 +39,7 @@ export function h(sel, attrs, ...children) {
 export function append(el, children) {
   for (const c of children.flat(Infinity)) {
     if (c == null || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    el.append(isNode(c) ? c : document.createTextNode(String(c)));
   }
   return el;
 }

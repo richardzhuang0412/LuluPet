@@ -17,9 +17,21 @@
 // is 1/20 of a Durable Object request, frames to the client are free, and `{"op":"ping"}` is answered by the runtime
 // (setWebSocketAutoResponse) without waking the object. Writes, reads and subscriptions all go over the socket;
 // presence written over a socket is kept in the socket's attachment and reaches SQLite at most every 10 minutes.
+//
+// §38 statistics (core/stats.js, relay/README.md "Statistics"): only when the STATS binding and the STATS_TOKEN secret
+// are both there. Each isolate counts its requests in memory (no ids stored, no IPs, no content) and sends them to the
+// one RelayStats Durable Object at most once a minute, with ctx.waitUntil (an evicted isolate loses ≤ 1 minute of
+// counts). Socket frames are only seen by the room's object: each socket counts its own frames in its attachment and
+// sends them when it closes or every few hours. GET /_relay/stats?day=YYYY-MM-DD | ?days=N with
+// `Authorization: Bearer <STATS_TOKEN>`; anything else there is the ordinary 404.
 
-import { createRelay, SqlStore, HOSTED_ID, PAIR_CODE } from "../../core/relay.js";
+import { createRelay, SqlStore, HOSTED_ID, PAIR_CODE, RETRY_AFTER_S, THROTTLE_HEADER } from "../../core/relay.js";
 import { socketRoute, admitSocket, refusal, newSocketState, onFrame, onSocketGone, PING, PONG } from "../../core/socket.js";
+import {
+  StatsStore, sealBatch, describeRequest, recordRequest, clientOf, tokenMatches, bearer, prehash, STATS_PATH, TZ_OFFSET_MS,
+} from "../../core/stats.js";
+import { FeedbackStore, feedbackRoute, FEEDBACK_CORS, FEEDBACK_LIMITS } from "../../core/feedback.js";
+import { THROTTLE_MEMO_MS, throttle, collector } from "./isolate.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -34,49 +46,176 @@ const SSE_HEADERS = { "Content-Type": "text/event-stream", "Cache-Control": "no-
 const KEEPALIVE_MS = 40_000;
 const DAY_MS = 86_400_000;
 
-const json = (status, body) => new Response(JSON.stringify(body), {
-  status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...CORS },
+const json = (status, body, extra = {}) => new Response(JSON.stringify(body), {
+  status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...CORS, ...extra },
 });
 
+/**
+ * 429 storms stay in the Worker. When the room's Durable Object answers that its request bucket ("room") or write
+ * bucket ("writes") is empty (core/relay.js THROTTLE_HEADER), this isolate answers the same kind of request for that
+ * room itself for THROTTLE_MEMO_MS — same status, body and Retry-After — instead of waking the object for every
+ * retry of a client that does not honour Retry-After (Windows / web ≤ 0.25.x retry on their own timers). The buckets
+ * themselves stay in the object, so the limits are unchanged; only a refusal the object just gave is repeated, for
+ * 2 s (the request bucket refills 20 tokens in that time, the write bucket 8: an empty bucket stays nearly empty
+ * while the flood goes on, and a room that calms down is served by the object again 2 s later). Per isolate only.
+ */
+// THROTTLE_MEMO_MS and the map live in isolate.js (workerd: the main module may only export functions and classes).
+const WRITES = new Set(["PUT", "PATCH", "POST", "DELETE"]);
+
+/** The 429 this isolate repeats for `room`, or null. */
+export function throttledAnswer(room, method, now = Date.now()) {
+  for (const scope of WRITES.has(method) ? ["room", "writes"] : ["room"]) {
+    const until = throttle.get(`${room} ${scope}`);
+    if (until === undefined) continue;
+    if (until > now) {
+      return json(429, { error: "Too many requests" }, { "Retry-After": String(RETRY_AFTER_S), [THROTTLE_HEADER]: scope });
+    }
+    throttle.delete(`${room} ${scope}`);
+  }
+  return null;
+}
+
+/** Remembers a "room" / "writes" refusal of the object (other answers pass untouched). */
+export function noteThrottle(room, res, now = Date.now()) {
+  const scope = res.status === 429 ? res.headers.get(THROTTLE_HEADER) : null;
+  if (scope !== "room" && scope !== "writes") return;
+  if (throttle.size >= 10_000) for (const [k, until] of throttle) if (until <= now) throttle.delete(k);
+  if (throttle.size >= 10_000) throttle.clear();   // a flood of distinct rooms: forget, never grow without bound
+  throttle.set(`${room} ${scope}`, now + THROTTLE_MEMO_MS);
+}
+
+/** §38: statistics are on when the RelayStats binding and the token to read them are both configured. */
+export function statsOn(env) { return !!(env?.STATS && env?.STATS_TOKEN); }
+const statsStub = (env) => env.STATS.get(env.STATS.idFromName("stats"));
+
+/** Seals a raw batch (ids → hashes) and hands it to the RelayStats object. Never throws (lost counts only). */
+export async function sendStats(env, raw) {
+  try {
+    const batch = await sealBatch(raw);
+    if (!batch) return;
+    await statsStub(env).fetch("https://stats.internal/ingest", { method: "POST", body: JSON.stringify(batch) });
+  } catch { /* statistics never break the relay */ }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-    if (url.pathname === "/" || url.pathname === "/_relay/health") return json(200, { ok: true, service: "lulupet-relay" });
-    const m = /^\/(pairs|groups)\/([^/]+?)(?:\.json$|\/)/.exec(url.pathname);
-    const ids = m?.[1] === "groups" || env.RELAY_MODE !== "compat" ? HOSTED_ID : PAIR_CODE;
-    const route = socketRoute(url.pathname);
-    if (route) {
-      // v0.27: a client socket. Checked here so a bad one never costs a Durable Object request.
-      if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") return json(426, { error: "Upgrade Required" });
-      if (!ids.test(route.id)) return refuseSocket({ status: 404 });
-    } else if (!m || !ids.test(m[2])) return json(404, { error: "Not found" });
-    const stub = env.PAIRS.get(env.PAIRS.idFromName(m[1] === "groups" ? `g:${m[2]}` : m[2]));
-    if (route) {
-      let res;
-      try {
-        const headers = new Headers(request.headers);
-        headers.set("x-relay-ip", request.headers.get("cf-connecting-ip") ?? "?");
-        res = await stub.fetch(new Request(request, { headers }));
-      } catch (e) {
-        res = unavailable(e);
-      }
-      if (res.status === 101) return res;
-      return refuseSocket({ status: res.status, retryAfter: Number(res.headers.get("retry-after")) || null });
+    if (url.pathname === STATS_PATH) return statsEndpoint(request, env, url);
+    if (request.method !== "OPTIONS" && feedbackRoute(url.pathname) !== null) return feedbackEndpoint(request, env, url);
+    if (!statsOn(env)) return (await route(request, env, url)).res;
+    const seen = await describeRequest(request, url);
+    const out = await route(request, env, url);
+    if (env.STATS_FLUSH_S !== undefined) collector.flushMs = Number(env.STATS_FLUSH_S) * 1000;   // tests
+    recordRequest(collector, seen, out.status, { throttle: out.throttle, memo: out.memo, country: request.cf?.country ?? null });
+    if (collector.due()) {
+      const p = sendStats(env, collector.take());
+      try { ctx.waitUntil(p); } catch { /* no ctx (tests) */ }
     }
-    const headers = new Headers(request.headers);
-    headers.set("x-relay-ip", request.headers.get("cf-connecting-ip") ?? "?");
-    try {
-      if (request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/event-stream")) {
-        headers.set("Upgrade", "websocket");
-        return sseOverSocket(await stub.fetch(new Request(request.url, { headers })));
-      }
-      return await stub.fetch(new Request(request, { headers }));
-    } catch (e) {
-      return unavailable(e);
-    }
+    return out.res;
   },
 };
+
+/**
+ * The relay proper: → {res, status (what the statistics count: the object's answer, 101 for an accepted socket),
+ * throttle (X-Relay-Throttle of the object's 429), memo (this isolate repeated a 429)}.
+ */
+async function route(request, env, url) {
+  const done = (res, status = res.status, extra = {}) => ({ res, status, throttle: null, memo: false, ...extra });
+  if (request.method === "OPTIONS") return done(new Response(null, { status: 204, headers: CORS }));
+  if (url.pathname === "/" || url.pathname === "/_relay/health") return done(json(200, { ok: true, service: "lulupet-relay" }));
+  const m = /^\/(pairs|groups)\/([^/]+?)(?:\.json$|\/)/.exec(url.pathname);
+  const ids = m?.[1] === "groups" || env.RELAY_MODE !== "compat" ? HOSTED_ID : PAIR_CODE;
+  const sock = socketRoute(url.pathname);
+  if (sock) {
+    // v0.27: a client socket. Checked here so a bad one never costs a Durable Object request.
+    if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") return done(json(426, { error: "Upgrade Required" }));
+    if (!ids.test(sock.id)) return done(refuseSocket({ status: 404 }), 404);
+  } else if (!m || !ids.test(m[2])) return done(json(404, { error: "Not found" }));
+  const stub = env.PAIRS.get(env.PAIRS.idFromName(m[1] === "groups" ? `g:${m[2]}` : m[2]));
+  if (sock) {
+    let res;
+    try {
+      const headers = new Headers(request.headers);
+      headers.set("x-relay-ip", request.headers.get("cf-connecting-ip") ?? "?");
+      if (statsOn(env) && request.cf?.country) headers.set("x-relay-country", request.cf.country);   // §38: frames' country
+      res = await stub.fetch(new Request(request, { headers }));
+    } catch (e) {
+      res = unavailable(e);
+    }
+    if (res.status === 101) return done(res);
+    return done(refuseSocket({ status: res.status, retryAfter: Number(res.headers.get("retry-after")) || null }), res.status);
+  }
+  const room = `${m[1]}/${m[2]}`;
+  const memo = throttledAnswer(room, request.method.toUpperCase());
+  if (memo) return done(memo, 429, { memo: true });
+  const headers = new Headers(request.headers);
+  headers.set("x-relay-ip", request.headers.get("cf-connecting-ip") ?? "?");
+  try {
+    if (request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/event-stream")) {
+      headers.set("Upgrade", "websocket");
+      const res = await stub.fetch(new Request(request.url, { headers }));
+      noteThrottle(room, res);
+      return done(sseOverSocket(res), res.status === 101 ? 200 : res.status, { throttle: res.headers.get(THROTTLE_HEADER) });
+    }
+    const res = await stub.fetch(new Request(request, { headers }));
+    noteThrottle(room, res);
+    return done(res, res.status, { throttle: res.headers.get(THROTTLE_HEADER) });
+  } catch (e) {
+    return done(unavailable(e));
+  }
+}
+
+/**
+ * §38 「意见反馈」 (core/feedback.js): POST from any client (rate-limited in RelayStats by HMAC(daily salt, SHA-256(IP));
+ * the IP itself never leaves this Worker), GET ?since=&limit= and DELETE /<id> with the stats token. Without
+ * statistics configured, or without the token for GET / DELETE: the ordinary 404.
+ */
+async function feedbackEndpoint(request, env, url) {
+  const id = feedbackRoute(url.pathname);
+  if (!statsOn(env)) return json(404, { error: "Not found" });
+  const pass = async (res, extra = {}) => new Response(res.body, {
+    status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...extra, ...pick(res.headers, ["retry-after"]) },
+  });
+  try {
+    if (request.method === "POST" && id === "") {
+      const cors = { ...FEEDBACK_CORS };
+      if (Number(request.headers.get("content-length") ?? 0) > FEEDBACK_LIMITS.maxBody) return new Response('{"error":"too large"}', { status: 413, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+      const body = await request.text();
+      if (new TextEncoder().encode(body).length > FEEDBACK_LIMITS.maxBody) return new Response('{"error":"too large"}', { status: 413, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+      const ip = request.headers.get("cf-connecting-ip");
+      const headers = { "content-type": "application/json" };
+      if (ip) headers["x-relay-sender"] = await prehash("ip", ip);
+      if (request.cf?.country) headers["x-relay-country"] = request.cf.country;
+      return pass(await statsStub(env).fetch("https://stats.internal/feedback", { method: "POST", headers, body }), cors);
+    }
+    if (!(await tokenMatches(bearer(request.headers.get("authorization")), env.STATS_TOKEN))) return json(404, { error: "Not found" });
+    if (request.method === "GET" && id === "") return pass(await statsStub(env).fetch(`https://stats.internal/feedback${url.search}`));
+    if (request.method === "DELETE" && id) return pass(await statsStub(env).fetch(`https://stats.internal/feedback/${encodeURIComponent(id)}`, { method: "DELETE" }));
+  } catch (e) {
+    return unavailable(e);
+  }
+  return json(404, { error: "Not found" });
+}
+const pick = (headers, names) => Object.fromEntries(names.filter((n) => headers.get(n)).map((n) => [n, headers.get(n)]));
+
+/**
+ * §38: GET /_relay/stats?day=YYYY-MM-DD (hourly) | ?days=N[&until=YYYY-MM-DD] (daily totals), Asia/Shanghai days.
+ * Without statistics, without the right bearer token, or with another method: the same 404 as any unknown path.
+ */
+async function statsEndpoint(request, env, url) {
+  if (!statsOn(env) || request.method !== "GET" || !(await tokenMatches(bearer(request.headers.get("authorization")), env.STATS_TOKEN))) {
+    return json(404, { error: "Not found" });
+  }
+  const raw = collector.take();
+  if (raw) await sendStats(env, raw);   // this isolate's last minute too
+  let res;
+  try {
+    res = await statsStub(env).fetch(`https://stats.internal/query${url.search}`);
+  } catch (e) {
+    return unavailable(e);
+  }
+  return new Response(res.body, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+}
 
 /**
  * v0.25.1: the Durable Object threw (over a free-tier limit — rows written, duration —, overloaded, being reset).
@@ -157,12 +296,15 @@ export class PairRelay {
       sockets: () => this.clientSockets(),
       // one object per room: the per-address new-room limit cannot be counted here (use a WAF rate limiting rule)
       limits: { newPairsPerHourPerIp: Number.POSITIVE_INFINITY },
+      // §38: a socket's frame counters, sent when it closes or every few hours (core/socket.js)
+      statsSink: statsOn(env) ? (raw) => { const p = sendStats(env, raw); try { ctx.waitUntil(p); } catch { /* still runs */ } } : null,
     });
+    this.statsOn = statsOn(env);
   }
 
   /** The Worker's SSE bridges (attachments without `ws: 1`). */
   socketSinks() {
-    return this.ctx.getWebSockets().filter((ws) => this.handleOf(ws) === null).map((ws) => {
+    return this.liveSockets().filter((ws) => this.handleOf(ws) === null).map((ws) => {
       const a = ws.deserializeAttachment() ?? {};
       return {
         segs: a.segs ?? [], q: a.q ?? null,
@@ -190,7 +332,15 @@ export class PairRelay {
     return h;
   }
   clientSockets() {
-    return this.ctx.getWebSockets().map((ws) => this.handleOf(ws)).filter((h) => h !== null && !h.gone);
+    return this.liveSockets().map((ws) => this.handleOf(ws)).filter((h) => h !== null && !h.gone);
+  }
+  /**
+   * The object's sockets that are still open. A socket whose peer went away without a close handshake (the Worker
+   * holding an old client's SSE stream was evicted, a network error) can still be listed as CLOSING / CLOSED for a
+   * while; it must not count against maxStreams, or old SSE clients of that room get "Too many streams" (429).
+   */
+  liveSockets() {
+    return this.ctx.getWebSockets().filter((ws) => !(ws.readyState >= 2));
   }
   ridOf(state) { return state.root === "groups" ? `g:${state.id}` : state.id; }
 
@@ -205,7 +355,10 @@ export class PairRelay {
       }
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server);
-      server.serializeAttachment(newSocketState({ ...route, ip: request.headers.get("x-relay-ip") ?? "?", now: Date.now() }));
+      server.serializeAttachment(newSocketState({
+        ...route, ip: request.headers.get("x-relay-ip") ?? "?", now: Date.now(),
+        client: this.statsOn ? clientOf(request.headers.get("user-agent")) : null, country: request.headers.get("x-relay-country"),
+      }));
       return new Response(null, { status: 101, webSocket: client });
     }
     if (request.headers.get("Upgrade") === "websocket") {
@@ -234,7 +387,10 @@ export class PairRelay {
     this.gone(ws);
     try { ws.close(code === 1005 ? 1000 : code, "closed"); } catch { /* already closed */ }
   }
-  webSocketError(ws) { this.gone(ws); }
+  webSocketError(ws) {
+    this.gone(ws);
+    try { ws.close(1011, "error"); } catch { /* already closed */ }
+  }
   /** A client socket is gone: its held presence is stored (core/socket.js onSocketGone). */
   gone(ws) {
     const h = this.handleOf(ws);
@@ -261,4 +417,75 @@ export class PairRelay {
       this.alarmArmed = false;
     }
   }
+}
+
+/**
+ * §38: the relay's statistics (core/stats.js StatsStore): one object ("stats") for the whole relay, its own SQLite.
+ * POST /ingest a sealed batch (from the Worker isolates and the rooms' sockets); GET /query?… for /_relay/stats. Its
+ * alarm runs once a day just after midnight (Asia/Shanghai) and deletes day hashes and salts older than two days.
+ */
+export class RelayStats {
+  constructor(ctx) {
+    this.ctx = ctx;
+    const sql = ctx.storage.sql;
+    const adapter = {
+      all: (q, ...args) => sql.exec(q, ...args).toArray(),
+      run: (q, ...args) => { sql.exec(q, ...args); },
+      tx: (fn) => ctx.storage.transactionSync(fn),
+    };
+    this.store = new StatsStore(adapter);
+    this.feedback = new FeedbackStore(adapter, { keyOf: (d) => this.store.keyOf(d) });   // 「意见反馈」, same salt
+  }
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/ingest") {
+      try {
+        await this.store.ingest(await request.json());
+      } catch {
+        return new Response(null, { status: 400 });
+      }
+      await this.armAlarm();
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === "/feedback" && request.method === "POST") {
+      const a = await this.feedback.submit(await request.text(), {
+        sender: request.headers.get("x-relay-sender"), country: request.headers.get("x-relay-country"),
+      });
+      if (a.status === 201) await this.armAlarm();
+      return new Response(JSON.stringify(a.body), { status: a.status, headers: a.headers });
+    }
+    if (url.pathname === "/feedback" && request.method === "GET") {
+      const a = this.feedback.list(url.searchParams);
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    }
+    const del = /^\/feedback\/([^/]+)$/.exec(url.pathname);
+    if (del && request.method === "DELETE") {
+      const a = this.feedback.remove(decodeURIComponent(del[1]));
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    }
+    if (request.method === "GET" && url.pathname === "/query") {
+      const { status, body } = this.store.query(url.searchParams);
+      return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
+    return new Response(null, { status: 404 });
+  }
+  /** Checked once per wake-up of the object (like PairRelay.armAlarm). */
+  async armAlarm() {
+    if (this.alarmArmed) return;
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(nextPurgeAt(Date.now()));
+    this.alarmArmed = true;
+  }
+  async alarm() {
+    this.store.purge(Date.now());
+    this.feedback.purge(Date.now());
+    if (this.store.pending() || this.feedback.pending()) await this.ctx.storage.setAlarm(nextPurgeAt(Date.now()));
+    else this.alarmArmed = false;
+  }
+}
+
+/** 00:05 of the next Asia/Shanghai day. */
+export function nextPurgeAt(now) {
+  const local = now + TZ_OFFSET_MS;
+  const midnight = local - (local % DAY_MS) + DAY_MS - TZ_OFFSET_MS;
+  return midnight + 5 * 60_000;
 }

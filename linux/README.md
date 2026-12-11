@@ -71,8 +71,11 @@ sudo apt install ./LuluPet-Linux-x64.deb
 
 ## 更新、卸载
 
-- **更新**：有新版本时托盘 🍊 菜单里出现「⬆️ 有新版本 vX.Y.Z · 去下载」，并弹一次通知；下载新的包再装一次
-  （.deb：`sudo apt install ./LuluPet-Linux-x64.deb`；AppImage：换成新文件），配对、聊天记录和设置都保留。不会自动下载安装。
+- **更新**：有新版本时托盘 🍊 菜单里出现提示，并弹一次通知。
+  - AppImage（放在你自己能写的文件夹里）：「⬆️ 更新到 vX.Y.Z（一键）」→ 确认 → 下载新的 AppImage、检查作者的签名（和 Windows / Mac 同一把钥匙），
+    在原来的位置换掉旧文件，重新打开。签名不对就不换。（只做了单元测试，还没在 Linux 虚拟机里实测。）
+  - .deb：「⬆️ 有新版本 vX.Y.Z · 去下载」，下载新的包再装一次（`sudo apt install ./LuluPet-Linux-x64.deb`，要管理员密码，所以不能一键）。
+  - 配对、聊天记录和设置都保留。从不自己装：不点就只是提醒。
 - **卸载**：`sudo apt remove lulupet`（AppImage 直接删掉文件）。程序、应用列表里的图标、`/usr/bin/lulupet`、AppArmor 配置都会删掉；
   `~/.config/lulupet`（配对、聊天记录、设置）留着，以后重装还能接着用，不要了就自己删：`rm -rf ~/.config/lulupet ~/.config/autostart/lulupet.desktop`。
 

@@ -14,6 +14,7 @@ import { prefs, SIZES, VOLUMES } from "./prefs.js";
 import { KINDS, FIT_LABELS, DEFAULT_COLOR } from "./backdrop.js";
 import { initPush, pushSection } from "./push-section.js";
 import { helpButton } from "./help.js";
+import { feedbackButton } from "./feedback.js";
 
 const MODE = { couple: "情侣", friend: "朋友", solo: "一个人" };
 
@@ -22,13 +23,29 @@ export function keepAliveNote(desktop = null) {
   return desktop?.isDesktop ? null : "让它一直在线：Chrome 设置 → 性能 → 「始终保持这些网站处于活动状态」→ 添加这个网站。";
 }
 
-/** The version line at the bottom of 设置: 「网页版 v0.25.0」, or 「Windows 版 v0.25.0」 / 「Linux 版 v0.25.0」 in the desktop client. */
+/** The version line at the bottom of 设置: 「网页版 v0.25.0」, or 「Windows 版 v0.25.0」 / 「Linux 版 …」 / 「Android 版 v…（实验版）」 in the apps. */
 export function versionLine(webVersion, desktop = null) {
   if (desktop?.isDesktop) {
-    const name = desktop.platform === "linux" ? "Linux 版" : "Windows 版";
-    return desktop.version ? `${name} v${desktop.version}` : name;
+    const name = { android: "Android 版", linux: "Linux 版" }[desktop.platform] || "Windows 版";
+    const tag = desktop.platform === "android" ? "（实验版）" : "";
+    return (desktop.version ? `${name} v${desktop.version}` : name) + tag;
   }
   return webVersion ? `网页版 v${webVersion}` : "网页版";
+}
+
+/**
+ * Windows / Linux client with a newer release (windows/update-check.js, via preload getUpdateStateSync): the button
+ * under the version line — 「⬆️ 更新到 vX（一键）」 (asks first, then downloads, checks the signature, installs and
+ * reopens), 「⬆️ 有新版本 vX · 去下载」 where it can't update itself, or the progress text while it runs. Else null.
+ */
+export function desktopUpdateAction(desktop = null) {
+  if (!desktop?.isDesktop || typeof desktop.getUpdateStateSync !== "function") return null;
+  let st = null;
+  try { st = desktop.getUpdateStateSync(); } catch { return null; }
+  if (!st || !st.version) return null;
+  if (st.busy) return { label: st.label, busy: true };
+  const label = st.oneClick ? `⬆️ 更新到 v${st.version}（一键）` : `⬆️ 有新版本 v${st.version} · 去下载`;
+  return { label, run: () => desktop.installUpdate?.() };
 }
 
 /** A row of options, one selected (segmented control). */
@@ -37,7 +54,7 @@ export function segmented(label, options, value, onPick) {
     h("button.seg", { type: "button", role: "radio", "aria-checked": String(o.value === value), onclick: () => onPick(o.value) }, o.label)));
 }
 
-export function createSettingsTab({ config, me, seatInfo, editConnection, leaveRelay = () => {}, setCharacter = () => {}, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, onPrefs, downloadAll, intimate, friendFirst = () => false,
+export function createSettingsTab({ config, me, seatInfo, editConnection, leaveRelay = () => {}, setCharacter = () => {}, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, appVersion = () => null, onPrefs, downloadAll, intimate, friendFirst = () => false,
   backdrop, layout, canChooseLayout, setLayout, canChooseBackdrop = () => false, modeSection = () => null, minimal = false, groupSection = () => null }) {
   const el = h("div.settings");
   let visible = false;
@@ -205,8 +222,17 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
         h("button.pill-btn", { type: "button", onclick: () => openTodos("todo") }, n ? `待设置（${n}）` : "待设置"),
         h("button.pill-btn", { type: "button", onclick: () => openTodos("set") }, "已设置"),
         h("button.pill-btn", { type: "button", onclick: openChangelog }, "更新日志"),
-        helpButton("帮助 / 常见问题")),
-      h("div.set-version", version()));
+        helpButton("帮助 / 常见问题"),
+        feedbackButton(appVersion)),
+      h("div.set-version", version()),
+      updateButton());
+  }
+
+  function updateButton() {
+    const u = desktopUpdateAction(globalThis.window?.luluDesktop);
+    if (!u) return null;
+    if (u.busy) return h("div.set-note", u.label);
+    return h("div.set-actions", h("button.pill-btn.filled", { type: "button", onclick: u.run }, u.label));
   }
 
   // Background refreshes (heartbeats, presence, group events) rebuild the whole tab; while the person is typing in one

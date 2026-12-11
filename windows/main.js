@@ -14,6 +14,7 @@ const {
   shell,
   powerMonitor,
   dialog,
+  net,
   session,
   clipboard,
   Notification,
@@ -61,7 +62,9 @@ function parseArgs(argv) {
     else if (key === "--demo-mode") { out.demoMode = readVal(i, eqVal) || null; consumeNext(); }
     else if (key === "--offset-x") { out.posOffsetX = Number(readVal(i, eqVal)) || 0; consumeNext(); }
     else if (key === "--lulu-debug") { out.debug = true; }
-    else if (key === "--update-check-url") { out.updateCheckUrl = readVal(i, eqVal) || null; consumeNext(); }
+    // 一键更新的测试源（update-check.js 开头的说明）：只认 https / 本机 http；测试公钥只配本机源
+    else if (key === "--update-feed" || key === "--update-check-url") { out.updateFeed = readVal(i, eqVal) || null; consumeNext(); }
+    else if (key === "--update-test-key") { out.updateTestKey = readVal(i, eqVal) || null; consumeNext(); }
   }
   return out;
 }
@@ -136,7 +139,7 @@ function saveDesktopPrefs(next) {
 }
 
 let desktopPrefs = loadDesktopPrefs();
-let newerVersion = null;   // GitHub 上比本机新的版本（update-check.js），托盘菜单里显示「有新版本」
+let updater = null;       // 新版本检查 + 一键更新（update-check.js）；托盘 / 右键菜单 / 设置里显示
 let mainWin = null;
 let panelWin = null;
 let loungeWin = null;     // 噜噜客厅：带边框、不透明的普通窗口（createLoungeWindow）
@@ -764,6 +767,17 @@ function loungeMenuItem(before = () => {}) {
   };
 }
 
+/** 托盘「💬 意见反馈…」：面板开在设置页，盖上意见反馈（渲染进程 window.__luluOpenFeedback）。`send` 只给测试换。 */
+function feedbackMenuItem(send = sendToRenderer) {
+  return {
+    label: "💬 意见反馈…",
+    click: () => {
+      if (isPetHiddenByTray) togglePetVisible();
+      send("openPanel", { tab: "settings", sheet: "feedback" });
+    },
+  };
+}
+
 // 向渲染进程发送动作指令
 function sendToRenderer(type, extra = {}) {
   if (!mainWin || mainWin.isDestroyed()) return;
@@ -867,11 +881,12 @@ function trayTemplate() {
       label: "⚙️ 设置与连接…",
       click: () => sendToRenderer("openPanel", { tab: "settings" }),
     },
+    feedbackMenuItem(),
     ...(solo ? [] : [{
       label: "📖 双人 Firebase 配置教程",
       click: () => openFirebaseGuide(),
     }]),
-    ...(newerVersion ? [{ label: `⬆️ 有新版本 v${newerVersion} · 去下载`, click: () => shell.openExternal(updateCheck.RELEASE_PAGE) }] : []),
+    ...(updater ? updater.menuItems() : []),
     { type: "separator" },
     {
       label: "退出噜噜桌宠" + hotkeyHint("Q"),
@@ -1127,6 +1142,7 @@ ipcMain.handle("desktop:popupMenu", (event, serializedItems, pos) => {
       ...convert(serializedItems),
       { type: "separator" },
       loungeMenuItem(() => finish(null)),
+      ...(updater ? updater.menuItems().map((it) => (it.click ? { ...it, click: () => { finish(null); it.click(); } } : it)) : []),
       {
         label: "📌 始终置顶",
         type: "checkbox",
@@ -1274,6 +1290,13 @@ ipcMain.on("desktop:openExternal", (event, url) => {
 });
 
 ipcMain.on("desktop:openFirebaseGuide", () => openFirebaseGuide());
+// 设置页最下面的版本那一行：有新版本时的按钮（update-check.js state / install；安装前还是会弹确认框）
+ipcMain.on("desktop:getUpdateStateSync", (event) => {
+  event.returnValue = fromApp(event) && updater ? updater.state() : null;
+});
+ipcMain.on("desktop:installUpdate", (event) => {
+  if (fromApp(event) && updater) updater.install();
+});
 
 // ---- Windows 系统通知需要的「开始」菜单快捷方式 ----
 // Windows 只给「开始」菜单里有快捷方式、且快捷方式带同一个 AppUserModelID 的桌面程序弹通知（toast）；
@@ -1349,14 +1372,18 @@ app.whenReady().then(async () => {
   createTray();
   registerShortcuts();
   startCursorHitPoller();
-  updateCheck.startUpdateCheck({
-    currentVersion: appVersion(),
-    overrideUrl: cli.updateCheckUrl,
-    onUpdate: (v) => { newerVersion = v; rebuildTrayMenu(); },
+  updater = updateCheck.createUpdater({
+    net, dialog, Notification, fs, execFile, spawn: require("child_process").spawn, tmpdir: () => app.getPath("temp"),
+    platform: process.platform, processArch: process.arch, execPath: process.execPath, env: process.env, pid: process.pid,
+    argv: process.argv.slice(app.isPackaged ? 1 : 2), isPackaged: app.isPackaged, currentVersion: appVersion(),
+    feedOverride: cli.updateFeed, testKey: cli.updateTestKey,
     wasNotified: (v) => desktopPrefs.updateNotified === v,
     markNotified: (v) => { desktopPrefs.updateNotified = v; saveDesktopPrefs(desktopPrefs); },
     openPage: () => shell.openExternal(updateCheck.RELEASE_PAGE),
+    onChange: () => rebuildTrayMenu(),
+    quit: () => app.quit(),
   });
+  updater.start();
 });
 
 app.on("will-quit", () => {
@@ -1373,4 +1400,4 @@ app.on("window-all-closed", () => {
 });
 
 // 测试用（web/tests/windows-solo.test.mjs、linux-desktop.test.mjs）：托盘菜单的内容、开机自启
-module.exports = { trayTemplate, applyAutoLaunch };
+module.exports = { trayTemplate, applyAutoLaunch, feedbackMenuItem };

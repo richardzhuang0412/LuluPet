@@ -10,15 +10,18 @@ export const GROUP_IN_USE_MS = 60_000;
 /** A device must have had input at least this much later than the holder to take over. */
 export const GROUP_SLACK_MS = 2000;
 
-/** Desktop clients (Mac, Windows "win-…") are every device id that does not start with "web-". */
+/** Desktop clients (Mac, Windows "win-…", Android "and-…") are every device id that does not start with "web-". */
 export const isDesktopDevice = (id) => typeof id === "string" && !id.startsWith("web-");
 
 /**
- * The device id a group sees. Windows is a desktop client in groups (like the Mac): "win-…" instead of the
- * browser's "web-…" (pairs keep "web-…"; only this rule looks at the prefix). `desktop` = window.luluDesktop or null.
+ * The device id a group sees. Windows and Android are desktop clients in groups (like the Mac): "win-…" / "and-…"
+ * (`desktop.groupDevicePrefix`) instead of the browser's "web-…" (pairs keep "web-…"; only this rule looks at the
+ * prefix; docs/upgrade-compat.md §36). `desktop` = window.luluDesktop or null.
  */
 export function groupDeviceId(deviceId, desktop) {
-  return desktop?.isDesktop && typeof deviceId === "string" ? deviceId.replace(/^web-/, "win-") : deviceId;
+  if (!desktop?.isDesktop || typeof deviceId !== "string") return deviceId;
+  const prefix = /^[a-z]{3}-$/.test(desktop.groupDevicePrefix ?? "") && desktop.groupDevicePrefix !== "web-" ? desktop.groupDevicePrefix : "win-";
+  return deviceId.replace(/^web-/, prefix);
 }
 
 /**

@@ -218,6 +218,7 @@ test("tray on Linux: same menu as Windows (solo hides the pair-only items)", () 
   const labels = main.trayTemplate().filter((i) => i.type !== "separator").map((i) => i.label);
   assert.ok(labels.includes("🚀 开机自动启动"));
   assert.ok(!labels.includes("👀 偷看 TA"));
+  assert.ok(labels.includes("💬 意见反馈…"), "意见反馈 on Linux too");
 });
 
 // ---- packaging ----

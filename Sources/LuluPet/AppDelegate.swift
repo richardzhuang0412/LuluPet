@@ -121,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var demoSoloCompose = false        // --demo-solo-compose: open the (simplified) panel at launch like --demo-compose
         // v0.13 更新日志 / 待设置
         var demoWhatsNew: WhatsNewModel.Page?   // --demo-whatsnew [updates|todos]: open the 更新日志 window at 0.5 s
+        var demoFeedback: String?          // --demo-feedback [TEXT]: open the 意见反馈 window at 0.5 s (TEXT typed in; "-" = none)
+        var demoFeedbackSend: TimeInterval?   // --demo-feedback-send S: press 发送 S seconds after it opened
         var demoWhatsNewSeen: String?      // --demo-whatsnew-seen X: set whatsNewSeen to X before the launch check (temp profiles)
         var demoWhatsNewHelp = false       // --demo-whatsnew-help: 待设置 page, partner pretended older, its explanation unfolded
         // v0.14 one-click updater (all hidden, for tests)
@@ -283,6 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let next = args.firstIndex(of: a).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
                     demoWhatsNew = next == "todos" ? .todos : .updates   // an unknown following arg is ignored by the loop
                 case "--demo-whatsnew-seen": demoWhatsNewSeen = it.next()
+                case "--demo-feedback": demoFeedback = it.next() ?? "-"
+                case "--demo-feedback-send": demoFeedbackSend = it.next().flatMap(TimeInterval.init) ?? 1
                 case "--update-feed":   // https, or http to this Mac only; anything else is ignored (the real GitHub feed is used)
                     let raw = it.next()
                     update.feed = UpdateFeed.sanitizedOverride(raw)?.absoluteString
@@ -515,6 +519,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusMenu.onSetupTodos = { [weak self] in self?.openWhatsNew(page: .todos) }
         statusMenu.onPingUpgrade = { [weak self] in self?.pingPartnerToUpgrade() }   // v0.15.5
         statusMenu.onCheckUpdate = { [weak self] in self?.updater.check(manual: true) }   // v0.14
+        statusMenu.onFeedback = { [weak self] in self?.openFeedback() }   // v0.29
         statusMenu.onUpdateTapped = { [weak self] in self?.updater.updateTapped() }
         statusMenu.onOpen = { [weak self] in
             self?.syncSetupTodoMenu()   // v0.13: recomputed each time the menu opens
@@ -683,6 +688,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // --- end v0.11 welcome
         planUpgradeCard(hadConfig: hadConfig)
         syncSetupTodoMenu()
+        if let text = options.demoFeedback {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                self.openFeedback()
+                if text != "-" { self.feedbackWindow?.model.text = text }
+                if let t = self.options.demoFeedbackSend {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.feedbackWindow?.model.send() }
+                }
+            }
+        }
         if let page = options.demoWhatsNew {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.openWhatsNew(page: page) }
         }
@@ -1257,6 +1272,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             header: "🆕 新版本", content: .text(Changelog.cardText(current: current, newItems: n, todos: todos)), message: nil,
             buttons: [BubbleButton(title: "看看", action: { [weak self] in self?.openWhatsNew(page: .updates) })],
             onClose: { [weak self] in self?.store.whatsNewSeen = current }))
+    }
+
+    // MARK: v0.29 意见反馈
+
+    private var feedbackWindow: FeedbackWindow?
+
+    /// 🍊 「意见反馈…」 / 设置 「💬 意见反馈…」. Goes to the author's relay (`HostedRelay.url` without the pair's config:
+    /// also for pairs on their own Firebase; `--relay-url` / the `relayURL` defaults key point tests at a local stub).
+    func openFeedback() {
+        if let w = feedbackWindow, w.isVisible { w.show(); return }
+        let defaults = store.defaults
+        let model = FeedbackModel(defaults: defaults, version: AppVersionSource.current,
+                                  relay: { HostedRelay.url(config: nil, defaults: defaults) })
+        let w = FeedbackWindow(model: model)
+        feedbackWindow = w
+        w.show()
+        NSLog("[lulu] feedback: window opened")
     }
 
     private func openWhatsNew(page: WhatsNewModel.Page) {
@@ -2969,6 +3001,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stickers: StickerSettingsAccess(model: stickerPrefs, choices: stickerPrefs.adopt(ComposeWindow.choices(stickers, policy: contentPolicy))),   // v0.15.2
             storage: makeStorageAccess(),
             group: groups.settings,
+            openFeedback: { [weak self] in self?.openFeedback() },   // v0.29
             deleteHostedData: (config ?? store.load())?.isHosted == true && config?.effectiveMode != .solo
                 ? { [weak self] in self?.deleteHostedData() } : nil)
         let w = SettingsWindow(initial: config ?? store.load(), defaultRole: options.role ?? .lulu, warning: warning, prefs: prefs)

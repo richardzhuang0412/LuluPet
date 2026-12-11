@@ -3,7 +3,7 @@
 // client the page runs on http://127.0.0.1:<port>, where new windows are denied (windows/main.js), so it opens the
 // public page in the system browser instead, like every other external link there.
 // Sections: #firebase (自建数据库), #firebase-group (群搬家), #faq, #install, #relay, #relay-full (「噜噜中转现在满了」),
-// #update, #uninstall, #windows-blocked, #solo.
+// #update, #uninstall, #windows-blocked, #solo, #feedback (怎么给作者提意见).
 
 import { h } from "./dom.js";
 

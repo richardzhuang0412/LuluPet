@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Lulu" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/lulu_bg</item>
+        <item name="android:statusBarColor">@color/lulu_bg</item>
+        <item name="android:navigationBarColor">@color/lulu_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/lulu_orange</item>
+    </style>
+    <color name="lulu_bg">#FBEEE0</color>
+    <color name="lulu_orange">#F08A24</color>
+</resources>

@@ -57,7 +57,7 @@ test("help: no external or inline scripts / styles; a strict CSP of its own", ()
 test("help: links go only to the app, Firebase's console and the release downloads (no GitHub pages)", () => {
   const links = [...html.matchAll(/\bhref="([^"]+)"/g)].map((m) => m[1]).filter((u) => /^(https?:)?\/\//.test(u));
   assert.ok(links.length >= 4);
-  const ok = /^https:\/\/(console\.firebase\.google\.com|github\.com\/richardzhuang0412\/LuluConnect\/releases\/latest\/download\/LuluPet(\.zip|-Windows-Setup-(x64|arm64)\.exe|-Linux-(x64|arm64)\.(deb|AppImage)))$/;
+  const ok = /^https:\/\/(console\.firebase\.google\.com|github\.com\/richardzhuang0412\/LuluConnect\/releases\/latest\/download\/LuluPet(\.zip|-Windows-Setup-(x64|arm64)\.exe|-Linux-(x64|arm64)\.(deb|AppImage)|-Android\.apk))$/;
   assert.deepEqual(links.filter((u) => !ok.test(u)), []);
   // Same download files as the README's 下载安装 table.
   const readme = read("README.md");
@@ -86,7 +86,7 @@ test("help: no real database host, pair code or e-mail (same checks as the Windo
 });
 
 test("help: every section the app and the docs point at exists", () => {
-  for (const id of ["firebase", "firebase-code", "firebase-group", "faq", "install", "relay", "relay-full", "update", "uninstall", "windows-blocked", "solo"]) {
+  for (const id of ["firebase", "firebase-code", "firebase-group", "faq", "install", "relay", "relay-full", "update", "uninstall", "windows-blocked", "android-online", "solo"]) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
   for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) assert.match(html, new RegExp(`id="${id}"`), `#${id}`);

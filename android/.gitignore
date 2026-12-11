@@ -1,0 +1,9 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+# 本地签名（scripts/android_build.sh 生成，永远不提交）
+keystore/
+*.jks
+*.keystore

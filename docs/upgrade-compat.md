@@ -613,3 +613,65 @@ WebSocket），而**每一次写**（55 秒一次的 presence 保活、消息、
 - 新的 `HousekeepingTask.customReminders`（wall clock）只是 app 内部的计时挂点，不涉及数据格式。
 - 规则（`CustomReminder`，LuluCore）：按间隔 = 从启用 / 上次提醒起每 N 分钟（1…10080）；每天定时 = 本机当前时区的几个时间点（最多 24 个），夏令时跳过的时间在跳过后的第一刻提醒，重复的一小时只提醒一次。漏掉的合成一次；最近一次漏掉的超过 2 小时（`catchUp`，和眼药水一样）就不补，安静地接着排。「等会儿」= 10 分钟后再提醒（`--demo-snooze-delay S` 改成 S 秒，测试用）。名称最多 40 个字，最多 20 条。
 - 和喝水 / 站立 / 眼药水一样：勿扰、专注时照常提醒；桌宠藏起来或全屏时等它回来。
+
+## 36. Android 版（android/，v1 原型，侧载 APK）
+
+不改任何线上格式、规则或路径。它和 Windows 一样就是网页版：APK 里带着 `web/`（`WebViewAssetLoader` 从
+`https://appassets.androidplatform.net/` 提供，源固定，所以 localStorage / IndexedDB 一直在），和网页版走同一套 E2E、同一条中转
+WebSocket（v0.27 §30，55 秒保活和退避都是网页版自己的代码）、自己的 Firebase 也一样。
+
+- **配对**：设备 id 照旧 `web-…`（`web/js/ui/store.js`），presence / 设备表 / 让座规则和网页版完全一样。故意不用 `and-`：Mac 的
+  「座位冲突」只放过 `web-` 开头的设备（`SeatClash`，`LuluCoreTests`「only the exact web- prefix is exempt」），网页版 `seat.js` 也只
+  认 `web-`；换前缀会让 Mac 以为座位上来了另一台 Mac。所以 Android 在配对里就是一台「网页」：遇到在线的 Mac 让座，角色 / 模式 / 城市
+  照抄座位上的（v1 没有 Windows 那样「没有 Mac 时自己设置身份」的替身，见 android/README.md 的「还没做」）。
+- **群**：设备 id 是 `and-…`（`groupDeviceId`，桥上的 `groupDevicePrefix`；Windows 是 `win-`）。群的「谁来写我的位置」规则只看是不是
+  `web-` 开头（`isDesktopDevice`，Mac `GroupSeat` 同一条），所以 **Android 在群里算桌面端**，和 Mac / Windows 一样：正在用的那台说了算；
+  都没在用时，Android 会从一个没在用的网页标签手里接过来（它常驻后台，像家里的电脑）。理由：前台服务让它一直在线、有悬浮的宠物；
+  手机网页标签则常被系统冻结。`web/tests/android.test.mjs` 钉住这几条。
+- **悬浮窗**里跑的是 `index.html?window=pet`（网页版的「桌宠小窗」，`web/js/ui/petpopup.js` 的锁 `lulupet-petwindow`）：它开着时 App 里的页面停在
+  parked 页，所以同一台手机上永远只有一份网页在连。
+- **通知**走原生（`luluDesktop.notify`，字段和 Windows 一样）；按钮和点击照样回到网页的 `notify.onAction`。划掉自己的提醒 =
+  `close`（和浏览器的 Service Worker 一样）。
+- 没有 Web Push（没有 FCM）：后台靠前台服务「噜噜在线中」一直连着。
+- **v2（开机自启、电池白名单）**：线上格式、规则都不变，只多了 App 自己的 SharedPreferences `lulu` 键：`autostart`（没写过 = 跟着
+  `overlayWanted`，第一次打开悬浮窗时写成 true）、`configured`（开机时网页还没跑，靠它判断配没配过；v1 没有这个键，升级上来时从
+  `offeredOverlay` / `overlayWanted` 推断）、`askedBattery`（电池白名单的提示只问一次）。装回 v1：这些键没人读，v1 照旧（没有开机自启）。
+  从 v1 覆盖安装（同一把签名钥匙）：配对、聊天记录、悬浮窗设置都在，`MY_PACKAGE_REPLACED` 让悬浮窗当场回来（实测，见 design/android-v2）。
+- **实验版发布（v0.29）**：GitHub release 附 `LuluPet-Android.apk`（固定的名字，`scripts/android_build.sh`；versionCode = 主×10000 + 次×100 + 修订，
+  只增不减）。发布签名就是 v1 / v2 测试版用的那一把（备份在仓库外 `~/LuluPet-keys/android/`），所以测试版能直接覆盖安装。
+  新版本提醒（`UpdateCheck.kt`）只多了 SharedPreferences `lulu` 的 `updateLatest`（查到的最新版本；不比装着的新就不显示）、`updateNotified`
+  （弹过通知的版本）；只读 GitHub 的 `releases/latest`，不碰中转、Firebase 和线上格式。装回老版本：这两个键没人读。
+
+## 37. Windows / Linux 一键更新（v0.29）
+
+（编号跳过 35：iOS 分支已经占了 §35；§36 是 Android。）
+
+- **新的 release 资产（发版约定，冻结）**：每个附带的 Windows 安装包 / Linux 包旁边多一个 **`<文件名>.sig`**（`LuluPet-Windows-Setup-x64.exe.sig`、`LuluPet-Windows-Setup-arm64.exe.sig`、`LuluPet-Linux-{x64,arm64}.{AppImage,deb}.sig`）：该文件原始字节的 Ed25519 签名，base64 文本，和 `LuluPet.zip.sig` 同一把钥匙、同一个 `scripts/update_signing_key.sh sign`（`scripts/release.sh` 的 `sign_installers`）。安装包的文件名也冻结：客户端按名字找 `LuluPet-Windows-Setup-<arch>.exe` / `LuluPet-Linux-<arch>.AppImage`。
+- 客户端（`windows/update-check.js`，公钥 `windows/update-key.js` = `UpdateKey.swift`）：没有 `.sig`、签名不对 → 不运行，提示后留「去下载」。下载地址白名单、`--update-feed` 只认 https / 本机 http，和 §10 的 Mac 规则一样。
+- **v0.28.x 及以前的 Windows / Linux 客户端没有一键更新**（只有「去下载」），也不认识 `.sig`：它们照旧只看 `tag_name`，多出来的资产不影响。从它们升级要手动装一次 v0.29+。
+- 数据：没有新的远端字段。`desktop-prefs.json` 里沿用 v0.2x 的 `updateNotified`（已经提醒过的版本）。安装包只换安装文件夹里的程序，`%APPDATA%\LuluPet-Windows`（Linux：`~/.config/lulupet`）不动；开机启动项指着同一个 exe，不变。
+- 静默安装用 electron-builder 的 `--updated`：旧版本的卸载程序带 `--updated` 运行（不问删数据、不删开机启动项和桌面快捷方式，`installer.nsh` customUnInstall 的 `${isUpdated}`），和手动覆盖安装一样。
+
+## 38. 噜噜中转的每日汇总统计和「意见反馈」收件箱（中转，§38）
+
+- **只改中转**（`relay/core/stats.js`、`relay/core/feedback.js`、Worker、Node 版）；客户端一个字节都没变，线上格式（路径、信封、帧）
+  没变，老客户端、新客户端、自己的 Firebase 都不受影响。反馈的客户端界面另做，按这里的接口。
+- **默认关闭**：Worker 要有 `STATS` 绑定 + `STATS_TOKEN` 密钥，Node 版要 `--stats-token-file`。没装令牌时和以前完全一样
+  （`/_relay/stats`、`/_relay/feedback` 是普通 404）。
+- **Cloudflare 迁移**：`wrangler.toml` 新增 Durable Object 绑定 `STATS`（类 `RelayStats`）和迁移 `tag = "v2"`、
+  `new_sqlite_classes = ["RelayStats"]`。只是新增一个类，`PairRelay`（v1）和所有房间的数据不动；回滚到老代码时 v2 的类还在配置里
+  会报错——回滚要用同一份带 v2 的 wrangler.toml，并保留 `RelayStats` 的导出（或者加一条 `deleted_classes` 迁移，那会删掉统计和反馈）。
+- **记什么**（详见 relay/README.md「统计与意见反馈」）：北京时间每天每小时的请求 / 帧次数，按房间类型、客户端（User-Agent 里的平台
+  + 版本）、做什么（读 / 写 / 订阅 × 哪一区）、结果（2xx / 4xx / 429 各类 / 5xx）、国家（两个字母）。日活设备、活跃房间用
+  「当天随机盐的 HMAC」去重：盐和哈希两天后删，只留数字；计数留 90 天。不记内容、不记 IP、统计库里没有任何原始 id。
+- **socket 附件多了 `st`**（客户端标签、国家、按小时的帧计数、最多 4 个设备 id；≤ 约 2 KB，攒满就发掉）。老对象里已经开着的 socket
+  没有 `st`：照常工作，只是第一帧时才建（客户端标签记为 `other`）。presence 留在附件里的上限（`MAX_HELD_STATE` 12 KB）照旧，`st`
+  占用的那点空间可能让极少数替很多座位写的 socket 更早改为直接写 SQLite（行为本来就允许）。
+- **反馈**：`POST /_relay/feedback`（CORS 任何来源）→ 201 / 400 / 413 / 429；同一发送者每小时 ≤ 5 条（发送者 = HMAC(当天盐, IP 的
+  哈希)，只留两个小时），全中转每天 ≤ 500 条；存正文、可选的联系方式、平台、版本、国家，180 天删；`GET` / `DELETE` 要统计令牌。
+- **费用**：每天 50 万请求时约 ≤ 2.5 万个额外 DO 请求、约 3 万行写入（Workers Paid：≤ $0.11 / 月，行数在含量以内），Worker
+  请求不增加。
+- **修了**（来自 fix-relay-429 分支）：`worker/src/index.js` 导出了常量 `THROTTLE_MEMO_MS`，workerd 拒绝启动（本地 `wrangler dev`
+  直接失败，部署也会失败）。常量和每个 isolate 的状态挪到 `worker/src/isolate.js`；主模块只导出函数和类。
+- 测试：`relay/test/stats.test.mjs`、`feedback.test.mjs`、`report.test.mjs`；`npm run test:worker` 在 `wrangler dev --local` 上跑统计和
+  反馈的一条完整路径。

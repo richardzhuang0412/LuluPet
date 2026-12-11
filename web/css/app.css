@@ -488,6 +488,26 @@ body.compact-window .sticker-search { top: -8px; }
 .log-date { font-size: 11.5px; color: var(--ink-3); }
 .log-new { font-size: 10px; font-weight: 800; color: #fff; background: var(--accent); border-radius: 999px; padding: 0 6px; }
 .log-items { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; }
+/* 💬 意见反馈 (js/ui/feedback.js) */
+.fb-form, .fb-thanks { display: flex; flex-direction: column; gap: 8px; }
+.fb-form[hidden], .fb-thanks[hidden] { display: none; }
+.fb-cats { flex-wrap: wrap; align-self: flex-start; border-radius: 14px; }
+.fb-text, .fb-contact { width: 100%; box-sizing: border-box; border: 1px solid var(--line-2); border-radius: var(--r-ctl); padding: 8px 10px; background: var(--card-2); font-size: 13px; }
+.fb-text { resize: vertical; min-height: 110px; line-height: 1.5; }
+.fb-text:focus, .fb-contact:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.fb-text:disabled, .fb-contact:disabled { opacity: 0.6; }
+.fb-row { display: flex; justify-content: flex-end; margin-top: -4px; }
+.fb-count { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.fb-count.over { color: var(--bad); font-weight: 700; }
+.fb-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; }
+.fb-label .fb-contact { font-weight: 400; }
+.fb-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.fb-status { flex: 1; font-size: 12.5px; color: var(--ink-2); }
+.fb-status.err { color: var(--bad); font-weight: 700; }
+.fb-thanks { align-items: center; text-align: center; padding: 8px 0 2px; }
+.fb-thanks-big { font-size: 34px; }
+.fb-thanks-line { font-size: 16px; font-weight: 800; color: var(--ok); }
+.fb-thanks .fb-actions { justify-content: center; }
 
 /* ---- toasts ------------------------------------------------------------------------------------------------------ */
 .toasts { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 60; pointer-events: none; }

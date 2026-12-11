@@ -32,7 +32,7 @@ stage() {
   rm -rf "$PKG/build"
   mkdir -p "$STAGE/app" "$STAGE/extra/Resources"
   # App code (→ app.asar). The Electron app has no runtime npm dependencies.
-  cp windows/main.js windows/preload.js windows/update-check.js windows/fullscreen.js windows/notify.js windows/linux.js windows/overrides.json "$STAGE/app/"
+  cp windows/main.js windows/preload.js windows/update-check.js windows/update-key.js windows/fullscreen.js windows/notify.js windows/linux.js windows/overrides.json "$STAGE/app/"
   cp -R windows/renderer "$STAGE/app/renderer"
   "$PY" - "$STAGE/app/package.json" "$ver" <<'PY'
 import json, sys

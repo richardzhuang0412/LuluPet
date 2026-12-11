@@ -55,6 +55,8 @@ final class SettingsWindow: NSWindow {
         var group: GroupSettingsModel? = nil
         /// 噜噜中转: 「删除我们在中转上的数据…」 (asks first, then deletes and goes back to the welcome window); nil = the
         /// saved config is not on the relay (no button).
+        /// v0.29 「💬 意见反馈…」 at the bottom of 通用; nil = no button.
+        var openFeedback: (() -> Void)? = nil
         var deleteHostedData: (() -> Void)? = nil
     }
 
@@ -110,6 +112,7 @@ final class SettingsWindow: NSWindow {
             confirmSeatMove: prefs.confirmSeatMove,
             city: prefs.city,
             deleteHostedData: prefs.deleteHostedData,
+            openFeedback: prefs.openFeedback,
             onPageChange: { [weak self] in self?.fitToContent() },
             onSave: { [weak self] config in
                 self?.onSave?(config)
@@ -175,6 +178,8 @@ private struct SettingsView: View {
     let city: CityAccess?
     /// 噜噜中转: 「删除我们在中转上的数据…」; nil = no button.
     let deleteHostedData: (() -> Void)?
+    /// v0.29 「💬 意见反馈…」; nil = no row.
+    let openFeedback: (() -> Void)?
     /// The page changed: the window fits itself to the new page.
     var onPageChange: () -> Void = {}
     let onSave: (AppConfig) -> Void
@@ -377,6 +382,18 @@ private struct SettingsView: View {
                 .disabled(!prefs.soundEnabled)
             }
 
+            if let openFeedback {
+                Divider().padding(.vertical, -4)
+                section("意见反馈") {
+                    HStack(spacing: 8) {
+                        Text("遇到问题、想要的功能、想夸夸，都可以告诉作者。")
+                            .font(.system(size: 12, design: .rounded))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button("💬 意见反馈…", action: openFeedback).controlSize(.small)
+                    }
+                }
+            }
         }
         .padding(22)
         .frame(width: 420)

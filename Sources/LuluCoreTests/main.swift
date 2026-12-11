@@ -4699,6 +4699,7 @@ await runHostedWireRegression()   // hosted pair: what is sealed where, unchange
 await runGroupSyncTests()   // 噜噜客厅 in LuluSync (GroupSyncTests.swift)
 await runRelayLoadTests()   // v0.25.1 relay load: write policy, backoff, throttle hold (RelayLoadTests.swift)
 await runRelayLinkTests()   // v0.26 relay busy wording, quick send tries, 「没发出去 · 重发」 (RelayLinkTests.swift)
+await runFeedbackTests()   // v0.29 意见反馈: contract payload, validation, draft, stubbed answers (FeedbackTests.swift)
 await runRoomSocketTests()   // v0.27 room socket on 噜噜中转: frames vs relay/spec/ws-frames.json, Node relay round trip (RoomSocketTests.swift)
 // MARK: NoticePlacement (v0.27.1: the notice beside the pet never covers the pet window / its resize handle)
 do {

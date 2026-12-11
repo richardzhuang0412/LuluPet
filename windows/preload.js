@@ -115,6 +115,13 @@ contextBridge.exposeInMainWorld("luluDesktop", {
   isFullscreen() {
     return ipcRenderer.invoke("desktop:isFullscreen");
   },
+  // 新版本（设置页最下面）：{ version, oneClick, busy, label } 或 null；installUpdate 先弹确认框再一键更新（update-check.js）
+  getUpdateStateSync() {
+    return ipcRenderer.sendSync("desktop:getUpdateStateSync");
+  },
+  installUpdate() {
+    ipcRenderer.send("desktop:installUpdate");
+  },
   // 复制到系统剪贴板（主进程写；网页的 navigator.clipboard 在桌面版里没有权限）→ true / false
   copyText(text) {
     return ipcRenderer.invoke("desktop:copyText", String(text ?? ""));

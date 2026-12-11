@@ -22,12 +22,13 @@ const skip = !existsSync(WRANGLER) && "wrangler not installed (npm install in re
 const tmp = mkdtempSync(join(tmpdir(), "lulurelay-wrangler-"));
 const procs = [];
 
-async function startWorker(mode) {
+async function startWorker(mode, vars = {}) {
   const port = await freePort();
   const config = join(HERE, "../wrangler.toml");
   if (!existsSync(config)) copyFileSync(join(HERE, "../wrangler.toml.template"), config);
   const proc = spawn(WRANGLER, ["dev", "--local", "-c", config, "--ip", "127.0.0.1", "--port", String(port),
-    "--inspector-port", String(await freePort()), "--var", `RELAY_MODE:${mode}`, "--persist-to", join(tmp, mode)], {
+    "--inspector-port", String(await freePort()), "--var", `RELAY_MODE:${mode}`,
+    ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]), "--persist-to", join(tmp, mode + Object.keys(vars).join(""))], {
     cwd: RELAY, stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, WRANGLER_SEND_METRICS: "false", XDG_CONFIG_HOME: join(tmp, "xdg"), CI: "1", NO_COLOR: "1" },
   });
@@ -136,8 +137,8 @@ test("worker (hosted): a group in its own Durable Object — slot claims, presen
 });
 
 /** v0.27: a socket to the Worker; resolves {ws, frames, next(pred)} once open, or {closed: code} when refused. */
-async function socket(url) {
-  const ws = new WebSocket(url.replace(/^http/, "ws"));
+async function socket(url, headers = {}) {
+  const ws = new WebSocket(url.replace(/^http/, "ws"), { headers });
   const frames = [];
   ws.onmessage = (e) => frames.push(JSON.parse(e.data));
   const r = await new Promise((res) => {
@@ -194,4 +195,62 @@ test("worker (hosted) v0.27: one socket per device — frames through the Durabl
   assert.equal((await fetch(`${base}.json`, { method: "DELETE" })).status, 200);
   await waitFor(() => a.closedWith !== undefined, { timeout: 10_000, what: "socket closed when the pair is deleted" });
   es.close();
+});
+
+test("worker (hosted) §38: statistics — REST counted by the isolate, socket frames by the room's object, RelayStats answers with the token only", { skip }, async () => {
+  const TOKEN = "stats-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const url = await startWorker("hosted", { STATS_TOKEN: TOKEN, STATS_FLUSH_S: "0" });
+  const auth = { authorization: `Bearer ${TOKEN}` };
+  const plain404 = await (await fetch(`${url}/nothing`)).text();
+  for (const headers of [{}, { authorization: "Bearer wrong" }]) {
+    const r = await fetch(`${url}/_relay/stats?days=7`, { headers });
+    assert.equal(r.status, 404);
+    assert.equal(await r.text(), plain404, "the stats endpoint looks like any unknown path");
+  }
+  const MAC = "LuluPet/1234 CFNetwork/1568.200.51 Darwin/24.1.0";
+  const WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) lulupet-windows/0.25.0 Chrome/140.0.7339.133 Electron/38.2.0 Safari/537.36";
+  const k = await derive(Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => CODE_ALPHABET[b & 31]).join(""));
+  const base = `${url}/pairs/${k.routingId}`;
+  const env = { n: "AAAAAAAAAAAAAAAA", c: "Q".repeat(64) };
+  assert.equal((await fetch(`${base}/presence/lulu.json`, { method: "PUT", headers: { "user-agent": MAC }, body: JSON.stringify({ lastSeen: Date.now(), device: "mac-wrk", ...env }) })).status, 200);
+  assert.equal((await fetch(`${base}/presence.json`, { headers: { "user-agent": WIN } })).status, 200);
+  const a = await socket(`${base}/ws`, { "user-agent": WIN });
+  assert.ok(a.ws, "socket opened");
+  a.ws.send(JSON.stringify({ op: "put", id: 1, path: "presence/lumei", body: { lastSeen: Date.now(), device: "win-wrk", ...env } }));
+  await a.next((f) => f.id === 1, "presence ack");
+  a.ws.send(JSON.stringify({ op: "get", id: 2, path: "presence" }));
+  await a.next((f) => f.id === 2, "get ack");
+  a.ws.close();
+  const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+  let body;
+  const sum = () => {
+    const x = {};
+    for (const h of Object.values(body.hours)) for (const [key, n] of Object.entries(h.x)) x[key] = (x[key] ?? 0) + n;
+    return x;
+  };
+  await waitFor(async () => {
+    body = await (await fetch(`${url}/_relay/stats?day=${day}`, { headers: auth })).json();
+    return sum()["pairs|windows 0.25.0|ws.w.presence|2xx"] === 1;
+  }, { timeout: 15_000, what: "the socket's frames counted after it closed" });
+  const x = sum();
+  assert.equal(x["pairs|mac b1234|rest.w.presence|2xx"], 1);
+  assert.equal(x["pairs|windows 0.25.0|rest.r.presence|2xx"], 1);
+  assert.equal(x["pairs|windows 0.25.0|ws.open|2xx"], 1);
+  assert.equal(x["pairs|windows 0.25.0|ws.r.presence|2xx"], 1);
+  assert.deepEqual(body.distinct, { rooms: { pairs: 1, groups: 0 }, devices: 2, devicesByClient: { "mac b1234": 1, "windows 0.25.0": 1 }, final: false });
+  const week = await (await fetch(`${url}/_relay/stats?days=7`, { headers: auth })).json();
+  assert.equal(week.days.length, 7);
+  assert.equal(week.days[6].day, day);
+  // 「意见反馈」 inbox in the same object
+  const fb = { v: 1, category: "idea", text: "想要更多造型", contact: null, app: { platform: "web", version: "0.28.1" }, lang: "zh" };
+  const posted = await fetch(`${url}/_relay/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fb) });
+  assert.equal(posted.status, 201);
+  assert.equal(posted.headers.get("access-control-allow-origin"), "*");
+  assert.equal((await fetch(`${url}/_relay/feedback`)).status, 404, "reading needs the token");
+  const inbox = await (await fetch(`${url}/_relay/feedback?since=0`, { headers: auth })).json();
+  assert.equal(inbox.items.length, 1);
+  assert.equal(inbox.items[0].text, "想要更多造型");
+  const gone = await fetch(`${url}/_relay/feedback/${inbox.items[0].id}`, { method: "DELETE", headers: auth });
+  assert.deepEqual(await gone.json(), { ok: true, deleted: 1 });
+  assert.equal((await fetch(`${base}.json`, { method: "DELETE" })).status, 200);
 });

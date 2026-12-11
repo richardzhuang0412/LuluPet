@@ -35,6 +35,7 @@
 
 import { RuleError, SIZE } from "./rules.js";
 import { parseQuery, RETRY_AFTER_S } from "./relay.js";
+import { kindOf, statusClass, tallyFrame, socketBatch, deviceOf } from "./stats.js";
 
 export const SOCKET_PATH = /^\/(pairs|groups)\/([^/]+)\/ws$/;
 export const PING = '{"op":"ping"}';
@@ -59,9 +60,36 @@ export function socketRoute(pathname) {
   return m ? { root: m[1], id: m[2] } : null;
 }
 
-/** The state of a new socket (also what the Durable Object stores as the attachment). */
-export function newSocketState({ root, id, ip = "?", now }) {
-  return { ws: 1, root, id, ip, subs: [], tok: null, at: now, strikes: 0, vol: {} };
+/**
+ * The state of a new socket (also what the Durable Object stores as the attachment). §38: `client` (core/stats.js
+ * clientOf of the upgrade's User-Agent) and `country` are only kept when the relay counts statistics (`st`).
+ */
+export function newSocketState({ root, id, ip = "?", now, client = null, country = null }) {
+  const s = { ws: 1, root, id, ip, subs: [], tok: null, at: now, strikes: 0, vol: {} };
+  if (client) s.st = { c: client, cc: country && /^[A-Z]{2}$/.test(country) ? country : null, h: {}, d: [] };
+  return s;
+}
+
+/**
+ * §38: counts one frame in the socket's state (when relay.statsSink is set) and sends the socket's counters once they
+ * have grown (core/stats.js tallyFrame). Never throws.
+ */
+function noteFrame(relay, handle, kind, status, device = null) {
+  if (!relay.statsSink) return;
+  try {
+    if (tallyFrame(handle.state, { kind, status: statusClass(status), device }, relay.now())) flushSocketStats(relay, handle);
+    else handle.save?.();
+  } catch { /* statistics never break a frame */ }
+}
+
+/** §38: hands the socket's frame counters to relay.statsSink (on close, or when they have grown). */
+export function flushSocketStats(relay, handle) {
+  if (!relay.statsSink) return;
+  try {
+    const batch = socketBatch(handle.state);
+    handle.save?.();
+    if (batch) relay.statsSink(batch);
+  } catch { /* lost counters only */ }
 }
 
 /**
@@ -110,24 +138,33 @@ function takeFrame(state, limits, now) {
 export async function onFrame(relay, rid, handle, text) {
   const state = handle.state;
   relay.stats.frames++;
-  if (typeof text !== "string") return { close: { code: 1003, reason: "text frames only" } };
-  if (text === PING) { handle.send(PONG); return null; }
-  if (text.length > SOCKET_LIMITS.maxFrameBytes) return { close: { code: 1009, reason: "frame too big" } };
+  const bad = (code, reason) => { noteFrame(relay, handle, "ws.bad", 400); return { close: { code, reason } }; };
+  if (typeof text !== "string") return bad(1003, "text frames only");
+  if (text === PING) { noteFrame(relay, handle, "ws.ping", 200); handle.send(PONG); return null; }
+  if (text.length > SOCKET_LIMITS.maxFrameBytes) return bad(1009, "frame too big");
   let f;
-  try { f = JSON.parse(text); } catch { return { close: { code: 1007, reason: "not JSON" } }; }
-  if (f === null || typeof f !== "object" || Array.isArray(f)) return { close: { code: 1007, reason: "not a frame" } };
-  if (f.op === "ping") { handle.send(PONG); return null; }
-  const answer = (status, body = null, extra = {}) => { if (isId(f.id)) handle.send(JSON.stringify({ id: f.id, status, body, ...extra })); };
+  try { f = JSON.parse(text); } catch { return bad(1007, "not JSON"); }
+  if (f === null || typeof f !== "object" || Array.isArray(f)) return bad(1007, "not a frame");
+  if (f.op === "ping") { noteFrame(relay, handle, "ws.ping", 200); handle.send(PONG); return null; }
+  // §38: what this frame does, for the statistics (counted once, with the status of its answer)
+  const segs0 = typeof f.path === "string" ? f.path.split("/").filter(Boolean) : [];
+  const kind = f.op === "sub" ? kindOf("ws", "SUB", segs0, state.root) : f.op === "unsub" ? "ws.unsub"
+    : OPS[f.op] ? kindOf("ws", OPS[f.op], segs0, state.root) : "ws.bad";
+  let device = null;
+  const answer = (status, body = null, extra = {}) => {
+    noteFrame(relay, handle, kind, status, device);
+    if (isId(f.id)) handle.send(JSON.stringify({ id: f.id, status, body, ...extra }));
+  };
 
   const limits = state.root === "groups" ? SOCKET_LIMITS.groups : SOCKET_LIMITS.pairs;
   const ok = takeFrame(state, limits, relay.now());
   handle.save?.();
   if (!ok) {
-    if (state.strikes >= SOCKET_LIMITS.strikes) return { close: { code: 1008, reason: "too many frames" } };
+    if (state.strikes >= SOCKET_LIMITS.strikes) { noteFrame(relay, handle, kind, 429); return { close: { code: 1008, reason: "too many frames" } }; }
     answer(429, { error: "Too many frames" }, { retryAfter: RETRY_AFTER_S });
     return null;
   }
-  if (!isId(f.id)) return { close: { code: 1007, reason: "frame without id" } };
+  if (!isId(f.id)) return bad(1007, "frame without id");
   if (f.query !== undefined && (typeof f.query !== "string" || f.query.length > SOCKET_LIMITS.maxQueryBytes)) { answer(400, { error: "Bad query" }); return null; }
   if (f.path !== undefined && typeof f.path !== "string") { answer(400, { error: "Bad path" }); return null; }
 
@@ -169,6 +206,7 @@ export async function onFrame(relay, rid, handle, text) {
     method, headers, body: hasBody ? JSON.stringify(f.body ?? null) : undefined,
   });
   const res = await relay.fetch(req, { ip: state.ip, socket: handle });
+  if (relay.statsSink && res.ok && (method === "PUT" || method === "PATCH") && segs0[0] === "presence" && segs0.length === 2) device = deviceOf(f.body);
   const bodyText = await res.text();
   let body = null;
   try { body = bodyText ? JSON.parse(bodyText) : null; } catch { body = null; }
@@ -188,5 +226,6 @@ export async function onFrame(relay, rid, handle, text) {
 /** The socket is gone: its volatile presence is stored (relay.flushSocket). */
 export function onSocketGone(relay, rid, handle) {
   try { relay.flushSocket(rid, handle); } catch { /* the room was deleted meanwhile */ }
+  flushSocketStats(relay, handle);
   if (handle.state) handle.state.subs = [];
 }

@@ -719,6 +719,9 @@
       const btn = document.getElementById("compose-btn");
       if (btn && !btn.hidden) btn.click();
       else document.querySelector('.lw-actor[data-kind="me"] .lw-sprite')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    } else if (payload.type === "openPanel" && payload.sheet === "feedback" && typeof window.__luluOpenFeedback === "function") {
+      // 托盘「💬 意见反馈…」：面板开在设置页，上面盖着意见反馈（web/js/ui/feedback.js）
+      window.__luluOpenFeedback();
     } else if (payload.type === "openPanel") {
       // 模拟双击宠物打开面板，并切换到指定标签页
       document.querySelector('.lw-actor[data-kind="me"] .lw-sprite')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));

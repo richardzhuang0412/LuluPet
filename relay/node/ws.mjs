@@ -26,11 +26,12 @@ const closePayload = (code, reason = "") => {
  * Handles an `upgrade` event. Returns false when the path is not a socket path (the caller answers 404).
  * `counters` (optional) counts upgrades and frames for the measurements in docs/upgrade-compat.md §30.
  */
-export function handleUpgrade(relay, req, sock, head, { ip = "?", counters = null, log = () => {} } = {}) {
+export function handleUpgrade(relay, req, sock, head, { ip = "?", counters = null, log = () => {}, client = null, onOpen = null } = {}) {
   const url = new URL(req.url, "http://relay");
   const route = socketRoute(url.pathname);
   const key = req.headers["sec-websocket-key"];
   if (!route || req.method !== "GET" || (req.headers.upgrade ?? "").toLowerCase() !== "websocket" || !key) {
+    onOpen?.(404);
     sock.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     return;
   }
@@ -50,6 +51,7 @@ export function handleUpgrade(relay, req, sock, head, { ip = "?", counters = nul
   };
 
   const admitted = admitSocket(relay, route);
+  onOpen?.(admitted.rid ? 101 : admitted.status);   // §38 statistics (server.mjs)
   if (!admitted.rid) {
     const r = refusal(admitted);
     close(r.code, r.reason);
@@ -57,7 +59,7 @@ export function handleUpgrade(relay, req, sock, head, { ip = "?", counters = nul
   }
   const rid = admitted.rid;
   const handle = {
-    state: newSocketState({ ...route, ip, now: relay.now() }),
+    state: newSocketState({ ...route, ip, now: relay.now(), client: relay.statsSink ? client : null }),
     send: (text) => send(0x1, Buffer.from(text)),
     close: (code, reason) => close(code, reason),
     save() {},

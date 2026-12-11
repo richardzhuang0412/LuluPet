@@ -29,6 +29,7 @@ import { createToolsTab } from "./ui/tools-tab.js";
 import { createSettingsTab, versionLine } from "./ui/settings-tab.js";
 import { createGroupFeature } from "./ui/lounge/group-feature.js";
 import { openMenu, closeMenu } from "./ui/menu.js";
+import { openFeedback } from "./ui/feedback.js";
 import { openSheet, openTodos, openChangelog, setupTodos, whatsNew, isStandalone, setSheetDoc, canInstall, onInstallable, promptInstall, installHow } from "./ui/sheets.js";
 import { createBackdrop } from "./ui/backdrop.js";
 import { createPetMode, layoutFor } from "./ui/petmode.js";
@@ -342,6 +343,7 @@ async function run(config) {
     openChangelog: () => openChangelog(version),
     todoCount: () => todoCount,
     version: () => versionLine(version, window.luluDesktop),
+    appVersion: () => version,
     onPrefs: (o = {}) => applyPrefs(o),
     downloadAll: (onProgress) => prefetch(prefetchList(looks(), { full: true }), { onProgress }),
     intimate, friendFirst,
@@ -550,6 +552,8 @@ async function run(config) {
     if (kind === "peek") return peek();
   }
 
+  // The Windows / Linux tray's 「💬 意见反馈…」: the panel at 设置 with the feedback sheet over it.
+  window.__luluOpenFeedback = () => { showPanel("settings"); openFeedback({ version: () => version }); };
   window.__luluAct = act;   // the Windows tray's 去找 TA / 偷看 TA call this before any menu has ever been opened
   /** 偷看: one fresh GET of TA's presence, then a 9 s cloud (the world says 「还看不到 TA」 / 「TA 正在你这儿呢」 itself). */
   async function peek() {

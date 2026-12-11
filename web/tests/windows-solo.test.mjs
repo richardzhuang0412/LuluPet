@@ -83,3 +83,17 @@ test("solo: no 传话 / 去找 TA / 偷看 TA, no TA line; 群 / 客厅, panel, 
   for (const x of PAIR_ONLY) assert.ok(l.includes(x), x);
   assert.equal(l[0], "噜妹 · 🟢 在线");
 });
+
+test("💬 意见反馈…: in the tray paired and solo; opens the panel at 设置 with the feedback sheet", () => {
+  const tray = ipcOn.get("desktop:updateTray");
+  for (const info of [{ partnerLine: "噜妹 · 🟢 在线", unread: 0 }, { partnerLine: "", unread: 0, solo: true }]) {
+    tray({}, info);
+    const l = labels();
+    assert.ok(l.includes("💬 意见反馈…"), JSON.stringify(info));
+    assert.equal(l.indexOf("💬 意见反馈…"), l.indexOf("⚙️ 设置与连接…") + 1, "right after 设置");
+  }
+  const sent = [];
+  main.feedbackMenuItem((type, extra) => sent.push({ type, ...extra })).click();
+  assert.deepEqual(sent, [{ type: "openPanel", tab: "settings", sheet: "feedback" }]);
+  assert.doesNotThrow(() => main.trayTemplate().find((i) => i.label === "💬 意见反馈…").click(), "no window yet: nothing to send to");
+});
