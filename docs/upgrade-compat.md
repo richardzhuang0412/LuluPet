@@ -37,6 +37,7 @@
 | | `pomodoroState`（v0.10，JSON `{"phase": "idle\|focus\|shortBreak\|longBreak", "until": Unix 秒（暂停时没有）, "pausedRemaining": 秒（只在暂停时有）, "completedFocus": 本轮已完成的专注次数}`；缺省 = idle） | 番茄钟进度，重启后从这里恢复（`until` 是 wall clock，睡眠期间照常走，醒来后只推进一步）。老版本忽略 |
 | | `waterLog`（v0.10，JSON `{"day": "yyyy-MM-dd"（本地日期）, "cups": 杯数}`；缺省 = 空，跨天读成 0） | 今天喝了几杯 |
 | | `reminder.water` / `reminder.stand`（v0.10，JSON `{"interval", "activeSeconds", "lastTick", "snoozeUntil", "showing"}`，秒 / Unix 秒；没存过 = 按设置新建） | 喝水 / 站立提醒的累计活跃时间和「等会儿」状态 |
+| | `customReminders`（PR #5，JSON 数组 `[{"id": UUID 字符串, "title", "schedule": {"interval": {"minutes": 45}} 或 {"daily": {"minutes": [600, 960]}}, "anchor"?, "snoozeUntil"?}]`，时间是 Swift `Date` 的默认编码（2001-01-01 起的秒数，**不是** Unix 秒）；缺省 / 坏数据 = 空） | 自定义提醒（只在这台 Mac，不同步）。没有 `anchor` = 暂停。见第 34 节 |
 | | `deviceId`（v0.11，String，UUID；第一次读取时生成并保存，每台机器 / 每个 profile 一个） | 发布在 presence 的 `device` 里，用来分辨两台机器是不是占了同一个座位（`SeatClash`）。老版本忽略这个键 |
 | | `upgradeNudgedFor`（v0.11.2，String，如 `"0.12.0"`；缺省 = 没提醒过） | 我已经被"TA 升级了"气泡提醒过的那个对方版本（`UpgradeNudge`）：同一个对方版本只弹一次，对方升到更高版本才再弹。老版本忽略这个键 |
 | | `upgradePingSent`（v0.15.5，String，如 `"0.15.5"`；缺省 = 没叫过） | 我上一次点「📣 叫 TA 升级」时自己的版本（`UpgradePing`）：同一个版本只叫一次，自己再升级后才能再叫。老版本忽略这个键 |
@@ -604,3 +605,11 @@ WebSocket），而**每一次写**（55 秒一次的 presence 保活、消息、
 - 线上格式、Firebase / 中转规则都不变（造型名是任意短字符串，服务器不认造型名）；`outfits.json` / manifest 只是多了条目、少了 `trial` 字段。
 - **老版本收到不认识的造型名**（我穿着 `frogcap` 串门、发消息、群里的 presence）：第 31 节的兜底照旧——串门 `OutfitRules.visitorOutfit` / 网页 `visitorOutfit` 退回该角色的默认造型，「想 TA」泡泡 `ThinkOutfit.pick` 退回最近一条消息的造型 → 默认造型，客厅 Mac `GroupController.restyle`、网页 / Windows `lounge/clips.js lookOf` 只用本机有的造型。不会崩、不会空白，对方升级以后就对了。
 - 装过评审分支（有试玩造型）的 App 再装正式版：固定的是 `stitch` / `cowboy` 的话，`OutfitRules.resolvePin` 改成固定第一套能穿的造型；「换回上一个」历史里的这两个名字弹出时跳过（第 1 节）。
+
+## 34. 自定义提醒（PR #5，Mac）
+
+- **新本地键 `customReminders`**（第 1 节表格）：只存在这台 Mac 的这个 profile 里，**不写 Firebase / 中转，不同步到网页版、Windows、我的其他设备**。老版本不认识这个键、不读不写，降级再升级后提醒还在。
+- 解码是整个数组一起：以后给 `schedule` 加新的方式（新的 case）时，老版本会把整个数组读成空——但它不会写这个键，所以数据不会丢；新版本自己要能读老的两种。
+- 新的 `HousekeepingTask.customReminders`（wall clock）只是 app 内部的计时挂点，不涉及数据格式。
+- 规则（`CustomReminder`，LuluCore）：按间隔 = 从启用 / 上次提醒起每 N 分钟（1…10080）；每天定时 = 本机当前时区的几个时间点（最多 24 个），夏令时跳过的时间在跳过后的第一刻提醒，重复的一小时只提醒一次。漏掉的合成一次；最近一次漏掉的超过 2 小时（`catchUp`，和眼药水一样）就不补，安静地接着排。「等会儿」= 10 分钟后再提醒（`--demo-snooze-delay S` 改成 S 秒，测试用）。名称最多 40 个字，最多 20 条。
+- 和喝水 / 站立 / 眼药水一样：勿扰、专注时照常提醒；桌宠藏起来或全屏时等它回来。
