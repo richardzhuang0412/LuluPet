@@ -16,7 +16,7 @@ import { createSetup, noteHostedPartner, watchBlindSeat } from "./ui/setup.js";
 import { createSoloSetup } from "./ui/solo-setup.js";
 import { helpButton } from "./ui/help.js";
 import { createPip, pipSupported } from "./ui/pip.js";
-import { connectionLine, partnerBadge, partnerNote, linkFor } from "./ui/status.js";
+import { connectionLine, connChildren, partnerBadge, partnerNote, linkFor } from "./ui/status.js";
 import { watchInput, idlePermission, startIdle, onActiveChange } from "./ui/activity.js";
 import { createReminders } from "./ui/reminders.js";
 import { createEyedrops } from "./ui/eyedrops.js";
@@ -820,10 +820,13 @@ async function run(config) {
 
   // ---- channel events ----
   const on = (type, fn) => channel.addEventListener(type, (e) => { try { fn(e.detail || {}); } catch (err) { console.error(err); } });
+  // 桌宠 window: the pill shows the short form under 💬 / 🍊; a tap shows the whole sentence (again: short).
+  view.conn.addEventListener("click", () => { if (document.body.classList.contains("pet-mode")) view.conn.classList.toggle("open"); });
   on("connection", ({ state: s, reason, trouble }) => {
     const hosted = !!channel.isHosted;
     const line = connectionLine(s, reason, { trouble, hosted });
-    view.conn.textContent = s === "connected" ? "" : line.text;
+    setChildren(view.conn, connChildren(s === "connected" ? null : line, h));   // 桌宠 window: the short form (CSS)
+    if (s === "connected") view.conn.classList.remove("open");
     view.conn.title = line.text;
     view.conn.dataset.tone = line.tone;
     state.connected = s === "connected" || s === "polling";
@@ -971,7 +974,9 @@ async function run(config) {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) countTodos(); });
   Promise.resolve(channel.start()).catch((e) => {
     console.error(e);
-    view.conn.textContent = "未连接：" + (e?.message || "出错了");
+    const text = "未连接：" + (e?.message || "出错了");
+    setChildren(view.conn, connChildren({ text, short: "⚠️ 未连接" }, h));
+    view.conn.title = text;
     view.conn.dataset.tone = "bad";
   });
   const pendingAction = await notify.takePending();

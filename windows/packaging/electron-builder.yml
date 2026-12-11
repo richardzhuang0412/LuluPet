@@ -26,7 +26,7 @@ nsis:
   perMachine: false               # per-user, %LOCALAPPDATA%\Programs, never asks for admin
   allowElevation: false
   packElevateHelper: false
-  allowToChangeInstallationDirectory: false
+  allowToChangeInstallationDirectory: true   # 「选择安装位置」页（per-user：默认 %LOCALAPPDATA%\Programs\LuluPet；写不进去的文件夹 installer.nsh 会拦下）
   createStartMenuShortcut: true
   createDesktopShortcut: false    # offered as a checkbox on the finish page (installer.nsh)
   shortcutName: 噜噜桌宠

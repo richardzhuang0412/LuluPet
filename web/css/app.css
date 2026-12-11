@@ -111,6 +111,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .conn { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
 .conn:empty { display: none; }
 .conn[data-tone="bad"] { color: var(--bad); }
+.conn-short { display: none; }   /* the 桌宠 window's pill (below) */
 .update { background: var(--accent-soft); border-radius: 999px; padding: 1px 4px 1px 10px; font-size: 12px; white-space: nowrap; }
 body.first-run .titlebar .ta-line { visibility: hidden; }
 .title-menu { display: none; appearance: none; border: 0; background: transparent; border-radius: 6px; padding: 2px 6px; cursor: pointer; font-size: 13px; }
@@ -505,16 +506,28 @@ body.compact-window .sticker-search { top: -8px; }
 body.pet-mode {
   background-color: #e7e3de; padding-top: 0;
   -webkit-app-region: drag; app-region: drag;
+  --pet-tools-top: 6px; --pet-tool: 26px;   /* 💬 📌 🍊 (below); the status pill sits under them */
 }
-body.pet-mode .titlebar {   /* only a connection problem or 「有更新」 shows, as a small pill top-right */
-  position: fixed; top: 4px; right: 4px; left: auto; width: auto; height: auto; padding: 0; gap: 4px;
+/* Only a connection problem or 「有更新」 shows, as a small pill top-right, UNDER the 💬 / 🍊 row and never on it (v0.27.1:
+   the whole sentence used to sit on top of the buttons and 🍊 could not be clicked). It shows the short form
+   (「⚠️ 中转太挤」); the sentence is its tooltip and shows on a tap. web/tests/ui.petpill.test.mjs pins this. */
+body.pet-mode .titlebar {
+  position: fixed; top: calc(var(--pet-tools-top) + var(--pet-tool) + 4px); right: 4px; left: 4px; width: auto; height: auto;
+  padding: 0; gap: 4px; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start;
   background: transparent; border: 0; z-index: 7; pointer-events: none;
 }
 body.pet-mode .titlebar > * { display: none; }
 body.pet-mode .titlebar .conn:not(:empty), body.pet-mode .titlebar .update:not([hidden]) {
-  display: inline-block; pointer-events: auto; -webkit-app-region: no-drag; app-region: no-drag;
+  display: inline-block; pointer-events: auto; -webkit-app-region: no-drag; app-region: no-drag; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: rgba(255, 253, 250, 0.92); box-shadow: 0 1px 5px rgba(60, 30, 10, 0.18); border-radius: 999px; padding: 1px 8px; font-size: 11px;
 }
+body.pet-mode .titlebar .conn { cursor: pointer; }
+body.pet-mode .conn .conn-full { display: none; }
+body.pet-mode .conn .conn-short { display: inline; }
+body.pet-mode .titlebar .conn.open:not(:empty) { white-space: normal; border-radius: 10px; padding: 3px 8px; line-height: 1.4; }
+body.pet-mode .conn.open .conn-full { display: inline; }
+body.pet-mode .conn.open .conn-short { display: none; }
 body.pet-mode .main { display: block; height: 100%; }
 body.pet-mode .panel { display: none; }
 body.pet-mode .world-frame { height: 100%; background: transparent; }
@@ -526,9 +539,9 @@ body.pet-mode .world-strip, body.pet-mode .menu, body.pet-mode .sheet, body.pet-
   -webkit-app-region: no-drag; app-region: no-drag;
 }
 /* 💬 📌 🍊 only while the pointer is over the window */
-body.pet-mode .world-tools { top: 6px; right: 6px; gap: 4px; opacity: 0; transform: translateY(-3px); transition: opacity 0.18s ease, transform 0.18s ease; }
+body.pet-mode .world-tools { top: var(--pet-tools-top); right: 6px; gap: 4px; opacity: 0; transform: translateY(-3px); transition: opacity 0.18s ease, transform 0.18s ease; }
 body.pet-mode:hover .world-tools, body.pet-mode .world-tools:focus-within { opacity: 1; transform: none; }
-body.pet-mode .world-btn { width: 26px; height: 26px; font-size: 12.5px; background: rgba(255, 253, 250, 0.9); box-shadow: 0 1px 5px rgba(60, 30, 10, 0.2); }
+body.pet-mode .world-btn { width: var(--pet-tool); height: var(--pet-tool); font-size: 12.5px; background: rgba(255, 253, 250, 0.9); box-shadow: 0 1px 5px rgba(60, 30, 10, 0.2); }
 body.pet-mode .world-strip { height: 100%; flex-direction: column; background: transparent; border: 0; text-align: center; }
 body.pet-mode .world-strip > span { background: rgba(255, 253, 250, 0.92); border-radius: 12px; padding: 4px 10px; }
 body.pet-mode .menu { padding: 4px; }

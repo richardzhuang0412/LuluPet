@@ -2,22 +2,34 @@
 
 import { ago } from "./dom.js";
 import { dndActive, focusActive, focusMinutesLeft } from "./deps.js";
-import { linkLine, linkBadge } from "../core/link.js";
+import { linkLine, linkBadge, linkShort } from "../core/link.js";
 
 const MOODS = { angry: ["😤", "生气中"], busy: ["💼", "忙碌中"], resting: ["😴", "休息中"] };
 
 /**
  * The `connection` event → one line. `reason` may be a sentence, an HTTP status or a short code. v0.26: `trouble`
  * (the event's, with "offline") + `hosted` say why: 「网络断开」 only when this device has no network.
+ * v0.27.1: `short` = what the 桌宠 window's small pill shows (the full `text` is its tooltip and shows on a tap).
  */
 export function connectionLine(state, reason, { trouble = null, hosted = false } = {}) {
   switch (state) {
-    case "connecting": return { text: "连接中…", tone: "wait" };
-    case "connected": return { text: "已连接", tone: "ok" };
-    case "polling": return { text: "已连接（轮询模式）", tone: "ok" };
-    case "offline": return { text: trouble ? linkLine(trouble, hosted) : "未连接：网络断开，正在重试", tone: "bad" };
-    default: return { text: "未连接：" + reasonText(reason), tone: "bad" };
+    case "connecting": return { text: "连接中…", short: "连接中…", tone: "wait" };
+    case "connected": return { text: "已连接", short: "已连接", tone: "ok" };
+    case "polling": return { text: "已连接（轮询模式）", short: "轮询模式", tone: "ok" };
+    case "offline": return trouble
+      ? { text: linkLine(trouble, hosted), short: linkShort(trouble, hosted), tone: "bad" }
+      : { text: "未连接：网络断开，正在重试", short: linkShort("offline", hosted), tone: "bad" };
+    default: return { text: "未连接：" + reasonText(reason), short: "⚠️ 未连接", tone: "bad" };
   }
+}
+
+/**
+ * The title bar's connection status: the sentence, plus its short form for the 桌宠 window's pill (CSS picks one);
+ * null / empty = nothing to show (`.conn:empty` hides it). `make` = dom.js `h`.
+ */
+export function connChildren(line, make) {
+  if (!line) return [];
+  return [make("span.conn-full", line.text), make("span.conn-short", line.short ?? line.text)];
 }
 
 /**

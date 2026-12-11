@@ -209,6 +209,12 @@ function createSealedDb(config, { fetch, EventSource, WebSocket }) {
     retryIn: () => gateFor(config.databaseURL, fetch).blockedFor(),
     serverTrouble: () => gateFor(config.databaseURL, fetch).serverTrouble(),   // v0.25.1: the server's back-off (core/retry.js)
     netFailures: () => gateFor(config.databaseURL, fetch).netFailures,
+    /** v0.27.1: `fn(downSince)` when the room's socket is back (relay-socket.js onBack); returns the unsubscribe. */
+    onSocketBack(fn) {
+      let off = null, gone = false;
+      ready.then(({ fb }) => { if (!gone) off = fb.onSocketBack(fn); }, () => {});
+      return () => { gone = true; off?.(); };
+    },
     async get(path, opts = {}) {
       const { keys, fb } = await ready;
       return openAt(keys, path, await fb.get(path, opts), stats);

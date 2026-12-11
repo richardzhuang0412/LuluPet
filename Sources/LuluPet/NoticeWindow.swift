@@ -1,4 +1,5 @@
 import AppKit
+import LuluCore
 import SwiftUI
 
 /// Small soft notice shown beside the pet, e.g. "还没和TA连上哦" with a「去设置」button,
@@ -66,11 +67,9 @@ final class NoticeWindow: NSPanel {
         let size = frame.size
         let screen = NSScreen.screens.first { $0.frame.intersects(petFrame) } ?? NSScreen.main
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        var y = petFrame.maxY - size.height + 10
-        y = min(max(y, vf.minY + 4), vf.maxY - size.height - 4)
-        // Left of the pet if there is room, else right; flip if that would cover another pet.
-        let left = NSPoint(x: petFrame.minX - size.width + 6, y: y), right = NSPoint(x: petFrame.maxX - 6, y: y)
-        setFrameOrigin(PetNeighbors.bestOrigin([left, right], size: size, in: vf))
+        // Left of the pet if there is room, else right; flip if that would cover another pet. Never over the pet
+        // window itself (its resize handle stays clickable): NoticePlacement.
+        setFrameOrigin(PetNeighbors.bestOrigin(NoticePlacement.besideOrigins(pet: petFrame, size: size, visible: vf), size: size, in: vf))
     }
 
     private func installMonitors() {

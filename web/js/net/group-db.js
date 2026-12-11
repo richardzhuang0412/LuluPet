@@ -158,6 +158,12 @@ export function createGroupDb({ databaseURL, secret, hosted = false }, { fetch, 
     retryIn: () => gateFor(databaseURL, fetch).blockedFor(),
     serverTrouble: () => gateFor(databaseURL, fetch).serverTrouble(),   // v0.25.1: the server's back-off (core/retry.js)
     netFailures: () => gateFor(databaseURL, fetch).netFailures,
+    /** v0.27.1: `fn(downSince)` when the room's socket is back (relay-socket.js onBack); returns the unsubscribe. */
+    onSocketBack(fn) {
+      let off = null, gone = false;
+      ready.then(({ fb }) => { if (!gone) off = fb.onSocketBack(fn); }, () => {});
+      return () => { gone = true; off?.(); };
+    },
     async routingId() { return (await ready).g.routingId; },
     async get(path, opts = {}) {
       const { g, fb } = await ready;

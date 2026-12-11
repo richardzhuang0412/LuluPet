@@ -241,6 +241,12 @@ public final class PairChannel {
     private var beatBackoff = RetryBackoff(base: Presence.retryAfterFailure, cap: Presence.heartbeatInterval)
     /// Presence writes that went out (tests).
     public private(set) var presenceWrites = 0
+    /// v0.27.1: a presence write is on its way / when the last one that went through was started (reconnect announce).
+    private var presenceWriteInFlight = false
+    private var lastPresenceWriteOK: Date?
+    private var reconnectWatch: UUID?
+    /// Presence writes made because the room's socket came back (tests, logs).
+    public private(set) var reconnectAnnounces = 0
     // ContinuousClock (same as Task.sleep) keeps counting through system sleep, unlike systemUptime.
     private let clock = ContinuousClock()
     private lazy var clockStart = clock.now
@@ -273,9 +279,13 @@ public final class PairChannel {
         writes.keepAlive = keepAliveInterval
         writes.wrote(at: mono())   // carries everything pending
         if let t = changeWriteTask { t.cancel(); changeWriteTask = nil }
+        let started = Date()
+        presenceWriteInFlight = true
+        defer { presenceWriteInFlight = false }
         do {
             try await client.heartbeat(role, dnd: dnd, focus: focus, identity: identity, app: app, place: place, look: look)
             presenceWrites += 1
+            lastPresenceWriteOK = started
             beatBackoff.reset()
             return true
         } catch {
@@ -285,6 +295,18 @@ public final class PairChannel {
             writes.failed(at: mono(), retryIn: min(wait, keepAliveInterval))
             return false
         }
+    }
+
+    /// v0.27.1: the room's socket is back after `downSince` (a relay / Durable Object restart may have lost the presence
+    /// it held in memory) or the room switched to REST + SSE: write my presence at once instead of at the next keep-alive
+    /// (TA would see me offline for up to one). Coalesced: nothing when a write is on its way or one went through since
+    /// the socket went down; the write counts as the keep-alive (the next one is a whole interval later).
+    func socketCameBack(downSince: Date) {
+        guard !tasks.isEmpty, !signedOff, !stopped else { return }
+        if presenceWriteInFlight || (lastPresenceWriteOK.map { $0 >= downSince } ?? false) { return }
+        reconnectAnnounces += 1
+        NSLog("[lulu] relay socket back: presence written now")
+        requestWrite(urgent: true)
     }
 
     /// What goes into a heartbeat: my focus round only while it is still running.
@@ -305,6 +327,9 @@ public final class PairChannel {
         beatBackoff.reset()
         tasks = [Task { [weak self] in await self?.streamLoop() }]
         if isHosted { presenceStreamTask = Task { [weak self] in await self?.presenceStreamLoop() } }
+        reconnectWatch = client.room.sockets?.watchReconnects(of: client.room) { [weak self] since in
+            Task { @MainActor in self?.socketCameBack(downSince: since) }
+        }
         presenceTask = Task { [weak self] in await self?.presenceLoop() }
         flush()
     }
@@ -312,6 +337,8 @@ public final class PairChannel {
     /// Cancels all tasks; safe to call more than once.
     public func stop() {
         stopped = true
+        client.room.sockets?.stopWatching(reconnectWatch)
+        reconnectWatch = nil
         changeWriteTask?.cancel()
         changeWriteTask = nil
         tasks.forEach { $0.cancel() }

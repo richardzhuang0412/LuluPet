@@ -1231,6 +1231,9 @@ app.on("second-instance", () => {
 app.whenReady().then(async () => {
   hardenSession(session.defaultSession);
   ensureNotificationShortcut();
+  // 开机自启：设置里是开着的，就每次启动重新登记一次（卸载时保留了数据再重装、或换了安装位置后，
+  // 注册表里那条已经没了 / 指向旧路径，托盘却还显示打勾）。只在打包版、只在开着时做。
+  if (app.isPackaged && desktopPrefs.autoLaunch) applyAutoLaunch(true);
   try {
     await startStaticServer();
   } catch (err) {

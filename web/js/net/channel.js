@@ -103,6 +103,9 @@ export class Channel extends EventTarget {
     this.lastBeatAt = 0;
     this.lastSeatReadAt = 0;
     this.beaten = false;
+    this.beatInFlight = false;   // v0.27.1: a heartbeat PUT is on its way
+    this.lastBeatOkAt = -Infinity;   // … when the last one that went through was started
+    this.reconnectBeats = 0;     // heartbeats written because the room's socket came back (tests, diagnostics)
     // A failed keep-alive is retried after beatRetryMs, doubling (jittered) up to a keep-alive (= the Mac's beatBackoff).
     this.beatBackoff = new RetryBackoff({ baseMs: this.t.beatRetryMs, capMs: this.t.heartbeatMs });
     this.signedOff = false;
@@ -200,6 +203,8 @@ export class Channel extends EventTarget {
     this.ownsScheduler = !this.givenScheduler;
     this.active = true;
     this.setState("connecting");
+    // v0.27.1: the room's socket came back (relay / Durable Object restart, network) → presence at once.
+    this.offSocketBack = this.fb.onSocketBack?.((since) => this.socketBack(s, since)) ?? null;
 
     // Hosted (DESIGN §3.2): both seats' presence come from one stream; the GETs in the ticks are only the fallback.
     if (this.hosted) {
@@ -237,6 +242,8 @@ export class Channel extends EventTarget {
   stop() {
     this.session = null;
     this.active = false;
+    this.offSocketBack?.();
+    this.offSocketBack = null;
     this.feed?.stop();
     this.feed = null;
     this.presenceStream?.stop();
@@ -599,11 +606,15 @@ export class Channel extends EventTarget {
       this.keepAliveTimer = null;
       if (s === this.session && !this.yielding && !this.signedOff && this.clock() - this.lastBeatAt >= this.t.heartbeatMs - 1000) this.beat(s);
     }, this.t.heartbeatMs);
+    this.beatInFlight = true;
     try {
       await this.fb.put(`presence/${this.seat}`, heartbeatBody(this.myIdentity(), now, this.extras(now)),
         { timeoutMs: this.t.presenceTimeoutMs });
+      this.beatInFlight = false;
+      this.lastBeatOkAt = now;
       this.beatBackoff.reset();
     } catch {
+      this.beatInFlight = false;
       // v0.25.1: with a 55 s keep-alive a lost beat matters (TA's 75 s window): try again in beatRetryMs (at a seat
       // tick), not a whole keep-alive later — then ~20 s, ~40 s, … ≤ a keep-alive while it keeps failing, and not
       // before the server's hold is over (= the Mac's PresenceWritePolicy.failed + beatBackoff). VM test v0.26: a fixed
@@ -611,6 +622,23 @@ export class Channel extends EventTarget {
       const retryIn = Math.min(Math.max(this.beatBackoff.next(), afterHold(this.fb.retryIn?.() ?? 0)), this.t.heartbeatMs);
       if (this.lastBeatAt === now) this.lastBeatAt = now - this.t.heartbeatMs + retryIn;
     }
+  }
+
+  /**
+   * v0.27.1: the room's socket is back after `downSince` (it went down: a relay / Durable Object restart may have lost
+   * the presence it held in memory), or the room switched to REST + SSE: heartbeat now instead of at the next
+   * keep-alive (TA would see me offline for up to one). Coalesced: nothing while a heartbeat is on its way or when one
+   * went through since the socket went down; a pending change beat rides on this one; it counts as the keep-alive.
+   * Only once my seat was read (the first beat waits for the seat rule) and while this tab owns my seat.
+   */
+  socketBack(s, downSince) {
+    if (s !== this.session || !this.active || this.yielding || this.signedOff || !this.lastSeatReadAt) return;
+    if (this.beatInFlight || this.lastBeatOkAt >= downSince) return;
+    this.cancel(this.lookTimer);
+    this.lookTimer = null;
+    this.lookAt = Infinity;
+    this.reconnectBeats++;
+    this.beat(s);
   }
 
   myIdentity() { return { ...this.identity, outfit: this.outfit, device: this.deviceId }; }

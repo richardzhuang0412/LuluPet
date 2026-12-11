@@ -34,6 +34,16 @@ export function linkLine(trouble, hosted) {
   return hosted ? LINK_TEXT.unreachableHosted : LINK_TEXT.unreachableOwn;
 }
 
+/**
+ * v0.27.1: the short form for the 桌宠 window's small pill (the whole sentence is its tooltip and shows on a tap):
+ * the sentence was wider than the smallest pet window and covered 💬 / 🍊 (Windows VM test v0.27).
+ */
+export function linkShort(trouble, hosted) {
+  if (trouble === "offline") return "⚠️ 网络断开";
+  if (trouble === "busy" && hosted) return "⚠️ 中转太挤";
+  return hosted ? "⚠️ 连不上中转" : "⚠️ 连不上数据库";
+}
+
 /** TA's badge while we can't reach the server (instead of a stale 🟢 在线). */
 export function linkBadge(trouble, hosted) {
   if (trouble === "offline") return { dot: "⚠️", text: "网络断开" };

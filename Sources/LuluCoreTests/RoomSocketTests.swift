@@ -148,10 +148,19 @@ private final class NodeRelay {
         url = String(r.dropFirst("ready ".count))
     }
 
+    /// The relay writes its counters file shortly after each request; on a busy machine that can take a while,
+    /// so poll (up to ~8 s) until a parsable, non-empty file is there.
     func counters() async -> [String: Int] {
-        try? await Task.sleep(nanoseconds: 150_000_000)
-        guard let d = try? Data(contentsOf: countersFile) else { return [:] }
-        return ((try? JSONSerialization.jsonObject(with: d)) as? [String: Int]) ?? [:]
+        var last: [String: Int] = [:]
+        for _ in 0..<40 {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if let d = try? Data(contentsOf: countersFile),
+               let c = (try? JSONSerialization.jsonObject(with: d)) as? [String: Int], !c.isEmpty {
+                if c == last { return c }   // stable across two reads
+                last = c
+            }
+        }
+        return last
     }
 
     func stop() {
@@ -228,6 +237,8 @@ private func runRoomSocketIntegration() async {
                   "socket: everything over the two sockets, no HTTP request (\(c))")
             // A room the relay refuses: the socket is closed with 4404 → the request gets 404, as over REST.
             let bad = SealedRoom(databaseURL: relay.url, section: SealedRoom.pairs, id: "NOT-A-ROUTING-ID", sealer: nil, sockets: poolA)
+            // The relay closes right after accepting the upgrade, so the request's frame can fail to go out before the
+            // close code arrives: the client must still answer with the relay's status (no retry here, on purpose).
             let r = try? await bad.send("GET", "presence/lulu")
             check(r?.status == 404, "socket: a refused socket (4404) answers 404 (\(String(describing: r?.status)))")
         } else {
@@ -237,6 +248,46 @@ private func runRoomSocketIntegration() async {
         }
         await poolA.reset()
         await poolB.reset()
+    }
+
+    // v0.27.1: the socket goes down and comes back → the pair channel writes its presence at once (not at the next
+    // keep-alive), exactly once; in steady state nothing extra.
+    if let relay = NodeRelay(ws: true) {
+        defer { relay.stop() }
+        let code = "R1-RECNNE-CTQRST-UVWXYZ-234568"
+        let keys = PairKeys(code: code)!
+        let pool = RoomSocketPool(session: URLSession(configuration: .ephemeral))
+        let other = RoomSocketPool(session: URLSession(configuration: .ephemeral))
+        let client = FirebaseClient(databaseURL: relay.url, pairCode: keys.routingId, session: .shared, sealer: Sealer(keys: keys), sockets: pool)
+        let wiper = FirebaseClient(databaseURL: relay.url, pairCode: keys.routingId, session: .shared, sealer: Sealer(keys: keys), sockets: other)
+        let store = ConfigStore(profile: "test-reconnect-\(UUID().uuidString)")
+        let ch = await MainActor.run { () -> PairChannel in
+            let c = PairChannel(config: AppConfig(role: .lulu, pairCode: code, databaseURL: relay.url, server: .hosted), store: store, client: client)
+            c.heartbeatInterval = 600   // no keep-alive during the test: every write here is the start or the announce
+            c.setIdentity(character: .lulu, mode: .couple, device: "mac-reconnect")
+            c.start()
+            return c
+        }
+        func writes() async -> (Int, Int) { await MainActor.run { (ch.presenceWrites, ch.reconnectAnnounces) } }
+        var deadline = Date().addingTimeInterval(8)
+        while await writes().0 < 1, Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let start = await writes()
+        check(start == (1, 0), "reconnect: one presence write at start, no announce while the socket stays up (\(start))")
+        // Deleting the room over another socket closes every socket of the room (relay/core/socket.js); the channel's
+        // streams reconnect, the socket opens again → presence at once (it also recreates the node the delete removed).
+        try? await wiper.deletePair()
+        deadline = Date().addingTimeInterval(15)
+        while await writes().0 < 2, Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        let after = await writes()
+        check(after == (2, 1), "reconnect: exactly one presence write right after the socket came back (\(after))")
+        let seen = try? await wiper.presence(.lulu)
+        check((seen?.lastSeen ?? 0) > 0, "reconnect: my presence is on the relay again (\(String(describing: seen?.lastSeen)))")
+        await MainActor.run { ch.stop() }
+        await pool.reset()
+        await other.reset()
+        store.wipe()
     }
 
     // Groups: a hosted GroupClient on the shared session gets the shared pool → claims over the socket.

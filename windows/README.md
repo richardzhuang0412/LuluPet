@@ -33,11 +33,18 @@
 
 （只有第一次安装时会问；浏览器下载时如果提示「不常下载」，选「保留」。）
 
-安装向导：「下一步」→ 装好后可以勾选「现在运行噜噜桌宠」和「在桌面上放一个快捷方式」→「完成」。之后从「开始」菜单（或桌面快捷方式）打开「噜噜桌宠」。
+安装向导：「下一步」→ **选择安装位置** →「安装」→ 装好后可以勾选「现在运行噜噜桌宠」和「在桌面上放一个快捷方式」→「完成」。之后从「开始」菜单（或桌面快捷方式）打开「噜噜桌宠」。
 
-**更新**：有新版本时，托盘 🍊 菜单里会出现「⬆️ 有新版本 vX.Y.Z · 去下载」，并弹一次系统通知；点它打开下载页，下载新的安装包直接双击安装即可（覆盖旧版本，配对、聊天记录和设置都保留）。不会自动下载或安装。
+**安装位置**：默认是 `%LOCALAPPDATA%\Programs\LuluPet`（只属于你这个用户，不用管理员权限）。想装到别处（比如 D 盘）在「选择安装位置」页点「浏览」选一个文件夹，路径里有中文、空格都可以：
 
-**卸载**：「设置 → 应用 → 已安装的应用」里找到「噜噜桌宠」→ 卸载（或「开始」菜单里右键它 → 卸载）。卸载会删掉程序、「开始」菜单和桌面快捷方式、开机启动项，并问你要不要连聊天记录、配对信息和设置一起删除（在 `%APPDATA%\LuluPet-Windows`）；选「否」会保留，以后重新安装还能接着用。
+- 选的文件夹名字里没有 `LuluPet` 时，会在里面再建一个 `LuluPet` 文件夹（比如选 `D:\Apps\噜噜桌宠` → 装在 `D:\Apps\噜噜桌宠\LuluPet`），卸载时只删它，不会动那个文件夹里你自己的东西。
+- 因为不要管理员权限，`C:\Program Files` 这类需要管理员权限的文件夹（还有光驱、只读的位置）装不进去：点「安装」后会弹窗说明，再回到选位置那一页，换一个就行。
+- 聊天记录、配对信息和设置不在安装文件夹里（在 `%APPDATA%\LuluPet-Windows`），换位置不影响。「开始」菜单、桌面快捷方式和开机启动都指向你选的位置。
+- 没有「为所有用户安装」：那要管理员权限（UAC），而且每个 Windows 用户的数据本来就是分开的；一台电脑几个人用，各自装一次即可。
+
+**更新**：有新版本时，托盘 🍊 菜单里会出现「⬆️ 有新版本 vX.Y.Z · 去下载」，并弹一次系统通知；点它打开下载页，下载新的安装包直接双击安装即可（覆盖旧版本，配对、聊天记录和设置都保留）；「选择安装位置」页会自动填上你上次装的位置，直接点「安装」。这时换一个位置也行：旧位置的程序会被删掉，开机启动和快捷方式跟着改到新位置。不会自动下载或安装。
+
+**卸载**：「设置 → 应用 → 已安装的应用」里找到「噜噜桌宠」→ 卸载（或「开始」菜单里右键它 → 卸载）。卸载会删掉程序（装在自己选的位置时，那个文件夹空了也一起删）、「开始」菜单和桌面快捷方式、开机启动项，并问你要不要连聊天记录、配对信息和设置一起删除（在 `%APPDATA%\LuluPet-Windows`）；选「否」会保留，以后重新安装还能接着用。
 
 ## 从源码运行（开发者）
 
@@ -193,5 +200,10 @@ scripts/windows_installers.sh build    # → dist/windows/LuluPet-Windows-Setup-
 - 打进去的东西：`app.asar` 里是 `main.js`、`preload.js`、`update-check.js`、`overrides.json`、`renderer/`（没有 npm 运行时依赖）；`resources/` 里是 `web/`（去掉 `tests/`、`js/ui/dev/`，和 `scripts/deploy_web.sh` 一样，`version.json` 写成 VERSION）、`Resources/Sounds/`、`VERSION`。`main.js` 在安装版里从 `process.resourcesPath` 找它们，源码运行时从仓库根目录找。
 - `appId` 是 `LuluPet.Windows`，和 `main.js` 的 AppUserModelID 一样；安装程序建的「开始」菜单快捷方式带这个 id，所以系统通知照常能弹，`main.js` 启动时看到快捷方式已经对了就不会再改它。
 - 安装程序的定制（只装给当前用户、欢迎页、完成页的桌面快捷方式选项、卸载时删开机启动项、问要不要删数据）在 `windows/packaging/installer.nsh`（必须是带 BOM 的 UTF-8）。
+- 选择安装位置（`allowToChangeInstallationDirectory: true`）：electron-builder 自己的目录页，覆盖安装时从 `HKCU\Software\<guid>\InstallLocation` 预填；选的路径里没有 `LuluPet` 就在后面加 `\LuluPet`（它的 `instFilesPre`）。`installer.nsh` 加了：
+  - 目录页后面一个空白的检查页（`customPageAfterChangeDir` → `luluCheckInstDir`）：试着建文件夹、写一个临时文件再删掉，写不了就弹窗并退回目录页。不能用目录页自己的 LEAVE 回调——中间 electron-builder 的「安装模式」页会先把 `MUI_PAGE_CUSTOMFUNCTION_LEAVE` 用掉；不查的话，写不进去的文件夹（`C:\Program Files`）要到解压时反复失败，最后弹一个看不懂的「噜噜桌宠 无法关闭」。多了这一页以后 NSIS 把目录页的按钮写成「下一步」，`.onVerifyInstDir` 把它改回「安装」。
+  - `customInstall` → `luluFixMovedInstall`：覆盖安装换了位置时，旧版本带 `--updated` 卸载（不删开机启动项和桌面快捷方式），这里把还指着已经不存在的 exe 的 `HKCU\…\Run\LuluPet.Windows*` 和桌面快捷方式改到新位置。
+  - `un.onUninstSuccess`：卸载完（不是覆盖安装）把 `$INSTDIR` 的上一层（用户选的那个文件夹）在空的时候删掉，默认位置的 `Programs` 不碰。
+  - `web/tests/windows-installer.test.mjs` 固定这些选择；虚拟机实测见 `design/v0271-win-installdir/`。
 - 打包完会检查解开的安装版里没有 Firebase 数据库地址、用户目录路径、邮箱；`scripts/release.sh` 发版时再用真实的数据库地址 / 配对码查一遍，然后把两个安装包附到 GitHub Release（只在 `dist/windows/manifest.txt` 的版本等于这次的 VERSION、而且是从已提交的代码打的时候）。
 - 没有代码签名：签名证书（OV 每年约 200–400 美元，或 Azure Trusted Signing 每月约 10 美元但要求公司 / 一定年限的个人身份验证）有了以后，在 `electron-builder.yml` 的 `win` 下配置，SmartScreen 警告会随下载量减少直到消失；那时也可以考虑自动更新（electron-updater）。

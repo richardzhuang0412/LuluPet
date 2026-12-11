@@ -149,6 +149,12 @@ public final class GroupChannel {
     private var presenceLoaded = false
     private var writeChain: Task<Void, Never>?
     private var lastBeatAt: Date?
+    /// v0.27.1: a heartbeat is on its way / when the last one that went through was started (reconnect announce).
+    private var beatInFlight = false
+    private var lastBeatOK: Date?
+    private var reconnectWatch: UUID?
+    /// Heartbeats made because the room's socket came back (tests, logs).
+    public private(set) var reconnectAnnounces = 0
     private var beatPending = false
     /// v0.25.1: `activeAt` carried by the last successful write; a failed write's retry time (backoff + relay hold).
     private var publishedActiveAt: Int64 = .min
@@ -198,10 +204,15 @@ public final class GroupChannel {
             Task { [weak self] in await self?.presenceLoop() },
             Task { [weak self] in await self?.heartbeatLoop() },
         ]
+        reconnectWatch = client.room.sockets?.watchReconnects(of: client.room) { [weak self] since in
+            Task { @MainActor in self?.socketCameBack(downSince: since) }
+        }
     }
 
     public func stop() {
         stopped = true
+        client.room.sockets?.stopWatching(reconnectWatch)
+        reconnectWatch = nil
         tasks.forEach { $0.cancel() }
         tasks = []
         membersRefresh?.cancel()
@@ -491,9 +502,13 @@ public final class GroupChannel {
         guard takeOver || (presenceLoaded && isActiveDevice) else { beatPending = false; return }
         beatPending = false
         lastBeatAt = Date()
+        let started = Date()
+        beatInFlight = true
+        defer { beatInFlight = false }
         let inner = innerPresence()
         do {
             try await client.heartbeat(slot: mySlot, lastSeen: nowMs(), device: device, inner: inner)
+            lastBeatOK = started
             beatThisSession = true
             presenceWrites += 1
             publishedActiveAt = (inner["activeAt"] as? Int64) ?? publishedActiveAt
@@ -509,6 +524,17 @@ public final class GroupChannel {
             if case FirebaseError.http(let c) = error, c == 401 || c == 403 { scheduleMembersRefresh() }
             noteError(error)
         }
+    }
+
+    /// v0.27.1: the room's socket is back after `downSince` (or the room switched to REST + SSE): heartbeat at once, as
+    /// the holder of my slot, unless one is on its way or went through since the socket went down (= PairChannel).
+    func socketCameBack(downSince: Date) {
+        guard !stopped, !isHalted, presenceLoaded, isActiveDevice else { return }
+        if beatInFlight || (lastBeatOK.map { $0 >= downSince } ?? false) { return }
+        reconnectAnnounces += 1
+        NSLog("[lulu] group relay socket back: heartbeat now")
+        beatPending = true
+        enqueue { [weak self] in await self?.beat(force: false) }
     }
 
     /// Publishes a presence change at once (outfit, 勿扰, 专注, roomOpen).

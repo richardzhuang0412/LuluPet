@@ -85,10 +85,12 @@ export function misconfigurationReason(err) {
 export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventSource: ESImpl, WebSocket: WSImpl, socket = false, root = "pairs", gate } = {}) {
   let doFetch = fetchImpl ?? globalThis.fetch?.bind(globalThis);
   let ES = ESImpl ?? globalThis.EventSource;
+  let room = null;   // the room's socket (relay-socket.js RoomSocket), when there is one
   if (socket) {
     const t = socketTransport({ databaseURL, root, id: pairCode, WebSocket: WSImpl ?? (fetchImpl ? null : globalThis.WebSocket), fetch: doFetch, EventSource: ES });
     doFetch = t.fetch;
     ES = t.EventSource;
+    room = t.socket ?? null;
   }
   const url = (path, query) => buildURL(databaseURL, pairCode, path, query, root);
   // v0.25.1: one back-off gate per server, shared by every loop of this page (core/retry.js).
@@ -151,6 +153,8 @@ export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventS
     serverTrouble: () => g.serverTrouble(),
     /** v0.26: network errors to this server in a row (core/link.js). */
     netFailures: () => g.netFailures,
+    /** v0.27.1: `fn(downSince)` when the room's socket is back after it went down (relay-socket.js onBack). */
+    onSocketBack: (fn) => room?.onBack(fn) ?? (() => {}),
     openEventSource(path, query) {
       if (g.blockedFor() > 0) throw throttled();
       if (typeof ES !== "function") throw new FirebaseError("network");

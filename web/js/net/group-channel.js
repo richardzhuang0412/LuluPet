@@ -154,6 +154,8 @@ export class GroupChannel extends EventTarget {
     this.ownsScheduler = !this.givenScheduler;
     this.active = true;
     this.setState("connecting");
+    // v0.27.1: the room's socket came back (relay / Durable Object restart, network) → heartbeat at once.
+    this.offSocketBack = this.db.onSocketBack?.((since) => this.socketBack(s, since)) ?? null;
     if (this.log) {
       try { this.cursorTs = Math.max(this.cursorTs, await this.log.maxTs()); } catch { /* fresh log */ }
     }
@@ -232,6 +234,8 @@ export class GroupChannel extends EventTarget {
 
   stop() {
     this.session = null;
+    this.offSocketBack?.();
+    this.offSocketBack = null;
     this.halt();
     this.cursorTimer = null;
     this.lookTimer = null;
@@ -420,11 +424,15 @@ export class GroupChannel extends EventTarget {
     this.checkYield();
     if (!(this.writing || (takeOver && this.canWrite))) return false;
     this.lastBeatAt = this.clock();
+    const started = this.lastBeatAt;
     const body = this.presenceBody();
     const write = this.db.patch(`presence/${this.slot}`, body, { keepalive, timeoutMs: 10_000 });
     if (!this.beaten) this.firstBeat = write.then(() => { this.beaten = true; }, () => {});
+    this.beatsInFlight = (this.beatsInFlight ?? 0) + 1;
     try {
       await write;
+      this.beatsInFlight--;
+      this.lastBeatOkAt = started;
       // Our own write is what the stream will echo: count it now, so the seat rule sees this device as the holder.
       this.presence[this.slot] = { ...(this.presence[this.slot] ?? {}), ...body };
       this.checkYield();
@@ -434,11 +442,27 @@ export class GroupChannel extends EventTarget {
     } catch (e) {
       // v0.25.1: retry in 10 s, doubling, at most a keep-alive later; a hold of the server makes it fail locally
       this.beatFailures = (this.beatFailures ?? 0) + 1;
+      this.beatsInFlight--;
       this.retryAt = this.clock() + Math.min(this.t.beatRetryMs * 2 ** Math.min(this.beatFailures - 1, 20), this.t.heartbeatMs);
       const reason = groupErrorReason(e, this.config.server);
       if (e instanceof FirebaseError && reason && e.status !== 429) this.refreshMeta().then(() => this.refreshMembers()).catch(() => {});
       return false;
     }
+  }
+
+  /**
+   * v0.27.1: the room's socket is back after `downSince` (or the room switched to REST + SSE): heartbeat now, as the
+   * holder of my slot, unless one is on its way or went through since the socket went down (= the pair channel).
+   */
+  socketBack(s, downSince) {
+    if (s !== this.session || !this.presenceLoaded || this.halted()) return;
+    if (this.beatsInFlight > 0 || (this.lastBeatOkAt ?? -Infinity) >= downSince) return;
+    this.checkYield();
+    if (!this.writing) return;
+    this.cancel(this.lookTimer);
+    this.lookTimer = null;
+    this.reconnectBeats = (this.reconnectBeats ?? 0) + 1;
+    this.beat();
   }
 
   /** Look / status change (pose, dnd, focus, roomOpen): heartbeat at once (at most every lookMinMs). */

@@ -496,7 +496,9 @@ WebSocket），而**每一次写**（55 秒一次的 presence 保活、消息、
   socket 断开时（存它最后的值）。所有读（REST GET、SSE 快照、socket 的 `get` / `sub`）都把内存里的值合进去，所以**老客户端看到的
   presence 和以前一样新**。老客户端（REST）写同一个节点：它的值直接进 SQLite，内存里的旧值作废。
   - 唯一的变旧：Durable Object 被重启（部署、迁移）而 socket 没来得及正常关时，SQLite 里的 presence 最多旧 10 分钟；这时客户端都会重连并
-    马上写一次心跳，只是「上次在线」在这几秒里可能早一些。
+    马上写一次心跳，只是「上次在线」在这几秒里可能早一些。（v0.27.1 起才真是这样：v0.27.0 的 Mac / 网页 / Windows 重连后只按原来的
+    55 秒节奏写，对方最多看到这台设备「离线」一个心跳那么久——Windows 虚拟机实测见过 33 秒。现在见下面「断了」。Node 中转正常停下时
+    先把 socket 里的 presence 存进库，见 0866e507。）
   - socket 的状态超过约 12 KB（一条 socket 替好几个座位写）时，这次写直接进 SQLite（不会超出 16 KB 的附件上限）。
 - **限速 / 防滥用**：每条 socket 自己的帧令牌桶（配对 240 / 分钟、突发 120；群 720 / 分钟、突发 240），超了回 429 + `retryAfter`，
   连续 60 个都被拒就关掉（1008）；帧 > 约 68 KB 关掉（1009）；每条 socket 最多 4 个订阅；**每个订阅算一条流**，和 SSE 一起受
@@ -512,6 +514,14 @@ WebSocket），而**每一次写**（55 秒一次的 presence 保活、消息、
     配对的 55 秒心跳自己就有回答，平时不用 ping。
   - 断了：等着回答的请求按「连接断了」失败（和 REST 一样由各循环重试），订阅报错、各自按原来的退避重连；socket 重开有自己的退避
     （1 秒起翻倍到 60 秒，带抖动），这段时间里请求走 REST。socket 3 秒还没打开，这个请求就先走 REST。
+  - **重连后马上报到（v0.27.1）**：socket 断过（不是自己因为空闲关的）又打开时，或者 socket 开过的房间改成 SSE + REST 时，配对马上写一次
+    `presence/<座位>`、群马上写一次 `presence/<位>` 心跳，不等下一次保活。和别的写合并：已经有一次心跳在路上、或者断开以后已经有一次写
+    成功了，就不再写；等着的「样子变了」那次并进这次；这次就算一次保活（下一次照常 55 秒后）。只在自己占着座位 / 位时写（网页让给自己的
+    Mac 时不写；群里只有正在用的那台写），第一次读座位之前也不写。平时 socket 不断就一次都不多写。Mac：`RoomSocketPool.watchReconnects`
+    → `PairChannel` / `GroupChannel.socketCameBack`；网页 / Windows：`RoomSocket.onBack` → `channel.js` / `group-channel.js` 的
+    `socketBack`。测试：`web/tests/net.socket.test.mjs`「reconnect: …」（配对、群各一条：断一次 → 正好多一次写），`LuluCoreTests` 的
+    「reconnect: …」（真 Node 中转：删房间把 socket 都关掉 → 重连后正好一次）。中转被拒（太挤，4429）的那段时间 socket 也算断了：等中转
+    放行、socket 重新打开时同样马上报到（v0.27.0 在虚拟机里是 34 秒后才有心跳）。
   - **自动退回 SSE + REST**：中转回 404 / 426 / 403（老中转没有 `/ws`），或者 socket 连着两次打不开而 `GET /_relay/health`（Worker
     自己答，不进 Durable Object）是好的（公司代理拦了 WebSocket），这次运行（Mac 这个进程 / 网页这个页面）就一直用 SSE + REST，不再试。
     关页面时的「下线」请求照旧是 REST keepalive。

@@ -162,6 +162,22 @@ test("refusals are statuses: a full room answers 429 + Retry-After (the gate hol
   assert.equal(t.socket, undefined);
 });
 
+test("a socket the relay refuses right after accepting it: a request that finds it already closed gets the refusal's status", async () => {
+  const r = await relay();
+  // Accepts the upgrade, then closes with 4404 on the next turn (what the relay does for a room it refuses).
+  class Refusing {
+    constructor() { this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen?.({}); setTimeout(() => { this.readyState = 3; this.onclose?.({ code: 4404, reason: "" }); }, 0); }, 0); }
+    close() {} send() {}
+  }
+  const t = socketTransport({ databaseURL: r.url, root: "pairs", id: "e".repeat(32), WebSocket: Refusing, fetch: globalThis.fetch,
+    EventSource: null, timing: { restAfterMs: 2000, openTimeoutMs: 5000 } });
+  await t.socket.ensureOpen();
+  await sleep(50);   // the close has been handled: the frame cannot go out any more
+  const ack = await t.socket.call(1, "{}");
+  assert.equal(ack.status, 404);
+  t.socket.close();
+});
+
 test("a socket that never finishes opening (a proxy holding the upgrade) does not hold requests up: REST after restAfterMs", async () => {
   const r = await relay();
   class Hanging { constructor() { this.readyState = 0; } close() { this.onclose?.({ code: 1006, reason: "" }); } send() {} }
@@ -210,4 +226,64 @@ test("groups over sockets: claims (if-match → 200 / 412), a socket member and 
   await waitFor(() => got.g2.some((e) => e.t === "room" && e.slot === "m1" && e.pos.x === 0.4), { what: "room position over the socket" });
   assert.equal(r.counters.upgrades, 1, "only the socket member opened a socket");
   assert.ok(r.counters.frames > 0);
+});
+
+// v0.27.1 (Windows VM test v0.27): after a relay / Durable Object restart the socket comes back, and the web client
+// must write its presence at once — not at its next 55 s keep-alive (TA saw it offline for up to one). One write.
+function spySockets() {
+  const sockets = [];
+  class Spy extends globalThis.WebSocket {
+    constructor(...a) { super(...a); this.sent = []; sockets.push(this); }
+    send(text) { try { this.sent.push(JSON.parse(text)); } catch { /* not JSON */ } return super.send(text); }
+  }
+  return { sockets, Spy, frames: (op, path) => sockets.flatMap((w) => w.sent).filter((f) => f.op === op && f.path === path).length };
+}
+
+test("reconnect: the socket comes back → one presence write at once; none extra while it stays up", async () => {
+  const r = await relay();
+  const code = generateHostedCode();
+  const { sockets, Spy, frames } = spySockets();
+  const puts = () => frames("put", "presence/lulu");
+  const v = validateConfig({ server: "hosted", pairCode: code, seat: "lulu" }, { relayURL: () => r.url });
+  const ch = createChannel({
+    config: v.config, store: createMemoryStore(), deviceId: "web-reconnect", fetch: faultyFetch(), EventSource: makeEventSource(),
+    WebSocket: Spy, timing: { ...TIMING, heartbeatMs: 60_000 }, lock: false, lifecycle: false, isHidden: () => false,
+  });
+  open.push(ch);
+  const log = record(ch);
+  await ch.start();
+  await connected(log);
+  await waitFor(() => puts() === 1, { what: "the first heartbeat" });
+  await sleep(600);
+  assert.equal(puts(), 1, "steady state: no extra write");
+  assert.equal(ch.reconnectBeats, 0);
+
+  // The socket drops (as when the Durable Object restarts): the streams reconnect, the socket opens again.
+  sockets[0].close();
+  await waitFor(() => sockets.length >= 2 && sockets.at(-1).readyState === 1, { what: "socket reopened", timeout: 8000 });
+  await waitFor(() => puts() === 2, { what: "presence written right after the reconnect", timeout: 3000 });
+  await sleep(800);
+  assert.equal(puts(), 2, "exactly one write for the reconnect (coalesced)");
+  assert.equal(ch.reconnectBeats, 1);
+  assert.ok(sockets.at(-1).sent.some((f) => f.op === "put" && f.path === "presence/lulu"), "…over the new socket");
+});
+
+test("reconnect: a group member heartbeats at once when its room's socket comes back", async () => {
+  const r = await relay();
+  const { sockets, Spy, frames } = spySockets();
+  const deps = { fetch: faultyFetch(), EventSource: makeEventSource(), WebSocket: Spy };
+  const cfg = await joinGroup({ server: "hosted", databaseURL: r.url, secret: null, profile: { nick: "甲", character: "lulu", color: 0 }, name: "重连" }, deps);
+  const g = new GroupChannel({ config: cfg, deviceId: "web-g-re", store: createMemoryStore(), ...deps, timing: { ...TIMING, heartbeatMs: 60_000 },
+    lock: false, lifecycle: false, isHidden: () => false });
+  open.push(g);
+  const beats = () => frames("patch", `presence/${cfg.slot}`);
+  await g.start();
+  await waitFor(() => beats() >= 1, { what: "first heartbeat", timeout: 8000 });
+  await sleep(600);
+  const before = beats();
+  for (const w of sockets.filter((x) => x.readyState === 1)) w.close();
+  await waitFor(() => beats() > before, { what: "heartbeat right after the reconnect", timeout: 8000 });
+  await sleep(800);
+  assert.equal(beats(), before + 1, "exactly one");
+  assert.equal(g.reconnectBeats, 1);
 });

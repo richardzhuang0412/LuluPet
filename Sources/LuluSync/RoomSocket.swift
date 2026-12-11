@@ -28,6 +28,8 @@ public final class RoomSocketPool: @unchecked Sendable {
     private var sockets: [String: RoomSocket] = [:]
     private var noSockets: Set<String> = []
     private var failedWhileUp: [String: Int] = [:]
+    /// v0.27.1: who wants to know that a room's socket is back (socket URL → token → callback).
+    private var watchers: [String: [UUID: @Sendable (Date) -> Void]] = [:]
 
     public init(session: URLSession) { self.session = session }
 
@@ -54,6 +56,29 @@ public final class RoomSocketPool: @unchecked Sendable {
         lock.lock(); failedWhileUp[server] = 0; lock.unlock()
     }
 
+    /// v0.27.1: `back(downSince)` runs when `room`'s socket opens again after it went down (a relay / Durable Object
+    /// restart, a network drop, a refusal that ended) and when the room switches to REST + SSE after its socket had
+    /// been up: the channels write their presence right away (what the socket held in the relay's memory may be lost).
+    /// Not for the first open. Returns the token for `stopWatching`; nil when the room has no socket address.
+    public func watchReconnects(of room: SealedRoom, _ back: @escaping @Sendable (_ downSince: Date) -> Void) -> UUID? {
+        guard let ws = RelaySocketFrames.socketURL(databaseURL: room.databaseURL, section: room.section, id: room.id) else { return nil }
+        let token = UUID()
+        lock.lock(); watchers[ws.absoluteString, default: [:]][token] = back; lock.unlock()
+        return token
+    }
+
+    public func stopWatching(_ token: UUID?) {
+        guard let token else { return }
+        lock.lock()
+        for key in Array(watchers.keys) { watchers[key]?[token] = nil }
+        lock.unlock()
+    }
+
+    func reconnected(url: URL, downSince: Date) {
+        lock.lock(); let all = Array((watchers[url.absoluteString] ?? [:]).values); lock.unlock()
+        for back in all { back(downSince) }
+    }
+
     @discardableResult
     func failedOpen(server: String, status: Int?, probeUp: Bool?) -> RelaySocketFrames.OpenVerdict {
         lock.lock(); defer { lock.unlock() }
@@ -62,6 +87,8 @@ public final class RoomSocketPool: @unchecked Sendable {
         if verdict == .noSockets || verdict == .blocked {
             noSockets.insert(server)
             NSLog("[lulu] relay socket: %@ → REST + SSE for this run", verdict == .noSockets ? "the relay has no sockets" : "sockets are blocked on the way")
+            // v0.27.1: every room of this server whose socket had been up writes its presence over REST at once.
+            for s in sockets.values where s.server == server { Task { await s.fellBack() } }
         }
         return verdict
     }
@@ -141,12 +168,14 @@ actor RoomSocket {
     private let room: SealedRoom
     private let url: URL
     private let restRoot: URL
-    private let server: String
+    nonisolated let server: String
 
     private var task: URLSessionWebSocketTask?
     private var delegate: RoomSocketDelegate?
     private var opening: Task<Bool, Never>?
     private var openedAt: Date?
+    /// v0.27.1: when the socket went down unexpectedly (nil = up, never opened, or closed on purpose).
+    private var downSince: Date?
     private var generation = 0
     private var notBefore = Date.distantPast
     private var backoff = RetryBackoff(base: 1, cap: 60)
@@ -284,6 +313,10 @@ actor RoomSocket {
             pool.opened(server: server)
             receive(t, generation)
             watch(generation)
+            if let was = downSince {
+                downSince = nil
+                pool.reconnected(url: url, downSince: was)
+            }
             return true
         }
         t.cancel()
@@ -318,8 +351,11 @@ actor RoomSocket {
         return try await withCheckedThrowingContinuation { (c: CheckedContinuation<RelaySocketFrames.ServerFrame, Error>) in
             pending[id] = c
             task.send(.string(String(decoding: frame, as: UTF8.self))) { error in
-                guard error != nil else { return }
-                Task { await self.fail(id, URLError(.networkConnectionLost)) }
+                guard let error else { return }
+                // The frame did not go out: the socket is closed or closing. A relay that refuses a room accepts the
+                // upgrade and closes at once, so this can beat the close code — the request must wait for it (the
+                // refusal answers it, as REST would have) instead of failing here.
+                Task { await self.closed(task, gen, error: error) }
             }
             Task {
                 try? await Task.sleep(nanoseconds: UInt64(max(0.5, timeout) * 1e9))
@@ -347,8 +383,7 @@ actor RoomSocket {
                     guard let self else { return }
                     await self.heard(msg, gen)
                 } catch {
-                    try? await Task.sleep(nanoseconds: 100_000_000)   // let the close code arrive
-                    await self?.died(gen, error: error)
+                    await self?.closed(t, gen, error: error)
                     return
                 }
             }
@@ -410,6 +445,7 @@ actor RoomSocket {
         if subs.isEmpty, pending.isEmpty, now.timeIntervalSince(lastUsed) >= RelaySocketFrames.idleClose {
             task.cancel(with: .normalClosure, reason: nil)
             died(gen, error: nil)
+            downSince = nil   // closed on purpose: nothing to announce when it opens again
             return false
         }
         if let sent = pingSentAt {
@@ -436,6 +472,19 @@ actor RoomSocket {
         keepAlives(lastHeard)
     }
 
+    /// The socket `t` (generation `gen`) failed to send or receive: it is closed or closing. Waits for its close code
+    /// — the relay's refusal (4404 unknown room, 4429 / 4503 busy, …) arrives in the delegate separately from, and
+    /// possibly after, the I/O error, by more than 100 ms on a busy machine — then `died` answers everyone waiting.
+    /// Whichever of the receive loop and a failed send gets here first settles it; the other is a no-op.
+    private func closed(_ t: URLSessionWebSocketTask, _ gen: Int, error: Error?) async {
+        for _ in 0..<15 {
+            if gen != generation { return }   // already settled
+            if t.closeCode.rawValue != 0 || delegate?.close != nil { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        died(gen, error: error)
+    }
+
     /// The socket is gone (closed, failed, refused). Waiting requests and subscriptions learn why.
     private func died(_ gen: Int, error: Error?) {
         guard gen == generation, task != nil else { return }
@@ -444,6 +493,7 @@ actor RoomSocket {
         task = nil
         delegate = nil
         openedAt = nil
+        downSince = Date()
         generation += 1
         if lived >= 30 { backoff.reset() }
         let refused = close.flatMap { RelaySocketFrames.refusal(closeCode: $0.code, reason: $0.reason) }
@@ -478,9 +528,17 @@ actor RoomSocket {
         }
     }
 
+    /// v0.27.1: the server went to REST + SSE for this run: if this socket had been up, its channels write presence now.
+    func fellBack() {
+        guard let was = downSince else { return }
+        downSince = nil
+        pool.reconnected(url: url, downSince: was)
+    }
+
     func shutdown() {
         task?.cancel(with: .normalClosure, reason: nil)
         died(generation, error: nil)
+        downSince = nil
     }
 }
 

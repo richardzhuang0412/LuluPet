@@ -4406,6 +4406,19 @@ await runGroupSyncTests()   // 噜噜客厅 in LuluSync (GroupSyncTests.swift)
 await runRelayLoadTests()   // v0.25.1 relay load: write policy, backoff, throttle hold (RelayLoadTests.swift)
 await runRelayLinkTests()   // v0.26 relay busy wording, quick send tries, 「没发出去 · 重发」 (RelayLinkTests.swift)
 await runRoomSocketTests()   // v0.27 room socket on 噜噜中转: frames vs relay/spec/ws-frames.json, Node relay round trip (RoomSocketTests.swift)
+// MARK: NoticePlacement (v0.27.1: the notice beside the pet never covers the pet window / its resize handle)
+do {
+    let pet = CGRect(x: 500, y: 200, width: 170, height: 180), size = CGSize(width: 240, height: 60)
+    let vf = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let o = NoticePlacement.besideOrigins(pet: pet, size: size, visible: vf)
+    check(o.count == 2 && o.allSatisfy { !CGRect(origin: $0, size: size).intersects(pet) }, "notice: never over the pet window")
+    // the handle sits on the visible sprite's top corner, at most at the window's edge
+    let handles = [CGRect(x: pet.minX, y: pet.maxY - 18, width: 22, height: 22), CGRect(x: pet.maxX - 22, y: pet.maxY - 18, width: 22, height: 22)]
+    check(o.allSatisfy { p in handles.allSatisfy { !CGRect(origin: p, size: size).intersects($0) } }, "notice: the resize handle stays clickable")
+    check(o[0].x + size.width <= pet.minX && o[1].x >= pet.maxX && o[0].y == pet.maxY - size.height + 10, "notice: left / right, top above the sprite")
+    let high = NoticePlacement.besideOrigins(pet: CGRect(x: 500, y: 840, width: 170, height: 180), size: size, visible: vf)
+    check(high[0].y == vf.maxY - size.height - 4, "notice: kept on screen")
+}
 try? FileManager.default.removeItem(at: tmp)
 // UserDefaults suites leave their plist behind even after removePersistentDomain; delete test ones.
 let prefsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")

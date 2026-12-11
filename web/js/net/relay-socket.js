@@ -87,6 +87,7 @@ export function refusalOf(code, reason) {
 // ---- pages: one socket per room, one fallback decision per server ----
 
 const fallback = new Set();        // server keys on REST + SSE for this page
+const rooms = new Set();           // every RoomSocket of this page (a fallback decision is told to all of a server's)
 const failedWhileUp = new Map();   // server key → failed opens in a row while the health check answered
 const pools = new WeakMap();       // WebSocket implementation → Map(socket URL → RoomSocket)
 
@@ -96,6 +97,12 @@ export const isFallback = (databaseURL) => fallback.has(serverKey(databaseURL));
 export function resetSockets() {
   fallback.clear();
   failedWhileUp.clear();
+}
+
+/** `server` is on REST + SSE from now on: its rooms whose socket had been up tell their channels (onBack). */
+function fallBack(server) {
+  fallback.add(server);
+  for (const r of rooms) if (r.server === server) r.fellBack();
 }
 
 /**
@@ -145,7 +152,31 @@ export class RoomSocket {
     this.backoffMs = this.t.backoffMinMs;
     this.notBefore = 0;
     this.stats = { opened: 0, failedOpens: 0, frames: 0, pings: 0, viaREST: 0 };
+    // v0.27.1: when the socket went down unexpectedly (null = up / never opened / closed on purpose) and who wants to
+    // know that it is back (the channels write presence at once: a relay / Durable Object restart may have lost it).
+    this.downSince = null;
+    this.backListeners = new Set();
+    rooms.add(this);
   }
+
+  /**
+   * v0.27.1: `fn(downSince)` when this room's socket opens again after it went down, or when the room switched to
+   * REST + SSE after its socket had been up. Not for the first open. Returns the unsubscribe function.
+   */
+  onBack(fn) {
+    this.backListeners.add(fn);
+    return () => this.backListeners.delete(fn);
+  }
+
+  back() {
+    const was = this.downSince;
+    if (was == null) return;
+    this.downSince = null;
+    for (const fn of [...this.backListeners]) { try { fn(was); } catch (e) { console.error(e); } }
+  }
+
+  /** The server went to REST + SSE for the page. */
+  fellBack() { this.back(); }
 
   takeId() { return this.nextId++; }
 
@@ -191,7 +222,14 @@ export class RoomSocket {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(signal.reason ?? new DOMException("aborted", "AbortError")); return; }
       const ws = this.ws;
-      if (!ws || ws.readyState !== 1) { reject(new TypeError("network error")); return; }
+      if (!ws || ws.readyState !== 1) {
+        // The socket went before this frame could go out. A relay that refuses a room accepts the upgrade and closes at
+        // once, so that can happen between the open and the request: its refusal is the answer, as REST would give.
+        const r = this.refusal;
+        if (r) resolve({ kind: "ack", id, status: r.status, body: { error: "refused" }, etag: null, retryAfter: r.retryAfter });
+        else reject(new TypeError("network error"));
+        return;
+      }
       const done = () => { this.pending.delete(id); signal?.removeEventListener?.("abort", onAbort); };
       const onAbort = () => {
         done();
@@ -250,11 +288,12 @@ export class RoomSocket {
       try { up = (await this.restFetch(trimBase(this.databaseURL) + "/_relay/health", { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(10_000) })).ok; } catch { up = false; }
       const n = up ? (failedWhileUp.get(this.server) ?? 0) + 1 : 0;
       failedWhileUp.set(this.server, n);
-      if (n >= this.t.blockedAfter) fallback.add(this.server);
+      if (n >= this.t.blockedAfter) fallBack(this.server);
       this.backOff();
       throw new UseREST();
     }
     this.ws = ws;
+    this.refusal = null;
     this.stats.opened++;
     this.openedAt = this.sched.now();
     this.lastHeard = this.sched.now();
@@ -264,6 +303,7 @@ export class RoomSocket {
     ws.onclose = (ev) => this.died(ws, ev);
     ws.onerror = () => {};
     this.armTick();
+    this.back();   // it had gone down: the channels write presence now
   }
 
   backOff() {
@@ -321,6 +361,7 @@ export class RoomSocket {
   died(ws, ev) {
     if (ws !== this.ws) return;
     this.ws = null;
+    this.downSince ??= this.sched.now();
     this.sched.clearTimeout(this.tickTimer);
     try { ws.close(); } catch { /* ignore */ }
     const refused = refusalOf(ev?.code, ev?.reason);
@@ -340,6 +381,7 @@ export class RoomSocket {
     const ws = this.ws;
     if (!ws) return;
     this.died(ws, null);
+    this.downSince = null;   // closed on purpose (idle): nothing to announce when it opens again
     try { ws.close(code, reason); } catch { /* ignore */ }
   }
 }
