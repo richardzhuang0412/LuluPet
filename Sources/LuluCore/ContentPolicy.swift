@@ -50,27 +50,52 @@ public struct ContentPolicy: Equatable, Sendable {
         self.partner = mode == .solo ? nil : partner
     }
 
-    /// Kisses, hugs and the like: couple only.
-    public var allowsIntimate: Bool { mode == .couple }
+    /// Kisses, hugs and the like may be used at all: couple and (v0.26) friend mode. Solo has nobody to hug.
+    /// In friend mode they only play when the user explicitly sends one (`allowsIntimateAutomatically`).
+    public var allowsIntimate: Bool { mode.isPaired }
+
+    /// v0.26 「朋友动作优先」: friend mode lists friend (non-intimate) stickers first and never picks an intimate
+    /// clip by itself.
+    public var prefersFriendActions: Bool { mode == .friend }
+
+    /// Random / automatic choices (meeting pools, a merge, intimate voice lines) may include intimate content: couple only.
+    public var allowsIntimateAutomatically: Bool { mode == .couple }
 
     /// Two-person clips need a partner who is a different character (two 噜噜 never hug).
     public var allowsCoupleClips: Bool { mode.isPaired && partner.map { $0 != me } == true }
 
-    public func allowsCouple(_ clip: CoupleClip) -> Bool {
-        allowsCoupleClips && (!clip.intimate || allowsIntimate)
+    /// `explicit`: the meeting is for an intimate sticker the user chose (v0.26: friend mode may then play intimate clips).
+    public func allowsCouple(_ clip: CoupleClip, explicit: Bool = false) -> Bool {
+        allowsCoupleClips && (!clip.intimate || allowsIntimateAutomatically || (explicit && allowsIntimate))
     }
 
     /// Looks the clip up by name; an unknown clip is not allowed.
-    public func allowsCouple(named name: String, catalog: CoupleCatalog) -> Bool {
+    public func allowsCouple(named name: String, catalog: CoupleCatalog, explicit: Bool = false) -> Bool {
         guard allowsCoupleClips, let clip = catalog.clip(named: name) else { return false }
-        return allowsCouple(clip)
+        return allowsCouple(clip, explicit: explicit)
     }
 
     public func allowsSticker(intimate: Bool) -> Bool { !intimate || allowsIntimate }
 
+    /// The stickers this mode shows, in panel order: solo drops intimate ones; friend mode keeps them but puts them
+    /// after the friend ones (stable: library order otherwise); couple mode is the library as is.
+    public func orderedStickers(_ stickers: [Sticker]) -> [Sticker] {
+        let shown = stickers.filter { allowsSticker(intimate: $0.intimate) }
+        guard prefersFriendActions else { return shown }
+        return shown.filter { !$0.intimate } + shown.filter(\.intimate)
+    }
+
+    /// Sticker ids that go after the others in every list (friend mode: the intimate ones; else none).
+    public func demotedStickers(_ stickers: [Sticker]) -> Set<String> {
+        prefersFriendActions ? Set(stickers.filter(\.intimate).map(\.id)) : []
+    }
+
+    /// Groups (客厅, 2–8 people) never list or play intimate stickers, whatever the pair's mode (unchanged in v0.26).
+    public static func groupStickers(_ stickers: [Sticker]) -> [Sticker] { stickers.filter { !$0.intimate } }
+
     /// A reactions.json couple pool without what may not play; the pseudo entry "none" always stays.
-    public func filterCouplePool(_ names: [String], catalog: CoupleCatalog) -> [String] {
-        names.filter { $0 == "none" || allowsCouple(named: $0, catalog: catalog) }
+    public func filterCouplePool(_ names: [String], catalog: CoupleCatalog, explicit: Bool = false) -> [String] {
+        names.filter { $0 == "none" || allowsCouple(named: $0, catalog: catalog, explicit: explicit) }
     }
 
     /// Couple default: 噜噜 and 噜妹.

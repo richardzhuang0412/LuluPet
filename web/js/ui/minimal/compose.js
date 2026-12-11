@@ -14,9 +14,11 @@ const MAX = 500;
 /** send({kind, …}); act("heart" | "water" | "stand"). */
 export function createMiniCompose({ send, act }) {
   let intimate = true;
+  let friendFirst = false;   // v0.26 friend mode: intimate stickers listed last
   let pickerOpen = false;
   const bar = quickBar();
-  const visibleIds = () => stickerRules.visibleIds(stickerList(), intimate);
+  const visibleIds = () => stickerRules.visibleIds(stickerList(), intimate, friendFirst);
+  const demoted = () => stickerRules.demotedIds(stickerList(), friendFirst);
 
   const note = h("div.mi-note", { role: "status", hidden: true });
   const text = h("textarea.mi-text", { rows: "1", placeholder: "说点什么… Enter 发送", "aria-label": "想对TA说的话", maxlength: "2000" });
@@ -26,7 +28,7 @@ export function createMiniCompose({ send, act }) {
   const search = stickerSearch({
     cls: "mi-search",
     onInput: () => renderPicker(),
-    onEnter: () => { const first = search.active() && search.results(visibleIds())[0]; if (first) sendSticker(first); },
+    onEnter: () => { const first = search.active() && search.results(visibleIds(), demoted())[0]; if (first) sendSticker(first); },
     onEscape: () => { togglePicker(false); text.focus({ preventScroll: true }); },
   });
   const pickerList = h("div.mi-picker-list");
@@ -81,19 +83,19 @@ export function createMiniCompose({ send, act }) {
   }
 
   function renderPicker() {
-    const visible = new Set(visibleIds());
+    const ids = visibleIds();
     const byId = new Map(stickerList().map((x) => [x.id, x]));
-    const onBar = bar.shown([...visible]).map((id) => byId.get(id)).filter(Boolean);
+    const onBar = bar.shown(ids, demoted()).map((id) => byId.get(id)).filter(Boolean);
     const onSet = new Set(onBar.map((s) => s.id));
     if (search.active()) {   // 搜表情: one list, best match first
-      const hits = search.results([...visible]);
+      const hits = search.results(ids, demoted());
       setChildren(pickerList, hits.length
         ? h("div.mi-picker-group", h("div.mi-picker-title", `找到 ${hits.length} 个` + (coarse ? "" : " · 回车发送第一个")),
           h("div.mi-names", hits.map((s) => nameChip(s, onSet.has(s.id)))))
         : h("div.mi-picker-hint", "没找到，换个词试试"));
       return;
     }
-    const groups = stickerRules.grouped(stickerList().filter((s) => visible.has(s.id) && !onSet.has(s.id)));
+    const groups = stickerRules.grouped(ids.map((id) => byId.get(id)).filter((s) => s && !onSet.has(s.id)));
     setChildren(pickerList,
       h("div.mi-picker-group", h("div.mi-picker-title", "快捷栏"), h("div.mi-names", onBar.map((s) => nameChip(s, true)))),
       groups.map(({ title, stickers }) => h("div.mi-picker-group", h("div.mi-picker-title", title), h("div.mi-names", stickers.map((s) => nameChip(s, false))))),
@@ -127,7 +129,7 @@ export function createMiniCompose({ send, act }) {
     el,
     focus: () => text.focus({ preventScroll: true }),
     showNote,
-    setPolicy(v) { intimate = v; if (pickerOpen) renderPicker(); },
+    setPolicy(v, friend = false) { intimate = v; friendFirst = !!friend; if (pickerOpen) renderPicker(); },
     setPartner(name) { text.placeholder = `对${name}说点什么… Enter 发送`; },
   };
 }

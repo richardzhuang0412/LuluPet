@@ -3,7 +3,11 @@ import Foundation
 public enum Presence {
     /// v0.7: 20 s heartbeat; offline after 75 s of silence (still > one v0.6 60 s heartbeat, so an
     /// un-upgraded partner doesn't flap). A clean quit / sleep writes lastSeen = 0 = offline at once.
-    public static let heartbeatInterval: TimeInterval = 20
+    /// v0.25.1 (relay load): the heartbeat is a keep-alive every 55 s, AC and battery alike; changes are written at
+    /// once on their own (`PresenceWritePolicy`). 55 s + the 3 s timer tolerance + a slow request stays well inside
+    /// every client's 75 s threshold (all Mac / web / Windows versions; the web copy on my seat yields while my Mac's
+    /// `lastSeen` is within 75 s), so nothing changes for receivers (docs/upgrade-compat.md §26).
+    public static let heartbeatInterval: TimeInterval = 55
     public static let thresholdMs: Int64 = 75_000
     /// v0.8.1: 15 s on AC (was 10 s); battery uses `PowerProfile.battery` (30 s). A send always does a
     /// fresh check first (`PairChannel.refreshPartnerPresence`), so the poll only drives the status display.
@@ -58,6 +62,10 @@ public struct PresenceSchedule: Equatable, Sendable {
 
     /// Seconds until the next job is due (≥ 0).
     public func delay(now: TimeInterval) -> TimeInterval { max(0, min(nextHeartbeat, nextPoll) - now) }
+
+    /// v0.25.1: the next heartbeat is due at `t` (the write policy decides; a change write pushes it out, a failed
+    /// write pulls it in).
+    public mutating func setHeartbeat(at t: TimeInterval) { nextHeartbeat = t }
 }
 
 /// v0.8.1: the message stream's idle watchdog sleeps until the connection would be idle for `timeout`

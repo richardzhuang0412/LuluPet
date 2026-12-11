@@ -272,6 +272,15 @@ test("controller: my sends are in the record at once; a failed one says 「没�
   ch.fire("unsent", { id: "old1" });
   await wait(10);
   assert.deepEqual(lines().map((l) => l.id), ["t1"], "the old line goes; the fresh copy comes with its own 'sent'");
+
+  // v0.26: the first line that did not go out because 噜噜中转 is too full carries the helper — once per page session
+  ch.fire("sent", { msg: mine("t2", "人呢", now + 1) });
+  ch.fire("sendFailed", { msg: mine("t2", "人呢", now + 1), trouble: "busy" });
+  ch.fire("sent", { msg: mine("t3", "喂", now + 2) });
+  ch.fire("sendFailed", { msg: mine("t3", "喂", now + 2), trouble: "busy" });
+  await wait(10);
+  assert.deepEqual(lines().find((l) => l.id === "t2").help, { id: "t2", trouble: "busy", hosted: true });
+  assert.equal(lines().find((l) => l.id === "t3").help, undefined, "only once");
   ctl.stop();
 });
 
@@ -321,4 +330,34 @@ test("every message type the view posts passes the Windows BroadcastChannel brid
   const posted = [...new Set([...src.matchAll(/port\.post\(\{ type: "([a-zA-Z]+)"/g)].map((m) => m[1]))];
   assert.ok(posted.includes("resend") && posted.length >= 10, JSON.stringify(posted));
   assert.deepEqual(posted.filter((t) => !VIEW_TO_CONTROLLER.includes(t)), []);
+});
+
+test("controller (v0.25.1): idle walks are written only while another online member has the 客厅 open", async () => {
+  const ch = fakeChannel();
+  const timers = [];
+  const sched = { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: (h) => { if (timers[h - 1]) timers[h - 1].fn = null; } };
+  const ctl = createLoungeController({ channel: ch, sched });
+  const [mine, theirs] = localPair();
+  ctl.attach(mine);
+  const seen = [];
+  theirs.onMessage((m) => { if (m.type === "room" && m.slot === "m1") seen.push(m.pos); });
+  theirs.post({ type: "hello", view: "v1" });
+  await wait(20);
+  const walkOnce = async () => {
+    const t = [...timers].reverse().find((x) => x.fn && x.ms >= 1000);   // the pending wander timer
+    const fn = t.fn;
+    t.fn = null;
+    fn();
+    await wait(10);
+  };
+  const written = ch.rooms.length, shown = seen.length;
+  await walkOnce();
+  assert.equal(ch.rooms.length, written, "alone in the room: the walk is not written");
+  assert.equal(seen.length, shown + 1, "…but my own view still sees it");
+  ch.presence.m2.roomOpen = true;
+  await walkOnce();
+  assert.equal(ch.rooms.length, written + 1, "阿杰 has the room open: the walk goes out");
+  ch.presence.m2.lastSeen = Date.now() - 300_000;
+  await walkOnce();
+  assert.equal(ch.rooms.length, written + 1, "阿杰 offline: local only again");
 });

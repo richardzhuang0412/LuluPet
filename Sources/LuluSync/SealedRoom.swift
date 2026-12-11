@@ -16,13 +16,16 @@ public struct SealedRoom: Sendable {
     /// The room's sealer (hosted pairs, every group); nil = a self-hosted pair (plaintext wire format).
     public let sealer: Sealer?
     let session: URLSession
+    /// v0.25.1: the server's throttle hold (429 / 503 + Retry-After / daily limit), shared by every room.
+    public let gate: RelayGate
 
-    public init(databaseURL: String, section: String, id: String, sealer: Sealer?, session: URLSession = .shared) {
+    public init(databaseURL: String, section: String, id: String, sealer: Sealer?, session: URLSession = .shared, gate: RelayGate = .shared) {
         self.databaseURL = databaseURL
         self.section = section
         self.id = id
         self.sealer = sealer
         self.session = session
+        self.gate = gate
     }
 
     /// The answer to a request whose status the caller wants to see (conditional writes: 412).
@@ -63,9 +66,18 @@ public struct SealedRoom: Sendable {
 
     /// Sends `req`; a non-2xx answer throws `FirebaseError.http(status)`.
     public func data(for req: URLRequest) async throws -> Data {
-        let (body, response) = try await session.data(for: req)
+        let (body, response) = try await exchange(req)
         try Self.checkStatus(response)
         return body
+    }
+
+    /// Every request of a room goes through here: refused at once while the server is held (`RelayGate`), and a
+    /// throttle answer starts a hold.
+    func exchange(_ req: URLRequest) async throws -> (Data, URLResponse) {
+        if let url = req.url { try gate.check(url) }
+        let (body, response) = try await session.data(for: req)
+        gate.note(response, body: body)
+        return (body, response)
     }
 
     /// A JSON request at `path` (nil = the whole room) that hands back any status (no throw on 4xx / 5xx).
@@ -79,7 +91,7 @@ public struct SealedRoom: Sendable {
             req.httpBody = try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys, .fragmentsAllowed])
         }
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        let (body, response) = try await session.data(for: req)
+        let (body, response) = try await exchange(req)
         let http = response as? HTTPURLResponse
         return Response(status: http?.statusCode ?? 200, body: body, etag: http?.value(forHTTPHeaderField: "ETag"))
     }
@@ -103,14 +115,21 @@ public struct SealedRoom: Sendable {
     /// Server-Sent Events from `url()`: every event (keep-alives too, so callers can detect a silent connection),
     /// passed through `open` when given. Ends with `.cancelled` on `cancel` / `auth_revoked`.
     public func eventStream(open: (@Sendable (SSEEvent) -> SSEEvent)? = nil, url makeURL: @escaping @Sendable () throws -> URL) -> AsyncThrowingStream<SSEEvent, Error> {
-        let session = session
+        let session = session, gate = gate
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     var req = URLRequest(url: try makeURL())
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     req.timeoutInterval = 120
+                    if let url = req.url { try gate.check(url) }
                     let (bytes, response) = try await session.bytes(for: req)
+                    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                        // A throttle page (Cloudflare 1027) is small: read a little of it to recognise it.
+                        var head = Data()
+                        for try await byte in bytes { head.append(byte); if head.count >= 4096 { break } }
+                        gate.note(response, body: head)
+                    }
                     try Self.checkStatus(response)
                     var parser = SSEParser()
                     var splitter = SSELineSplitter()   // prelaunch-A: `bytes.lines` would also split on U+2028 / U+2029 / U+0085

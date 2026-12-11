@@ -247,6 +247,15 @@ test("rules (W1 via world/rules.js): PetLocation, couples, collisions, peek, idl
   assert.equal(R.meetingCouple({ pool: ["hug", "happy"], preferred: "hug", couples, policy: friend, last: null, roll: seq(0) }), "happy");
   assert.equal(R.meetingCouple({ pool: ["none"], preferred: "hug", couples, policy: couple, last: null, roll: seq(0) }), null);
   assert.equal(R.meetingCouple({ pool: [], preferred: "hug", couples, policy: { allowsCoupleClips: false }, last: null, roll: seq(0) }), null);
+  // v0.26 「朋友动作优先」: friend mode (intimate allowed, not automatically) plays the hug only for a 抱抱 the user sent
+  const friend26 = { allowsCoupleClips: true, allowsIntimate: true, autoIntimate: false };
+  assert.equal(R.meetingCouple({ pool: ["hug", "happy"], preferred: "hug", couples, policy: friend26, last: null, roll: seq(0) }), "happy");
+  assert.equal(R.meetingCouple({ pool: ["hug"], preferred: "hug", couples, policy: friend26, last: null, roll: seq(0) }), null);
+  assert.equal(R.meetingCouple({ pool: ["hug"], preferred: "hug", couples, policy: friend26, last: null, roll: seq(0), explicit: true }), "hug");
+  assert.equal(R.meetingCouple({ pool: ["hug"], preferred: "hug", couples, policy: { ...friend26, allowsCoupleClips: false }, last: null, roll: seq(0), explicit: true }), null,
+    "two of the same character: never a couple clip, each pet its own happy + hearts");
+  assert.equal(R.meetingCouple({ pool: ["hug"], preferred: "hug", couples, policy: friend, last: null, roll: seq(0), explicit: true }), null,
+    "a caller that forbids intimate content (allowsIntimate false) stays strict");
   assert.equal(R.coupleMirrored(true, "lulu", "lumei", true), false);
   assert.equal(R.coupleMirrored(true, "lulu", "lumei", false), true);
   assert.equal(R.coupleMirrored(true, "lulu", "lulu", true), null);

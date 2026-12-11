@@ -97,7 +97,7 @@ public enum StickerSearch {
 
     /// The ids of `stickers` that `query` finds, best match first; equal matches keep the input order (pass the
     /// stickers already in usage order: `StickerPanel.ranked`, which falls back to catalog order). Pass only what
-    /// the current mode shows (friend mode: no intimate stickers). Empty query (or only spaces / punctuation) =
+    /// the current mode shows (solo: no intimate stickers; v0.26 friend mode: all, intimate ones demoted in `ranked`). Empty query (or only spaces / punctuation) =
     /// every id, unchanged.
     public static func filter(query: String, stickers: [Entry]) -> [String] {
         let q = normalize(query)

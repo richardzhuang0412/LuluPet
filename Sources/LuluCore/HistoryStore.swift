@@ -170,7 +170,28 @@ public final class HistoryStore: @unchecked Sendable {
             NSLog("[lulu] history: cannot record the prune cut-off, not pruning: %@", String(describing: error))
             return 0
         }
-        guard removed > 0 else { return 0 }
+        guard removed > 0, rewrite(kept) else { return 0 }
+        NSLog("[lulu] history: pruned %ld messages older than %lld (%ld kept)", removed, cutoffMs, kept.count)
+        return removed
+    }
+
+    /// v0.26 「重发」 of a message that did not go out: the old copy leaves the record (the resend is a new message).
+    /// Same file rewrite as `prune`. Returns how many were removed.
+    @discardableResult
+    public func remove(ids: Set<String>) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard !ids.isEmpty, let handle = openLocked() else { return 0 }
+        defer { flock(handle.fileDescriptor, LOCK_UN); try? handle.close() }
+        refresh()
+        let before = sorted()
+        let kept = before.filter { !ids.contains($0.id) }
+        let removed = before.count - kept.count
+        guard removed > 0, rewrite(kept) else { return 0 }
+        return removed
+    }
+
+    /// Caller holds `lock` and the file lock: replaces `history.jsonl` with `kept` (atomic rename), re-reads, posts.
+    private func rewrite(_ kept: [Message]) -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var out = Data()
@@ -187,13 +208,12 @@ public final class HistoryStore: @unchecked Sendable {
             guard rename(tmpURL.path, fileURL.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         } catch {
             try? FileManager.default.removeItem(at: tmpURL)
-            NSLog("[lulu] history: prune failed: %@", String(describing: error))
-            return 0
+            NSLog("[lulu] history: rewrite failed: %@", String(describing: error))
+            return false
         }
         refresh()   // new inode: re-reads from the start
-        NSLog("[lulu] history: pruned %ld messages older than %lld (%ld kept)", removed, cutoffMs, kept.count)
         postChange()
-        return removed
+        return true
     }
 
     /// Exports the full history file size in bytes (0 if missing).

@@ -9,8 +9,8 @@ public final class PairChannel {
         case connected
         /// Wrong URL / rules / pair code (HTTP 401/403/404 or stream `cancel`).
         case misconfigured(String)
-        /// Network trouble; retrying automatically.
-        case offline
+        /// Can't reach the server; retrying automatically. v0.26: why (no network here / 噜噜中转 too full / other).
+        case offline(LinkTrouble)
     }
 
     public let config: AppConfig
@@ -61,18 +61,21 @@ public final class PairChannel {
     public var onSeatClash: ((Bool) -> Void)?
 
     /// Latest connection state (also reported through `onConnection`).
-    public private(set) var connectionState: ConnectionState = .offline
+    public private(set) var connectionState: ConnectionState = .offline(.unreachable)
     /// Last partner presence reported through `onPartnerOnline` (nil until the first successful poll).
     public private(set) var partnerOnline: Bool?
     /// True while the partner has never written presence for this pair code (not set up / not paired yet).
     public private(set) var partnerNeverSeen = false
     /// Messages waiting to be sent, oldest first.
     public private(set) var outbox: [Message] = []
-    /// prelaunch-A: ids of messages the server refused for good (HTTP 400 / 401 / 403 on that message): they are
-    /// parked (still in history) instead of blocking the rest; shown as 「没发出去」.
+    /// Ids of my messages that did not go out (still in history): shown as 「没发出去 · 重发」. prelaunch-A: the server
+    /// refused them for good (HTTP 400 / 401 / 403 on that message); v0.26 also: the quick tries ran out, the relay held
+    /// us, or the app quit before it went out. Never sent again by themselves (`resend`).
     public private(set) var failedIds: [String] = []
-    /// prelaunch-A: a message was parked (see `failedIds`).
-    public var onSendFailed: ((Message) -> Void)?
+    /// A message did not go out (see `failedIds`); trouble nil = the server refused this very message.
+    public var onSendFailed: ((Message, LinkTrouble?) -> Void)?
+    /// v0.26: `failedIds` changed (a message failed, was sent again, or went out after all): the record re-reads it.
+    public var onUnsentChanged: (() -> Void)?
     /// prelaunch-A: a backlog longer than `WireLimits.queueCap` partner messages arrived at once; only the newest
     /// 50 went through `onMessage`, the older `count` were recorded in history and marked read (fold them into "+N").
     public var onMessagesFolded: ((_ count: Int) -> Void)?
@@ -87,9 +90,11 @@ public final class PairChannel {
     public var seatCheckInterval: TimeInterval = SeatClashMonitor.defaultInterval
     /// v0.17: at most one write of the shared read cursor per this many seconds (tests shorten it).
     public var readWriteInterval: TimeInterval = SharedRead.writeInterval
-    static let outboxRetryInterval: TimeInterval = 5
+    /// v0.26: a message is tried at once, then after 2, 4, 8 s (this × 1, 2, 4; `SendRetry`); tests shorten it.
+    public var sendRetryBase: TimeInterval = SendRetry.base
     static let misconfiguredRetryInterval: TimeInterval = 60
-    static let maxBackoff: TimeInterval = 30
+    /// Stream reconnects: 1–2 s, doubling (jittered) up to 1 min (network) / 5 min (server answers), plus the relay's hold.
+    static let streamRetryBase: TimeInterval = 2
     /// Firebase sends `keep-alive` roughly every 30 s; a stream silent for longer is considered dead.
     nonisolated static let streamIdleTimeout: TimeInterval = 90
 
@@ -159,8 +164,9 @@ public final class PairChannel {
         outboxStore = history.map { OutboxStore(directory: $0.fileURL.deletingLastPathComponent()) }
         if let outboxStore {
             let snap = outboxStore.load(pairCode: config.pairCode, role: config.role)
-            outbox = snap.pending
-            failedIds = snap.failed
+            // v0.26: what was still waiting when the app went away is NOT sent by itself now (TA would get it hours
+            // late): it shows as 「没发出去 · 重发」.
+            failedIds = snap.failed + snap.pending.map(\.id).filter { !snap.failed.contains($0) }
             lastSentTs = snap.pending.map(\.ts).max() ?? 0
             if !snap.pending.isEmpty { history?.merge(snap.pending) }
             if !snap.pending.isEmpty || !snap.failed.isEmpty { persistOutbox() }
@@ -213,31 +219,71 @@ public final class PairChannel {
         if !tasks.isEmpty { heartbeatNow() }
     }
 
-    /// v0.14.2: how my pet looks on my desk (outfit + pose), published with every heartbeat. A change heartbeats at
-    /// once, at most every `lookBeatGap` seconds (a flurry of changes is folded into one trailing heartbeat).
+    /// v0.14.2: how my pet looks on my desk (outfit + pose), published with every heartbeat. v0.25.1: a change is
+    /// written at most `PresenceWritePolicy.lookGap` (30 s) after the previous presence write (was 5 s); a flurry of
+    /// pose changes is folded into one write.
     public private(set) var look: PresenceLook?
-    public var lookBeatGap: TimeInterval = 5
-    private var lastLookBeat: Date?
-    private var lookBeatTask: Task<Void, Never>?
 
     public func setLook(_ look: PresenceLook?) {
         guard look != self.look else { return }
         self.look = look
-        guard !tasks.isEmpty, !signedOff else { return }
-        let wait = lastLookBeat.map { max(0, lookBeatGap - Date().timeIntervalSince($0)) } ?? 0
-        if wait <= 0 {
-            lastLookBeat = Date()
-            lookBeatTask?.cancel()
-            lookBeatTask = nil
-            heartbeatNow()
-        } else if lookBeatTask == nil {
-            lookBeatTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(wait))
-                guard !Task.isCancelled, let self else { return }
-                self.lookBeatTask = nil
-                self.lastLookBeat = Date()
-                self.heartbeatNow()
-            }
+        requestWrite(urgent: false)
+    }
+
+    // MARK: Presence writes (v0.25.1, relay load)
+
+    /// When my presence is written: changes at once (bursts folded), the look within 30 s, otherwise a keep-alive
+    /// every `heartbeatInterval` (55 s). One policy for the loop's keep-alive and every change.
+    private var writes = PresenceWritePolicy(keepAlive: Presence.heartbeatInterval)
+    private var changeWriteTask: Task<Void, Never>?
+    /// The keep-alive actually used (`PresenceSchedule` never wakes more often than every 0.5 s either).
+    private var keepAliveInterval: TimeInterval { max(0.5, heartbeatInterval) }
+    private var beatBackoff = RetryBackoff(base: Presence.retryAfterFailure, cap: Presence.heartbeatInterval)
+    /// Presence writes that went out (tests).
+    public private(set) var presenceWrites = 0
+    // ContinuousClock (same as Task.sleep) keeps counting through system sleep, unlike systemUptime.
+    private let clock = ContinuousClock()
+    private lazy var clockStart = clock.now
+    private func mono() -> TimeInterval {
+        let d = clockStart.duration(to: clock.now).components
+        return TimeInterval(d.seconds) + TimeInterval(d.attoseconds) / 1e18
+    }
+
+    /// Something people see changed (`urgent`: 勿扰 / 专注 / identity / place / app; else the look): schedule the
+    /// write that carries it (nothing while the channel is not running: the first keep-alive carries everything).
+    private func requestWrite(urgent: Bool) {
+        guard !tasks.isEmpty, !signedOff, !stopped else { return }
+        writes.keepAlive = keepAliveInterval
+        guard let delay = writes.change(now: mono(), urgent: urgent) else { return }   // a pending write covers it
+        changeWriteTask?.cancel()
+        changeWriteTask = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay), tolerance: .seconds(min(1, delay * 0.1))) }
+            guard !Task.isCancelled, let self else { return }
+            self.changeWriteTask = nil
+            await self.writePresence()
+        }
+    }
+
+    /// One presence PUT with the current state. A failure brings the next keep-alive closer (backoff, never later than
+    /// the keep-alive, never before the relay's hold is over — then the try costs nothing: it is refused locally).
+    @discardableResult
+    private func writePresence() async -> Bool {
+        guard !signedOff, !stopped else { return false }
+        let client = client, role = config.role, dnd = dnd, focus = publishedFocus, identity = identity, app = appVersion, place = place, look = look
+        writes.keepAlive = keepAliveInterval
+        writes.wrote(at: mono())   // carries everything pending
+        if let t = changeWriteTask { t.cancel(); changeWriteTask = nil }
+        do {
+            try await client.heartbeat(role, dnd: dnd, focus: focus, identity: identity, app: app, place: place, look: look)
+            presenceWrites += 1
+            beatBackoff.reset()
+            return true
+        } catch {
+            if stopped { return false }
+            let url = try? client.room.url("presence")
+            let wait = client.room.gate.retryDelay(after: error, url: url, backoff: &beatBackoff)
+            writes.failed(at: mono(), retryIn: min(wait, keepAliveInterval))
+            return false
         }
     }
 
@@ -255,6 +301,8 @@ public final class PairChannel {
         setState(.connecting)
         seatMonitor = SeatClashMonitor(interval: seatCheckInterval)
         readThrottle = SharedReadThrottle(interval: readWriteInterval)
+        writes = PresenceWritePolicy(keepAlive: keepAliveInterval)   // v0.25.1: a (re)start writes presence at once
+        beatBackoff.reset()
         tasks = [Task { [weak self] in await self?.streamLoop() }]
         if isHosted { presenceStreamTask = Task { [weak self] in await self?.presenceStreamLoop() } }
         presenceTask = Task { [weak self] in await self?.presenceLoop() }
@@ -264,8 +312,8 @@ public final class PairChannel {
     /// Cancels all tasks; safe to call more than once.
     public func stop() {
         stopped = true
-        lookBeatTask?.cancel()
-        lookBeatTask = nil
+        changeWriteTask?.cancel()
+        changeWriteTask = nil
         tasks.forEach { $0.cancel() }
         tasks = []
         presenceTask?.cancel()
@@ -282,7 +330,8 @@ public final class PairChannel {
         backfillTask = nil
     }
 
-    /// Queues the message and sends it; retried every 5 s until it succeeds. Timestamps are made strictly
+    /// Queues the message and sends it. v0.26: tried at once, then after 2, 4, 8 s (a relay hold: no more tries); still
+    /// not out → 「没发出去」 (`onSendFailed`), never delivered later by itself (`resend`). Timestamps are made strictly
     /// increasing, because the partner's unread cursor (`startAt = lastReadTs + 1`) would otherwise skip a
     /// message sharing its millisecond with one already read. Returns the message as queued.
     @discardableResult
@@ -368,21 +417,22 @@ public final class PairChannel {
     private enum StreamEnd: Error { case idle, closed }
 
     private func streamLoop() async {
-        var backoff: TimeInterval = 1
+        var backoff = RetryBackoff(base: Self.streamRetryBase, cap: RelayThrottle.serverCap)
+        var failures = 0   // v0.26: connections in a row that never got through (many while online = 噜噜中转 is full)
         while !Task.isCancelled {
             let began = Date()
             let error = await connectOnce()
             if Task.isCancelled { return }
+            failures = connectionState == .connected ? 1 : failures + 1
             // prelaunch-A: keep-alives alone don't reset the backoff; only a connection that stayed up does.
-            backoff = StreamBackoff.afterConnection(current: backoff, livedFor: Date().timeIntervalSince(began))
-            let wait: TimeInterval
+            if Date().timeIntervalSince(began) >= StreamBackoff.stableAfter { backoff.reset() }
+            // v0.25.1: jittered exponential backoff (1 min network / 5 min server cap), never inside the relay's hold.
+            var wait = client.room.gate.retryDelay(after: error, url: try? client.room.url("messages"), backoff: &backoff)
             if let reason = Self.misconfigurationReason(error) {
                 setState(.misconfigured(reason))
-                wait = Self.misconfiguredRetryInterval
+                wait = max(wait, Self.misconfiguredRetryInterval)
             } else {
-                setState(.offline)
-                wait = backoff
-                backoff = min(backoff * 2, Self.maxBackoff)
+                setState(.offline(linkTrouble(error, failures: failures)))
             }
             try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
         }
@@ -425,10 +475,18 @@ public final class PairChannel {
         if connectionState != .connected {
             setState(.connected)
             backfill()
+            retryOutboxNow()   // the outbox may be waiting between its quick tries; the server answers again
         }
         let messages = FirebaseDecode.messages(from: ev)
         if let history, !messages.isEmpty { history.merge(messages) }
         let live = !FirebaseDecode.isBacklog(ev)
+        // v0.26: a message of mine that looked failed (a timeout, a quit mid-send) went out after all.
+        let wentOut = Set(messages.filter { $0.from == config.role }.map(\.id)).intersection(failedIds)
+        if !wentOut.isEmpty {
+            failedIds.removeAll { wentOut.contains($0) }
+            persistOutbox()
+            onUnsentChanged?()
+        }
         var fresh: [Message] = []
         for m in messages where m.from != config.role {
             guard delivered.insert(m.id).inserted else { continue }
@@ -466,6 +524,12 @@ public final class PairChannel {
         default:
             return nil
         }
+    }
+
+    /// v0.26: why the server can't be reached, from the last error and the failed tries in a row.
+    private func linkTrouble(_ error: Error?, failures: Int) -> LinkTrouble {
+        let held = (try? client.room.url("messages")).map { client.room.gate.remaining($0) > 0 } ?? false
+        return LinkTrouble.from(error, failures: failures, hosted: isHosted, held: held)
     }
 
     private func setState(_ s: ConnectionState) {
@@ -506,17 +570,16 @@ public final class PairChannel {
     /// v0.8.1: heartbeat and partner poll share one wake-up (`PresenceSchedule`); sleeps with 10 %
     /// tolerance (at most 3 s) so macOS can coalesce it with other timers.
     private func presenceLoop() async {
-        // ContinuousClock (same as Task.sleep) keeps counting through system sleep, unlike systemUptime.
-        let clock = ContinuousClock(), t0 = clock.now
-        func now() -> TimeInterval {
-            let d = t0.duration(to: clock.now).components
-            return TimeInterval(d.seconds) + TimeInterval(d.attoseconds) / 1e18
-        }
+        func now() -> TimeInterval { mono() }
         var schedule = PresenceSchedule(start: now())
         while !Task.isCancelled {
-            let due = schedule.fire(now: now(),
-                                    heartbeat: heartbeatInterval, poll: presencePollInterval)
-            let client = client, role = config.role, dnd = dnd, focus = publishedFocus, identity = identity, app = appVersion, place = place, look = look
+            let fired = schedule.fire(now: now(), heartbeat: heartbeatInterval, poll: presencePollInterval)
+            // v0.25.1: the heartbeat is a keep-alive — only when nothing was written for `heartbeatInterval` (a change
+            // write pushes it out; a failed write pulls it in). Same early window as the shared wake-up.
+            writes.keepAlive = keepAliveInterval
+            let window = PresenceSchedule.window(heartbeat: heartbeatInterval, poll: presencePollInterval)
+            let due = PresenceSchedule.Due(heartbeat: writes.keepAliveDue(now: now(), window: window), poll: fired.poll)
+            let client = client, role = config.role, identity = identity
             // v0.11: my own seat is read BEFORE this iteration's heartbeat PUT, at start and then every ~3 min. Only in
             // iterations that send a heartbeat: just before my PUT the seat still holds whoever wrote last since my
             // previous PUT (the other machine, if there is one), while between two of my PUTs it would be my own write.
@@ -532,7 +595,7 @@ public final class PairChannel {
                     // Network trouble: not a read, try again at the next heartbeat.
                 }
             }
-            async let beat: Void = Self.heartbeat(client, role: role, dnd: dnd, focus: focus, identity: identity, app: app, place: place, look: look, if: due.heartbeat)
+            async let beat: Bool = due.heartbeat ? writePresence() : false
             // v0.19: the activity record rides on the heartbeat (no timer of its own); best effort, a failure is retried
             // at the next heartbeat because the throttle only remembers successful writes.
             let device = due.heartbeat ? await activityDeviceAllowed(now: now()) : nil
@@ -552,6 +615,7 @@ public final class PairChannel {
             }
             _ = await beat
             if await wrote, let activity, !Task.isCancelled, !signedOff { deviceThrottle.written(activity) }
+            schedule.setHeartbeat(at: now() + writes.keepAliveDelay(now: now()))
             let wait = schedule.delay(now: now())
             try? await Task.sleep(for: .seconds(wait), tolerance: .seconds(Presence.tolerance(for: wait)))
         }
@@ -576,22 +640,24 @@ public final class PairChannel {
     }
 
     private func presenceStreamLoop() async {
-        var backoff: TimeInterval = 1
+        var backoff = RetryBackoff(base: Self.streamRetryBase, cap: RelayThrottle.serverCap)
         while !Task.isCancelled {
             let began = Date()
-            await presenceStreamOnce()
+            let error = await presenceStreamOnce()
             if Task.isCancelled { return }
             presenceStreamLive = false   // the presence loop polls again until the next snapshot
-            backoff = StreamBackoff.afterConnection(current: backoff, livedFor: Date().timeIntervalSince(began))
-            try? await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
-            backoff = min(backoff * 2, Self.maxBackoff)
+            if Date().timeIntervalSince(began) >= StreamBackoff.stableAfter { backoff.reset() }
+            let wait = client.room.gate.retryDelay(after: error, url: try? client.room.url("presence"), backoff: &backoff)
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
         }
     }
 
-    private func presenceStreamOnce() async {
+    /// One presence stream connection; returns why it ended (nil = closed / went idle).
+    private func presenceStreamOnce() async -> Error? {
         let stream = client.presenceStream()
         lastPresenceActivity = Date()
-        try? await withThrowingTaskGroup(of: Void.self) { group in
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
                 for try await ev in stream { await self.handlePresence(ev) }
                 throw StreamEnd.closed
@@ -604,6 +670,10 @@ public final class PairChannel {
             }
             defer { group.cancelAll() }
             try await group.next()
+            }
+            return nil
+        } catch {
+            return error is StreamEnd ? nil : error
         }
     }
 
@@ -630,11 +700,6 @@ public final class PairChannel {
     private nonisolated static func putActivity(_ client: FirebaseClient, role: Role, device: String?, record: DeviceActivityRecord?) async -> Bool {
         guard let device, let record else { return false }
         do { try await client.putDeviceActivity(role, device: device, record: record); return true } catch { return false }
-    }
-
-    private nonisolated static func heartbeat(_ client: FirebaseClient, role: Role, dnd: DNDStatus?, focus: FocusStatus?, identity: PresenceIdentity?, app: String?, place: WeatherPlace?, look: PresenceLook?, if due: Bool) async {
-        guard due else { return }
-        try? await client.heartbeat(role, dnd: dnd, focus: focus, identity: identity, app: app, place: place, look: look)
     }
 
     private func applyMySeat(_ info: PresenceInfo?, at now: TimeInterval) {
@@ -684,6 +749,12 @@ public final class PairChannel {
     /// Returns nil when the check failed (the caller keeps the last known value).
     public func refreshPartnerPresence(timeout: TimeInterval = 1.5) async -> Bool? {
         let client = client, partner = config.role.partner, threshold = presenceThresholdMs
+        if presenceStreamLive {
+            // v0.25.1 (relay load): hosted, the presence stream already holds TA's latest write — no GET needed.
+            let info = streamPresence(partner)
+            apply(info)
+            return Presence.isOnline(lastSeen: info?.lastSeen, now: nowMs(), thresholdMs: threshold)
+        }
         let seen: PresenceInfo?? = await withTaskGroup(of: PresenceInfo??.self) { group in
             group.addTask {
                 do { return .some(try await client.presence(partner)) }   // .some(nil) = never seen
@@ -720,8 +791,8 @@ public final class PairChannel {
         let activity = device == nil ? nil : deviceThrottle.signOff(nowMs: nowMs(), idleSeconds: idleSeconds?())
         if let activity { deviceThrottle.written(activity) }
         signedOff = true   // prelaunch-A: nothing may heartbeat over the sign-off
-        lookBeatTask?.cancel()
-        lookBeatTask = nil
+        changeWriteTask?.cancel()
+        changeWriteTask = nil
         cursorWriteTask?.cancel()   // the flush below replaces it
         cursorWriteTask = nil
         let done = DispatchSemaphore(value: 0)
@@ -745,16 +816,17 @@ public final class PairChannel {
         guard signedOff else { heartbeatNow(); return }
         signedOff = false
         guard !stopped, !tasks.isEmpty else { return }
+        writes = PresenceWritePolicy(keepAlive: keepAliveInterval)   // v0.25.1: the sign-off wrote lastSeen 0: write at once
         presenceTask?.cancel()
         presenceTask = Task { [weak self] in await self?.presenceLoop() }
         scheduleCursorWrite()
     }
 
-    /// Heartbeat immediately (after wake).
+    /// Heartbeat immediately (after wake, or a change people see). v0.25.1: through the write policy, so a burst of
+    /// changes is one write.
     public func heartbeatNow() {
         guard !signedOff else { return }   // prelaunch-A
-        let client = client, role = config.role, dnd = dnd, focus = publishedFocus, identity = identity, app = appVersion, place = place, look = look
-        Task { try? await client.heartbeat(role, dnd: dnd, focus: focus, identity: identity, app: app, place: place, look: look) }
+        requestWrite(urgent: true)
     }
 
     /// Reads this pair's Firebase Realtime Database footprint on demand (avoids burning quota on polling).
@@ -777,6 +849,19 @@ public final class PairChannel {
 
     // MARK: Outbox
 
+    /// The outbox is waiting between quick tries (a stream reconnection cuts it short).
+    private var flushWaiting = false
+    /// Failed tries of the message at the head of the outbox.
+    private var headTries = 0
+
+    private func retryOutboxNow() {
+        guard flushWaiting else { return }
+        flushTask?.cancel()
+        flushTask = nil
+        flushWaiting = false
+        flush()
+    }
+
     private func flush() {
         guard flushTask == nil, !stopped, !outbox.isEmpty else { return }
         flushGeneration += 1
@@ -786,25 +871,61 @@ public final class PairChannel {
                 do {
                     try await self.client.put(next)   // idempotent: same key on every retry
                     if self.outbox.first?.id == next.id { self.outbox.removeFirst() }
+                    self.headTries = 0
                     self.persistOutbox()
                 } catch {
                     if Task.isCancelled { break }
                     var status: Int?
                     if case .http(let code)? = error as? FirebaseError { status = code }
-                    switch OutboxPolicy.verdict(status: status, streamConnected: self.connectionState == .connected) {
-                    case .park:
-                        // The server refuses this very message for good: park it, carry on with the rest.
-                        NSLog("[lulu] send refused for good (HTTP %ld): parked a %@ message", status ?? 0, next.kind.rawValue)
-                        if self.outbox.first?.id == next.id { self.outbox.removeFirst() }
-                        if !self.failedIds.contains(next.id) { self.failedIds.append(next.id) }
-                        self.persistOutbox()
-                        self.onSendFailed?(next)
-                    case .retry:
-                        try? await Task.sleep(nanoseconds: UInt64(Self.outboxRetryInterval * 1_000_000_000))
+                    if OutboxPolicy.verdict(status: status, streamConnected: self.connectionState == .connected) == .park {
+                        // The server refuses this very message for good: 「没发出去」, carry on with the rest.
+                        NSLog("[lulu] send refused for good (HTTP %ld): a %@ message did not go out", status ?? 0, next.kind.rawValue)
+                        self.markFailed(next, trouble: nil)
+                        continue
                     }
+                    self.headTries += 1
+                    var throttled = false
+                    if case .throttled? = error as? FirebaseError { throttled = true }
+                    // v0.26: quick tries only; the relay holds us (too full) or they ran out → 「没发出去 · 重发」.
+                    guard let wait = SendRetry.delay(afterFailedTries: self.headTries, throttled: throttled, base: self.sendRetryBase) else {
+                        let trouble = self.linkTrouble(error, failures: self.headTries)
+                        NSLog("[lulu] send: a %@ message did not go out after %ld tries (%@)", next.kind.rawValue, self.headTries, trouble.rawValue)
+                        // The ones queued behind it waited through the same trouble: they did not go out either (else
+                        // each would take its own ≈ 14 s, one after the other).
+                        for m in self.outbox { self.markFailed(m, trouble: trouble) }
+                        continue
+                    }
+                    self.flushWaiting = true
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    if self.flushGeneration == generation { self.flushWaiting = false }
                 }
             }
             if let self, self.flushGeneration == generation { self.flushTask = nil }
         }
+    }
+
+    private func markFailed(_ m: Message, trouble: LinkTrouble?) {
+        outbox.removeAll { $0.id == m.id }
+        headTries = 0
+        if !failedIds.contains(m.id) { failedIds.append(m.id) }
+        persistOutbox()
+        onSendFailed?(m, trouble)
+        onUnsentChanged?()
+    }
+
+    /// 「重发」: a message of mine that did not go out is sent again as a NEW message (new ts and key — TA's stream only
+    /// takes messages newer than what TA has seen); the old one leaves the record. nil = `id` is not a failed message.
+    @discardableResult
+    public func resend(_ id: String) -> Message? {
+        guard !stopped, failedIds.contains(id), let old = history?.all().first(where: { $0.id == id }) else { return nil }
+        failedIds.removeAll { $0 == id }
+        history?.remove(ids: [id])
+        persistOutbox()
+        onUnsentChanged?()
+        var m = old
+        m.id = ""
+        m.ts = Int64(Date().timeIntervalSince1970 * 1000)
+        m.trip = Message.tripLocal   // no little world runs for a resend
+        return send(m)
     }
 }

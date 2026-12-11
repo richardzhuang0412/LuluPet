@@ -39,6 +39,7 @@ export class Visits {
     this.pendingMove = "hug";
     this.pendingHearts = false;
     this.pendingCouples = [];
+    this.pendingIntimate = false;
     this.pendingVisitorClip = null;
     this.pendingSounds = [];
     this.pendingFallback = [];
@@ -133,8 +134,10 @@ export class Visits {
     if (kw) reaction = { ...reaction, couples: kw, visitor: reaction?.visitor || {}, sounds: reaction?.sounds || [] };
     const label = msg.kind === "sticker" ? this.w.catalog.stickerById(msg.stickerId)?.label : null;
     const fb = msg.kind === "sticker" ? stickerSound(msg.stickerId) : null;
+    // v0.26: an intimate sticker the user chose (抱抱, 亲亲…) — friend mode may play an intimate couple clip for it.
+    const intimate = msg.kind === "sticker" && this.w.catalog.stickerById(msg.stickerId)?.intimate === true;
     return {
-      msg, kind: msg.kind, live: !!live, local, bubble: bubble ?? null,
+      msg, kind: msg.kind, live: !!live, local, bubble: bubble ?? null, intimate,
       move: coupleMove(msg.kind, msg.text, label),
       reaction, sounds: reaction?.sounds || [], fallback: fb ? [fb] : [], outfit: msg.outfit,
       done: null,
@@ -201,6 +204,7 @@ export class Visits {
     this.pendingMove = e.move;
     this.pendingHearts = e.kind === "poke";
     this.pendingCouples = e.reaction?.couples || [];
+    this.pendingIntimate = !!e.intimate;
     this.pendingVisitorClip = this.pickVisitorClip(e);
     this.pendingPrank = isPrank(e.reaction) ? { reaction: e.reaction, local: !!e.local, seed: e.msg?.ts ?? 0 } : null;   // 「放个屁」
     this.pendingSounds = e.sounds;
@@ -273,8 +277,9 @@ export class Visits {
     if (this.state !== "entering" || !this.visitor) return;
     this.state = "meeting";
     const p = this.w.policy();
-    const policy = { allowsCoupleClips: !!p.allowsCoupleClips && this.w.myCharacter !== this.visitorCharacter, allowsIntimate: !!p.allowsIntimate };
-    const name = meetingCouple({ pool: this.pendingCouples, preferred: this.pendingMove, couples: this.w.catalog.couples, policy, last: this.lastCouple, roll: rollOf });
+    const policy = { allowsCoupleClips: !!p.allowsCoupleClips && this.w.myCharacter !== this.visitorCharacter, allowsIntimate: !!p.allowsIntimate, autoIntimate: !!p.autoIntimate };
+    const name = meetingCouple({ pool: this.pendingCouples, preferred: this.pendingMove, couples: this.w.catalog.couples, policy, last: this.lastCouple, roll: rollOf,
+      explicit: this.pendingIntimate });
     this.lastCouple = name ?? "none";
     const cc = name ? this.w.catalog.couple(name) : null;
     // v0.25 prank: no couple clip, no hearts, no happy sound — the prank clip (with its own bound sound) is the meeting.
@@ -482,7 +487,7 @@ export class Visits {
     this.state = "meeting";
     this.pendingDwell = Math.max(VISITS.bubbleDwellMs, this.stayUntil - this.now);
     const p = this.w.policy();
-    const policy = { allowsCoupleClips: !!p.allowsCoupleClips && this.w.myCharacter !== this.visitorCharacter, allowsIntimate: !!p.allowsIntimate };
+    const policy = { allowsCoupleClips: !!p.allowsCoupleClips && this.w.myCharacter !== this.visitorCharacter, allowsIntimate: !!p.allowsIntimate, autoIntimate: !!p.autoIntimate };
     const pool = ["hug", "kiss", "hug_sit", "kiss_sit"].filter((n) => this.w.catalog.couple(n));
     const name = meetingCouple({ pool, preferred: "hug", couples: this.w.catalog.couples, policy, last: this.lastCouple, roll: rollOf });
     this.lastCouple = name;

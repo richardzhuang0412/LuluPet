@@ -95,7 +95,7 @@ npm ci
 
 和 Mac 版、网页版用同一个 Firebase：
 
-1. 其中一个人按 [docs/firebase-setup.md](../docs/firebase-setup.md) 建好 Realtime Database，发布规则，复制数据库地址。
+1. 其中一个人按[帮助页的图文步骤](https://app.richzlulupet.com/help#firebase)（托盘「📖 双人 Firebase 配置教程」也打开它；文字版 [docs/firebase-setup.md](../docs/firebase-setup.md)）建好 Realtime Database，发布规则，复制数据库地址。
 2. 第一次打开桌宠时填数据库地址和 24 位配对码（可以在这里生成并复制给对方），再选座位：一个人噜噜座，一个人噜妹座。
 3. 如果你在 Mac 上已经用过这个配对，Windows 上选**和 Mac 同一个座位**。
 

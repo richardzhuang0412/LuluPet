@@ -89,16 +89,17 @@ export const focusActive = (focus, now) => presence.focusActive(focus, now);
 export const focusMinutesLeft = (focus, now) => presence.focusMinutesLeft(focus, now);
 
 export const stickerRules = {
-  shownBar: (stored, visible, counts, recent) => stickers.shownBar(stored, visible, counts, recent),
+  shownBar: (stored, visible, counts, recent, demoted = []) => stickers.shownBar(stored, visible, counts, recent, demoted),
   seedQuickBar: (favorites, counts, recent, library) => stickers.seedQuickBar(favorites, counts, recent, library),
   equipped: (id, stored, visible) => stickers.equipped(id, stored, visible),   // → {list, replaced}
   removed: (id, stored) => stickers.removed(id, stored),
   recorded: (id, ts, recent) => stickers.recorded(id, ts, recent),
-  visibleIds: (catalog, intimate) => stickers.visibleIds(catalog, intimate),
+  visibleIds: (catalog, intimate, friendFirst = false) => stickers.visibleIds(catalog, intimate, friendFirst),   // v0.26 friend: intimate last
+  demotedIds: (catalog, friendFirst) => stickers.demotedIds(catalog, friendFirst),
   grouped: (list) => stickers.grouped(list),                                    // → [{group, title, stickers}]
   // 搜表情: "" when only spaces / punctuation; results = visible stickers matching `query`, best first
   normalizeQuery: (q) => stickers.normalizeQuery(q),
-  searchResults: (query, catalog, visible, counts, recent) => stickers.searchResults(query, catalog, visible, counts, recent),
+  searchResults: (query, catalog, visible, counts, recent, demoted = []) => stickers.searchResults(query, catalog, visible, counts, recent, demoted),
   defaultFavorites: stickers.DEFAULT_FAVORITES,
 };
 
@@ -150,6 +151,10 @@ export const makeDeviceId = () => config.makeDeviceId(crypto.randomUUID());
 export const awayParts = (msgs, now, me) => away.summaryParts(away.summarize(msgs, now, me));
 export const isStaleAway = (m, now) => away.isStale(m, now);
 export const allowsIntimate = (myMode, partnerMode) => policy.allowsIntimate(myMode, partnerMode);
+/** v0.26: couple only — automatic choices (meeting pools, voice lines) may be intimate. */
+export const allowsIntimateAutomatically = (myMode, partnerMode) => policy.allowsIntimateAutomatically(myMode, partnerMode);
+/** v0.26 「朋友动作优先」: friend mode. */
+export const prefersFriendActions = (myMode, partnerMode) => policy.prefersFriendActions(myMode, partnerMode);
 
 /** My own reminders (Unix seconds; states are plain JSON, functions return new states). */
 export const reminders = {

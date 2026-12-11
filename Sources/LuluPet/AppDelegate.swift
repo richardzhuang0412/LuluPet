@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var demoPoke = false      // simulate an incoming poke shortly before the snapshot
         var demoNotice = false    // pretend the channel is misconfigured and show the notice
         var demoOffline = false   // pretend the network is down and show the offline hint
+        var demoLink: LinkTrouble?   // --demo-link busy|offline|unreachable: pin that connection trouble (snapshots)
+        var demoUnsent = false    // --demo-unsent: a message of mine that did not go out (「没发出去 · 重发」 + helper)
         var demoSettings = false  // open the settings window at launch
         var forceDark = false     // --force-dark: whole app in Dark Mode (to test panels)
         var selftestReopen = false // close Welcome without finishing, then reopen via the menu's 设置… and the Dock click; log which window shows
@@ -153,6 +155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "--demo-poke": demoPoke = true
                 case "--demo-notice": demoNotice = true
                 case "--demo-offline": demoOffline = true
+                case "--demo-link": demoLink = it.next().flatMap(LinkTrouble.init(rawValue:))
+                case "--demo-unsent": demoUnsent = true
                 case "--demo-settings": demoSettings = true
                 case "--selftest-paste": selftestPaste = true
                 case "--selftest-reopen": selftestReopen = true
@@ -563,9 +567,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.sendBubbleReply(text, to: item)
         }
         visits.onSound = { [weak self] keys, who in
-            self?.sound.playFirstAvailable(keys, visitor: who, allowIntimate: self?.contentPolicy.allowsIntimate ?? true)
+            self?.sound.playFirstAvailable(keys, visitor: who, allowIntimate: self?.contentPolicy.allowsIntimateAutomatically ?? true)
         }
-        // v0.11 friends: the visitor is the partner's character; intimate clips / sounds follow the policy.
+        // v0.11 friends: the visitor is the partner's character; intimate clips / sounds follow the policy (v0.26: friend
+        // mode plays an intimate clip only for an intimate sticker; intimate voice lines stay couple-only).
         visits.identity = { [weak self] in
             guard let self else { return (nil, .couple) }
             return (self.partnerIdentity?.character, self.contentPolicy)
@@ -721,11 +726,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if options.demoBubble || options.demoSticker { runDemoBubbles(text: options.demoBubble) }
         if options.demoSleep { pet?.setSleeping(true) }
-        if options.demoNotice || options.demoOffline {
-            connectionChanged(options.demoNotice ? .misconfigured("数据库地址有误 (HTTP 404)") : .offline)
+        if options.demoNotice || options.demoOffline || options.demoLink != nil {
+            connectionChanged(options.demoNotice ? .misconfigured("数据库地址有误 (HTTP 404)") : .offline(options.demoLink ?? .offline))
             if !options.demoCompose, !options.demoSettings {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.showNotConnectedNotice() }
             }
+        }
+        if options.demoUnsent {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.runDemoUnsent() }
         }
         if options.demoSettings {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.openSettings() }
@@ -935,6 +943,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let ch = PairChannel(config: cfg, store: store, history: history)
+        statusMenu.hosted = ch.isHosted
         if ch.isHosted { NSLog("[lulu] server: 噜噜中转 (%@), %@", HostedRelay.url(config: cfg, defaults: store.defaults), Redact.config(cfg)) }
         // --- v0.11: heartbeats carry who I am (character / mode / device); a second machine on my seat is noticed
         ch.setIdentity(character: cfg.myCharacter, mode: cfg.effectiveMode, device: store.deviceId)
@@ -976,11 +985,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, let ch, self.channel === ch else { return }   // prelaunch-A
             self.partnerOnlineChanged(online)
         }
-        // prelaunch-A: a message the server refused for good (parked, still in history): tell me once.
-        ch.onSendFailed = { [weak self, weak ch] _ in
+        // v0.26: a message that did not go out (quick tries used up, 噜噜中转 too full, refused): 「没发出去 · 重发」 in
+        // 记录, and once per session the helper next to the pet (hosted: 自建数据库 → 怎么建). Never sent later by itself.
+        ch.onSendFailed = { [weak self, weak ch] m, trouble in
             guard let self, let ch, self.channel === ch else { return }
-            self.pet?.showToast("有一条消息没发出去")
+            self.sendFailed(m, trouble: trouble, hosted: ch.isHosted)
         }
+        ch.onUnsentChanged = { NotificationCenter.default.post(name: HistoryModel.unsentDidChange, object: nil) }
         // prelaunch-A: a backlog of > 50 partner messages was folded (only the newest 50 reach `receive`; the older
         // ones are already in history, marked read) — say so once, they're in 记录.
         ch.onMessagesFolded = { [weak self, weak ch] count in
@@ -1001,7 +1012,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ch.dnd = dnd.status(now: wallClock)
         ch.onConnection = { [weak self, weak ch] state in
             // `--demo-notice` / `--demo-offline` pin a fake state for snapshots.
-            guard let self, let ch, self.channel === ch, !self.options.demoNotice, !self.options.demoOffline else { return }
+            guard let self, let ch, self.channel === ch, !self.options.demoNotice, !self.options.demoOffline, self.options.demoLink == nil else { return }
             self.connectionChanged(state)
         }
         ch.setPlace(weatherStore.myPlace)   // v0.12: heartbeats carry my city from the first one
@@ -1162,7 +1173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let theirChar = Role(rawValue: partnerCharacter().rawValue)
             let p = channel.partnerPresence
             let status = PartnerStatus(online: partnerOnline, neverSeen: channel.partnerNeverSeen, lastSeenMs: p?.lastSeen,
-                                       dnd: p?.dnd, focus: channel.partnerFocus)
+                                       dnd: p?.dnd, focus: channel.partnerFocus, link: linkTrouble, hosted: isHostedPair)
             rows.append(WeatherRow(id: "ta", label: "TA", avatar: theirChar.flatMap(avatar(for:)), emoji: "💛",
                                    place: weather.partnerPlace, snapshot: weather.partner, status: status))
         }
@@ -1517,6 +1528,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         apply(cfg)
     }
 
+    // MARK: v0.26 relay busy / 「没发出去 · 重发」
+
+    private var isHostedPair: Bool { config?.isHosted == true }
+    /// Why the server can't be reached right now (nil = connected / connecting / misconfigured).
+    private var linkTrouble: LinkTrouble? { if case .offline(let t)? = connection { return t }; return nil }
+    /// The helper under the first message of this session that did not go out (record), nil = none yet / resent.
+    private var unsentHelper: (id: String, line: UnsentHelpLine)?
+    /// `--demo-unsent`: ids of the fake failed messages.
+    private var demoUnsentIds: Set<String> = []
+    private var unsentIds: Set<String> { Set(channel?.failedIds ?? []).union(demoUnsentIds) }
+
+    /// The tiny warning under the compose title while the server can't be reached.
+    private var composeStatusNote: String? {
+        switch connection {
+        case .connected?, nil: return nil
+        case .offline(let t)?: return "⚠︎ " + t.statusLine(hosted: isHostedPair) + "，现在发可能发不出去"
+        default: return "⚠︎ 还没连上，现在发可能发不出去"
+        }
+    }
+
+    private func sendFailed(_ m: Message, trouble: LinkTrouble?, hosted: Bool) {
+        let h = UnsentHelp.line(trouble, hosted: hosted)
+        let line = UnsentHelpLine(text: h.text, link: h.link)
+        NSLog("[lulu] send failed: a %@ message did not go out (%@)", m.kind.rawValue, trouble?.rawValue ?? "refused")
+        visits.messageDidNotGoOut()
+        if unsentHelper == nil, OnceGate.unsentHelper.take() {
+            unsentHelper = (m.id, line)
+            if let pet {
+                let body = h.link ? h.text.replacingOccurrences(of: " → ", with: "") : h.text
+                notice.show(title: nil, body: body,
+                            actionTitle: h.link ? UnsentHelp.busyLink : "去重发",
+                            action: { [weak self] in
+                                if h.link { NSWorkspace.shared.open(UnsentHelp.helpURL) } else { self?.openCompose(tab: .history) }
+                            },
+                            beside: pet.spriteScreenRect)
+            }
+        } else {
+            pet?.showToast("有一条没发出去 · 在「记录」里可以重发")
+        }
+        NotificationCenter.default.post(name: HistoryModel.unsentDidChange, object: nil)
+    }
+
+    /// 「重发」 in 记录.
+    private func resendUnsent(_ id: String) {
+        if unsentHelper?.id == id { unsentHelper = nil }
+        if demoUnsentIds.remove(id) != nil {
+            NSLog("[lulu] demo: resend of a fake failed message")
+        } else if let m = channel?.resend(id) {
+            NSLog("[lulu] resend: a %@ message goes again as %@", m.kind.rawValue, m.id)
+        }
+        NotificationCenter.default.post(name: HistoryModel.unsentDidChange, object: nil)
+    }
+
+    /// `--demo-unsent`: one text of mine that did not go out (in history, marked failed), as a send failure.
+    private func runDemoUnsent() {
+        guard let role else { return }
+        var m = Message.text("今晚一起吃火锅吗？", from: role, ts: nowMs())
+        m.id = PushKey.generate(at: m.ts)
+        history.append(m)
+        demoUnsentIds.insert(m.id)
+        sendFailed(m, trouble: options.demoLink ?? .busy, hosted: isHostedPair || options.demoLink == .busy)
+    }
+
     private func connectionChanged(_ state: PairChannel.ConnectionState) {
         NSLog("[lulu] connection: %@", String(describing: state))
         connection = state
@@ -1545,8 +1619,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         body: "\(reason)\n请在设置里检查 配对码 和 数据库地址（两个人要填一样的）",
                         actionTitle: "去设置", action: { [weak self] in self?.openSettings() },
                         beside: pet.spriteScreenRect)
-        case .offline?, .connecting?:
-            notice.show(title: nil, body: "网络不太好，消息会在连上后自动送达 ✉️",
+        case .offline(let t)?:
+            // v0.26: the real reason (never 「网络断开」 while the network is fine); nothing is kept to send later.
+            notice.show(title: nil, body: t.statusLine(hosted: isHostedPair) + "，现在发的话可能发不出去",
+                        autoHide: 4, beside: pet.spriteScreenRect)
+        case .connecting?:
+            notice.show(title: nil, body: "还在连接，现在发的话可能发不出去",
                         autoHide: 3, beside: pet.spriteScreenRect)
         case .connected?, nil:
             break
@@ -2540,7 +2618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .init(kind: m.kind, bubble: item, move: Visits.coupleMove(for: m.kind, text: m.text, label: label), live: live,
                      reaction: reaction, sounds: reaction?.sounds ?? [], fallbackSounds: stickerSound,
                      outfit: local ? nil : (m.outfit ?? channel?.partnerPresence?.outfit), local: local,   // v0.14.2: no outfit on the message → what TA wears now
-                     seed: m.ts)
+                     seed: m.ts, intimate: m.kind == .sticker && m.stickerId.flatMap { id in stickers.stickers.first { $0.id == id } }?.intimate == true)
     }
 
     /// No visitor sprites: the v0.1 behaviour, on the home pet.
@@ -2549,7 +2627,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pet.playOnce(e.kind == .sticker || e.kind == .visit ? .happy : .react)
         if e.kind == .poke || e.kind == .visit { pet.showHearts() }
         sound.playFirstAvailable(e.kind == .poke ? [SoundEvent.poke.rawValue] : e.sounds + e.fallbackSounds + [SoundEvent.happy.rawValue],
-                                 allowIntimate: contentPolicy.allowsIntimate)
+                                 allowIntimate: contentPolicy.allowsIntimateAutomatically)
         if let b = e.bubble { bubble.enqueue(b) }
         petMoved()
     }
@@ -2807,10 +2885,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             partnerFocusNote = Visits.partnerFocusLine(name: partnerName, focus: FocusStatus(until: nowMs() + Int64(minutes * 60_000)), nowMs: nowMs())
         }
         let c = ComposeWindow(partnerName: partnerName, stickers: stickers, partnerFocusNote: partnerFocusNote,
-                              statusNote: connection == .connected ? nil : "⚠︎ 还没连上，发出的消息会先存着",
+                              statusNote: composeStatusNote,
                               partnerApp: partnerOnline == true ? channel?.partnerPresence?.app.flatMap { AppVersion($0)?.description } : nil,
                               history: .init(store: history, me: role, away: unseenAway, dndSpans: store.dndLog, awayTitle: unseenAwayTitle,
-                                             awaySincerity: unseenAwayTitle.hasPrefix("🔕")), tab: tab,
+                                             awaySincerity: unseenAwayTitle.hasPrefix("🔕"),
+                                             unsent: { [weak self] in self?.unsentIds ?? [] },
+                                             helper: { [weak self] in self?.unsentHelper },
+                                             onResend: { [weak self] id in self?.resendUnsent(id) }), tab: tab,
                               policy: contentPolicy, tools: tools.panel, weather: composeWeatherCard(), stickerPrefs: stickerPrefs)
         c.onOpenSettings = { [weak self] in self?.openSettings() }
         c.onOpenToolsSettings = { [weak self] in self?.tools.onOpenSettings?() }
@@ -2883,7 +2964,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             city: CityAccess(model: cityModel, set: { [weak self] in self?.setMyPlace($0) }, search: citySearch, partnerPlace: weather.partnerPlace,
                              setAuto: { [weak self] in self?.setAutoLocation($0) },
                              openLocationSettings: { [weak self] in self?.openLocationSettings() }),   // v0.12 / v0.14.1
-            stickers: StickerSettingsAccess(model: stickerPrefs, choices: ComposeWindow.choices(stickers, policy: contentPolicy)),   // v0.15.2
+            stickers: StickerSettingsAccess(model: stickerPrefs, choices: stickerPrefs.adopt(ComposeWindow.choices(stickers, policy: contentPolicy))),   // v0.15.2
             storage: makeStorageAccess(),
             group: groups.settings,
             deleteHostedData: (config ?? store.load())?.isHosted == true && config?.effectiveMode != .solo

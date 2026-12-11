@@ -22,7 +22,13 @@ const len = (s) => (s == null ? 0 : new TextEncoder().encode(s).length);
 
 export class SqlStore {
   constructor(adapter) {
-    this.db = adapter;
+    // v0.25.1: write statements are counted (≈ rows written: each one changes one row, plus an index entry when
+    // `pairs.last_write` moves) for the Node server's per-minute metrics line.
+    this.writeStatements = 0;
+    this.db = { ...adapter, run: (sql, ...args) => {
+      if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) this.writeStatements++;
+      return adapter.run(sql, ...args);
+    } };
     for (const s of SCHEMA) this.db.run(s);
   }
 
@@ -40,6 +46,10 @@ export class SqlStore {
        ON CONFLICT (rid) DO UPDATE SET last_write = excluded.last_write, bytes = MAX(0, bytes + ?)`,
       rid, now, now, delta, delta);
   }
+  /** v0.25.1: the byte count only (`last_write` and its index untouched). */
+  addBytes(rid, delta) {
+    this.db.run("UPDATE pairs SET bytes = MAX(0, bytes + ?) WHERE rid = ?", delta, rid);
+  }
   deletePair(rid) {
     this.db.run("DELETE FROM messages WHERE rid = ?", rid);
     this.db.run("DELETE FROM nodes WHERE rid = ?", rid);
@@ -54,7 +64,7 @@ export class SqlStore {
   totals() {
     // `pairs` counts every room; `groups` the group rooms among them (store keys "g:<id>", relay.js).
     const r = this.db.all("SELECT COUNT(*) AS pairs, COALESCE(SUM(bytes), 0) AS bytes, COALESCE(SUM(rid LIKE 'g:%'), 0) AS groups FROM pairs")[0];
-    return { pairs: Number(r.pairs), groups: Number(r.groups), bytes: Number(r.bytes) };
+    return { pairs: Number(r.pairs), groups: Number(r.groups), bytes: Number(r.bytes), writeStatements: this.writeStatements };
   }
 
   // ---- section/seat nodes ----

@@ -2,8 +2,17 @@ import AppKit
 import LuluCore
 import SwiftUI
 
+/// v0.26 the helper under a message that did not go out (`UnsentHelp.line`): text, and whether 「怎么建」 follows.
+struct UnsentHelpLine: Equatable {
+    var text: String
+    var link: Bool
+}
+
 /// v0.4「记录」tab data: pages of HistoryStore, newest at the bottom.
 final class HistoryModel: ObservableObject {
+    /// v0.26: posted (object nil) when a message failed / was sent again: open records re-read `source.unsent`.
+    static let unsentDidChange = Notification.Name("LuluPet.UnsentDidChange")
+
     static let pageSize = 200
     /// Hidden `--demo-history-day N`: after opening, scroll so the separator of N days ago is at the top.
     nonisolated(unsafe) static var demoScrollToDaysAgo: Int?
@@ -19,7 +28,11 @@ final class HistoryModel: ObservableObject {
     @Published var anchor: String?
     /// Incremented whenever live messages arrive so the chat view scrolls to the bottom.
     @Published private(set) var scrollBottomTick = 0
+    /// v0.26: my messages that did not go out, and the helper (under the first of this session).
+    @Published private(set) var unsent: Set<String> = []
+    @Published private(set) var helper: (id: String, line: UnsentHelpLine)?
     private var changeObserver: NSObjectProtocol?
+    private var unsentObserver: NSObjectProtocol?
 
     init(source: ComposeWindow.HistorySource, thumbnails: [String: NSImage], labels: [String: String], stickers: [ComposeWindow.StickerChoice] = []) {
         self.source = source
@@ -30,10 +43,22 @@ final class HistoryModel: ObservableObject {
         changeObserver = NotificationCenter.default.addObserver(forName: HistoryStore.didChangeNotification, object: source.store, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadLatest() }
         }
+        unsentObserver = NotificationCenter.default.addObserver(forName: Self.unsentDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadUnsent() }
+        }
+        reloadUnsent()
     }
 
     deinit {
         if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) }
+        if let unsentObserver { NotificationCenter.default.removeObserver(unsentObserver) }
+    }
+
+    func reloadUnsent() {
+        let u = source.unsent()
+        if u != unsent { unsent = u }
+        let h = source.helper()
+        if h?.id != helper?.id || h?.line != helper?.line { helper = h }
     }
 
     func loadIfNeeded() {
@@ -294,6 +319,46 @@ struct HistoryPane: View {
     @ViewBuilder
     private func messageRow(_ m: Message) -> some View {
         let mine = m.from == model.source.me
+        if mine && model.unsent.contains(m.id) {
+            VStack(alignment: .trailing, spacing: 3) {
+                bubbleRow(m, mine: true).opacity(0.75)
+                Button { model.source.onResend?(m.id) } label: {
+                    Text(UnsentHelp.retry)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .underline()
+                        .foregroundStyle(Self.failRed)
+                }
+                .buttonStyle(.plain)
+                .help("再发一次")
+                .padding(.horizontal, 8)
+                if let h = model.helper, h.id == m.id { helperLine(h.line) }
+            }
+        } else {
+            bubbleRow(m, mine: mine)
+        }
+    }
+
+    private static let failRed = Color(red: 0.82, green: 0.27, blue: 0.22)
+
+    /// v0.26: 「噜噜中转现在太挤了，这条没发出去。…→ 怎么建」 (or the plain wording).
+    private func helperLine(_ line: UnsentHelpLine) -> some View {
+        (Text(line.text) + (line.link ? Text(UnsentHelp.busyLink).underline().foregroundColor(Self.accent) : Text("")))
+            .font(.system(size: 11, design: .rounded))
+            .foregroundStyle(Color(white: 0.35))
+            .fixedSize(horizontal: false, vertical: true)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color(red: 1.0, green: 0.95, blue: 0.9)))
+            .contentShape(Rectangle())
+            .onTapGesture { if line.link { NSWorkspace.shared.open(UnsentHelp.helpURL) } }
+            .help(line.link ? "打开帮助：怎么建自己的数据库" : "")
+            .padding(.horizontal, 6)
+    }
+
+    @ViewBuilder
+    private func bubbleRow(_ m: Message, mine: Bool) -> some View {
         HStack(alignment: .bottom, spacing: 4) {
             if mine {
                 Spacer(minLength: 40)

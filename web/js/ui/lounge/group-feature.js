@@ -17,6 +17,7 @@ import {
 import { relayURLFrom } from "../../core/hosted.js";
 import { groupDeviceId } from "../../core/group-seat.js";
 import { validateDatabaseURL } from "../../core/config.js";
+import { loungeLinkNote } from "../../core/link.js";
 import { url as assetURL, getManifest, stickerList, stickerById, thumbEl, outfitIds, outfitLabel } from "../assets.js";
 
 const KEY = "lulupet." + GROUP_STORAGE_KEY;
@@ -283,7 +284,7 @@ export function createGroupFeature({ deviceId, isQuiet = () => false, openRoom =
         h("button.btn.small", { type: "button", onclick: () => { revealed = !revealed; rerender(); } }, revealed ? "隐藏" : "显示"),
         h("button.btn.small", { type: "button", onclick: async () => { try { await copyText(invite); toast("邀请文字复制好啦"); } catch { toast("没复制上，稍后再试"); } } }, "复制邀请")),
       row("放在", config.server === "firebase" ? `自己的 Firebase（${config.databaseURL.replace(/^https?:\/\//, "")}）` : "噜噜中转（端到端加密）"),
-      st && st !== "connected" ? note(reason ?? ({ connecting: "连接中…", polling: "慢速同步中", offline: "断网了，重连中", elsewhere: "在这台电脑的另一个标签页里连着" }[st] ?? st)) : null,
+      st && st !== "connected" ? note(reason ?? ({ connecting: "连接中…", polling: "慢速同步中", offline: loungeLinkNote(channel?.trouble ?? "unreachable"), elsewhere: "在这台电脑的另一个标签页里连着" }[st] ?? st)) : null,
       channel?.yielding ? note("你的另一台设备正在用：客厅里你的宠物跟着那台走（在这里拖一下宠物就换到这台）") : null,
       h("div.set-note", "成员（", String(members.length), " / 8）"),
       h("div.lg-members", members.sort((a, b) => a.slot.localeCompare(b.slot)).map((m) => {

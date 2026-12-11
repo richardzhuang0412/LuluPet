@@ -197,12 +197,14 @@ func runGroupSyncTests() async {
         let c = GroupChannel(config: GroupConfig(code: code, server: .hosted, slot: "m1", k: me.k, joinedAt: 1, profile: profile), client: client, history: h, device: "MAC-A")
         c.sendRetryBase = 0.01
         var failed: [String] = []
-        c.onSendFailed = { failed.append($0.id) }
+        var troubles: [LinkTrouble?] = []
+        c.onSendFailed = { m, t in failed.append(m.id); troubles.append(t) }
         let m = c.send(.text, to: "m2", extra: ["text": .string("没网的时候")])
         check(h.unsent == [m.id] && c.sending == [m.id], "unsent: in flight → unsent + sending (shown normally)")
         for _ in 0..<200 where failed.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
         let puts = StubProtocol.requests.filter { $0.method == "PUT" }.count
         check(failed == [m.id] && h.unsent == [m.id] && c.sending.isEmpty && puts == 4, "unsent: 4 tries, then failed and still unsent (\(puts) PUTs)")
+        check(troubles == [.busy] && c.trouble == .busy && c.state == .offline, "v0.26 group: hosted 503 = 中转太挤了 (\(troubles), \(String(describing: c.trouble)))")
         check(GroupHistoryStore(directory: dir).unsent == [m.id], "unsent: survives a restart (unsent.json next to the record)")
         _ = c.send(.emote, extra: ["emote": .string("wave")])
         for _ in 0..<200 where failed.count < 2 { try? await Task.sleep(nanoseconds: 10_000_000) }
@@ -217,6 +219,20 @@ func runGroupSyncTests() async {
         check(c.resend(m.id) == nil, "resend: only an unsent message")
         check(GroupHistoryStore(directory: dir).all().map(\.id).contains(fresh?.id ?? "-") && !GroupHistoryStore(directory: dir).all().contains { $0.id == m.id },
               "resend: the record file is rewritten")
+
+        // v0.26: the relay says 429 + Retry-After → no more tries, 「没发出去」 at once (busy); the next send sends nothing
+        reset(["PUT \(base)/messages/*": .init(status: 429, body: "{}", headers: ["Retry-After": "600"])])
+        failed = []; troubles = []
+        let held = c.send(.text, extra: ["text": .string("挤")])
+        for _ in 0..<200 where failed.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(failed == [held.id] && troubles == [.busy] && StubProtocol.requests.filter { $0.method == "PUT" }.count == 1,
+              "v0.26 group: a 429 hold fails the line at once after one PUT (\(StubProtocol.requests.count) requests)")
+        let held2 = c.send(.text, extra: ["text": .string("还挤")])
+        for _ in 0..<200 where failed.count < 2 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(failed.last == held2.id && StubProtocol.requests.filter { $0.method == "PUT" }.count == 1, "v0.26 group: during the hold nothing reaches the relay")
+        RelayGate.shared.reset()
+        h.clearUnsent([held.id, held2.id])
+        reset(["PUT \(base)/messages/*": .init(status: 200, body: "{}")])
 
         // a send that looked failed (timeout) but reached the server: its echo from the stream clears it
         let late = GroupMessage.make(.text, from: me, ts: (h.newestTs ?? 0) + 5, extra: ["text": .string("晚到的")])
@@ -240,4 +256,26 @@ func runGroupSyncTests() async {
     let droppedBefore = client.dropped.count("group message")
     let gone = client.messages(from: SSEEvent(event: "patch", data: jsonText(["path": "/", "data": ["a": NSNull(), "b": NSNull()]])))
     check(gone?.messages.isEmpty == true && client.dropped.count("group message") == droppedBefore, "messages: deletions (null children) are not counted as broken envelopes")
+
+    // MARK: v0.25.1 relay load: in use → every heartbeatInterval; idle (no input since the last write) → twice as long
+    func beats(idle: TimeInterval) async -> Int {
+        reset(["PATCH \(base)/presence/m1.json": .init(status: 200, body: "{}"),
+               "GET \(base)/members.json": .init(status: 200, body: jsonText(["m1": try! me.seal(sealer)])),
+               "GET \(base)/meta.json": .init(status: 200, body: "null"),
+               "GET \(base)/meta/closed.json": .init(status: 200, body: "null")])
+        let h = GroupHistoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("lulu-gsync-\(UUID().uuidString)"))
+        let c = GroupChannel(config: GroupConfig(code: code, server: .hosted, slot: "m1", k: me.k, joinedAt: 1, profile: profile), client: client, history: h, device: "MAC-A")
+        c.heartbeatInterval = 1
+        let lastInput = Date().addingTimeInterval(-idle)
+        c.idleSeconds = { idle == 0 ? 0 : Date().timeIntervalSince(lastInput) }   // HID idle grows while nobody types
+        c.start()
+        c.handlePresence(SSEEvent(event: "put", data: jsonText(["path": "/", "data": NSNull()])))   // snapshot: the first write
+        try? await Task.sleep(nanoseconds: 3_400_000_000)
+        let n = c.presenceWrites
+        c.stop()
+        h.deleteAll()
+        return n
+    }
+    let active = await beats(idle: 0), idle = await beats(idle: 600)
+    check(active >= 3 && idle == 2, "group: in use every interval (\(active) writes in 3.4 s), idle every 2 × interval (\(idle))")
 }

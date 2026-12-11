@@ -14,7 +14,7 @@
 //   db.get / put / patch / del / openEventSource   (firebase.js interface)
 //   db.delPair()   hosted only: DELETE /pairs/<routingId>.json (「删除我们在中转上的数据」)
 
-import { createFirebase, FirebaseError } from "./firebase.js";
+import { createFirebase, FirebaseError, gateFor } from "./firebase.js";
 import { parseHostedCode, derive, seal, open, sealMessage } from "../core/e2e.js";
 import { pushHint, splitPresence, joinPresence } from "../core/hosted.js";
 
@@ -205,6 +205,9 @@ function createSealedDb(config, { fetch, EventSource }) {
     hosted: true,
     stats,
     ready: ready.then(() => undefined),
+    retryIn: () => gateFor(config.databaseURL, fetch).blockedFor(),
+    serverTrouble: () => gateFor(config.databaseURL, fetch).serverTrouble(),   // v0.25.1: the server's back-off (core/retry.js)
+    netFailures: () => gateFor(config.databaseURL, fetch).netFailures,
     async get(path, opts = {}) {
       const { keys, fb } = await ready;
       return openAt(keys, path, await fb.get(path, opts), stats);

@@ -23,6 +23,7 @@ import {
 } from "../core/group.js";
 import { groupErrorReason, groupFeedReason, cleanProfile } from "../core/group-config.js";
 import { MessageFeed, FirebaseError } from "./firebase.js";
+import { classifyLink } from "../core/link.js";
 import { createGroupDb } from "./group-db.js";
 import { createLocalStore } from "./store.js";
 import { PresenceStream } from "./presence-stream.js";
@@ -30,7 +31,10 @@ import { createScheduler } from "./scheduler.js";
 
 export const GROUP_LOCK_NAME = "lulupet-group";
 export const GROUP_TIMING = Object.freeze({
-  heartbeatMs: HEARTBEAT_MS,   // PATCH presence/<slot> every 45 s, and at once when the inner presence changes
+  heartbeatMs: HEARTBEAT_MS,   // PATCH presence/<slot> every 45 s while this device is in use, and at once when the inner
+                               // presence changes; v0.25.1: ×idleKeepAliveFactor (90 s) when there was no input since
+  idleKeepAliveFactor: 2,      // the last write (GroupPresence.idleKeepAliveFactor; online window 120 s)
+  beatRetryMs: 10_000,         // a failed heartbeat: again after 10 s, doubling (at most a keep-alive later)
   lookMinMs: 1500,             // … but not more often than this for look changes
   presencePollMs: 15_000,      // fallback GET of presence while the stream is not live
   cursorWriteMs: 5000,
@@ -50,7 +54,7 @@ export const DELETED_REASON = "这个群已经被删掉了（有人点了「删�
 
 export class GroupChannel extends EventTarget {
   constructor({ config, deviceId, store, log = null, fetch, EventSource, scheduler, timing = {}, lock = true,
-                lockName = GROUP_LOCK_NAME, lifecycle, isHidden, now, activeAt } = {}) {
+                lockName = GROUP_LOCK_NAME, lifecycle, isHidden, now, activeAt, isOnline } = {}) {
     super();
     this.config = config;
     this.slot = config.slot;
@@ -67,6 +71,7 @@ export class GroupChannel extends EventTarget {
     this.lifecycle = lifecycle ?? (typeof window !== "undefined" && typeof document !== "undefined");
     this.isHidden = isHidden;
     this.clock = now ?? (() => Date.now());
+    this.isOnline = isOnline ?? (() => globalThis.navigator?.onLine !== false);
     // Last keyboard / mouse input on this device (ms). Default: noteInput() calls; Windows passes the system idle time.
     this.lastInput = this.clock();
     this.activeAtFn = activeAt ?? (() => this.lastInput);
@@ -103,6 +108,17 @@ export class GroupChannel extends EventTarget {
 
   get state() { return this._state; }
   get reason() { return this._reason; }
+  /** v0.26: while state is "offline": "offline" (no network here) | "busy" (噜噜中转 too full) | "unreachable". */
+  get trouble() { return this._trouble ?? null; }
+  /** v0.26: the group lives on 噜噜中转 (not an own Firebase). */
+  get isHosted() { return this.config.server !== "firebase"; }
+  /** v0.26: why the server can't be reached (core/link.js), from `e` and what this server's gate saw. */
+  linkTrouble(e = null) {
+    const held = (this.db.retryIn?.() ?? 0) > 0;
+    const status = e?.status ?? (this.db.serverTrouble?.() ? 503 : null);
+    return classifyLink({ kind: held ? "throttled" : e?.kind ?? null, status, online: this.isOnline(),
+      failures: this.db.netFailures?.() ?? 0, hosted: this.isHosted });
+  }
   get running() { return this.session !== null; }
   /** Can this device write (heartbeat, room)? */
   get writing() { return this.canWrite && this.presenceLoaded && !this.yielding; }
@@ -115,11 +131,12 @@ export class GroupChannel extends EventTarget {
   me() { return { ...this.profile, slot: this.slot, k: this.k }; }
 
   emit(type, detail = {}) { this.dispatchEvent(new CustomEvent(type, { detail })); }
-  setState(state, reason = null) {
-    if (this._state === state && this._reason === reason) return;
+  setState(state, reason = null, trouble = null) {
+    if (this._state === state && this._reason === reason && (this._trouble ?? null) === trouble) return;
     this._state = state;
     this._reason = reason;
-    this.emit("connection", { state, reason });
+    this._trouble = trouble;
+    this.emit("connection", trouble ? { state, reason, trouble } : { state, reason });
   }
 
   online(slot, now = this.clock()) { return groupOnline(this.presence[slot]?.lastSeen, now); }
@@ -172,7 +189,8 @@ export class GroupChannel extends EventTarget {
       onBatch: (children, backlog) => { if (s === this.session) this.handleBatch(children, backlog); },
       onState: (state, reason) => {
         if (s !== this.session || this.halted()) return;
-        this.setState(state, state === "misconfigured" ? groupFeedReason(reason, this.config.server) : reason);
+        this.setState(state, state === "misconfigured" ? groupFeedReason(reason, this.config.server) : reason,
+          state === "offline" ? this.linkTrouble() : null);
       },
       sched: this.sched, timing: this.feedTiming, isHidden: this.isHidden,
     });
@@ -265,8 +283,10 @@ export class GroupChannel extends EventTarget {
 
   tick(s) {
     if (s !== this.session) return;
-    this.beat();
-    this.later(() => this.tick(s), this.t.heartbeatMs);
+    const now = this.clock();
+    const every = this.activeAt() > this.lastBeatAt ? this.t.heartbeatMs : this.t.heartbeatMs * this.t.idleKeepAliveFactor;
+    if (now - this.lastBeatAt >= every || now >= (this.retryAt ?? Infinity)) this.beat();
+    this.later(() => this.tick(s), Math.min(5000, this.t.heartbeatMs));
   }
 
   async presenceTick(s) {
@@ -408,8 +428,13 @@ export class GroupChannel extends EventTarget {
       // Our own write is what the stream will echo: count it now, so the seat rule sees this device as the holder.
       this.presence[this.slot] = { ...(this.presence[this.slot] ?? {}), ...body };
       this.checkYield();
+      this.beatFailures = 0;
+      this.retryAt = Infinity;
       return true;
     } catch (e) {
+      // v0.25.1: retry in 10 s, doubling, at most a keep-alive later; a hold of the server makes it fail locally
+      this.beatFailures = (this.beatFailures ?? 0) + 1;
+      this.retryAt = this.clock() + Math.min(this.t.beatRetryMs * 2 ** Math.min(this.beatFailures - 1, 20), this.t.heartbeatMs);
       const reason = groupErrorReason(e, this.config.server);
       if (e instanceof FirebaseError && reason && e.status !== 429) this.refreshMeta().then(() => this.refreshMembers()).catch(() => {});
       return false;
@@ -455,20 +480,24 @@ export class GroupChannel extends EventTarget {
     const out = { ...msg, id };
     this.emit("sent", { msg: out });
     const retryMs = this.t.sendRetryMs ?? 800;
+    let lastErr = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         await this.db.put(`messages/${id}`, msg, { timeoutMs: 20_000 });
         this.emit("sendOk", { id });
         return out;
       } catch (e) {
-        if (e instanceof FirebaseError && e.kind === "http") break;
+        lastErr = e;
+        if (e instanceof FirebaseError && (e.kind === "http" || e.kind === "throttled")) break;   // v0.26: held → at once
         await new Promise((r) => setTimeout(r, retryMs * (attempt + 1)));
       }
     }
     // Kept (across restarts) until it is sent again, or its echo shows it went out after all.
     this.outbox = [...this.outbox.filter((m) => m.id !== id), out].slice(-OUTBOX_MAX);
     this.store?.set("outbox", this.outbox);
-    this.emit("sendFailed", { msg: out });
+    // v0.26: why (「噜噜中转现在太挤了」 helper / plain network line); null = the server refused this message.
+    const refused = lastErr instanceof FirebaseError && lastErr.kind === "http" && lastErr.status >= 400 && lastErr.status < 500 && lastErr.status !== 429;
+    this.emit("sendFailed", { msg: out, trouble: refused ? null : this.linkTrouble(lastErr) });
     throw new Error("send failed");
   }
 

@@ -10,7 +10,9 @@ public enum PartnerBadge {
     }
 
     public static func make(online: Bool?, neverSeen: Bool, lastSeenMs: Int64?, dnd: DNDStatus?, focus: FocusStatus?,
-                            nowMs: Int64, calendar: Calendar = .current) -> Badge {
+                            nowMs: Int64, calendar: Calendar = .current, link: LinkTrouble? = nil, hosted: Bool = false) -> Badge {
+        // v0.26: while we can't reach the server, what we last read about TA is stale: say so, not 🟢 在线.
+        if let link { return link.badge(hosted: hosted) }
         if neverSeen { return Badge(dot: "⚪️", text: "还没上线过") }
         if online == true {
             if let dnd, dnd.untilMs == 0 || nowMs < dnd.untilMs {

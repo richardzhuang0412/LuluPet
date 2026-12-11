@@ -304,6 +304,17 @@ test("settings 座位 row: the web names the Mac; Windows only when a Mac is (or
   assert.equal(W.seat.seatRowText("噜妹"), webSeatRow("噜妹"));
 });
 
+test("main.js: 「双人 Firebase 配置教程」 opens the web help page's #firebase section in the browser", async () => {
+  const main = src(join(WIN, "main.js"));
+  const { HELP_URL } = await import("../js/ui/help.js");
+  const m = /const FIREBASE_GUIDE_URL = "([^"]+)";/.exec(main);
+  assert.ok(m, "FIREBASE_GUIDE_URL");
+  assert.equal(m[1], HELP_URL + "#firebase");
+  const fn = main.slice(main.indexOf("function openFirebaseGuide()"), main.indexOf("function openFirebaseGuide()") + 200);
+  assert.match(fn, /isWebURL\(FIREBASE_GUIDE_URL\)\) shell\.openExternal\(FIREBASE_GUIDE_URL\)/);
+  assert.doesNotMatch(fn, /openPath|firebase-setup\.md/);
+});
+
 test("main.js: native dialogs say 噜噜桌宠 while userData stays put; idle detection is granted (no address bar to fix it)", () => {
   const main = src(join(WIN, "main.js"));
   const named = main.indexOf('app.setName("噜噜桌宠")');

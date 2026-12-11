@@ -4,7 +4,8 @@ public struct Sticker: Codable, Sendable, Identifiable {
     public var id: String
     public var label: String
     public var file: String
-    /// v0.11: a kiss / hug / cuddle sticker, hidden in friend mode (`ContentPolicy.allowsSticker`). Absent = false.
+    /// v0.11: a kiss / hug / cuddle sticker (absent = false). v0.26: hidden only in solo; friend mode lists it after the
+    /// friend stickers (`ContentPolicy.orderedStickers`); groups never show it.
     public var intimate: Bool
     /// v0.15: the「更多表情」 section (`StickerGroup` raw value); absent / unknown = 「其他」.
     public var group: String?

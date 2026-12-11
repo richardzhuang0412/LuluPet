@@ -225,7 +225,7 @@ test("vectors v2: visits", () => {
   for (const c of v.coupleMove) assert.equal(V.coupleMove(c.kind, c.text, c.label), c.expect, name(c));
   for (const c of v.keywordCouples) assert.deepEqual(V.keywordCouples(c.text), c.expect);
   for (const c of v.meeting) {
-    assert.equal(V.meetingCouple({ pool: c.pool, preferred: c.preferred, couples: v.couples, policy: c.policy, last: c.last, rand: scripted(c.rands) }), c.expect, name(c));
+    assert.equal(V.meetingCouple({ pool: c.pool, preferred: c.preferred, couples: v.couples, policy: c.policy, last: c.last, rand: scripted(c.rands), explicit: c.explicit === true }), c.expect, name(c));
   }
   for (const c of v.timing) {
     assert.deepEqual([V.dwell(c.kind), V.deliveryAway(c.kind), V.sendsWhenOffline(c.kind)], [c.dwell, c.deliveryAway, c.sendsWhenOffline], c.kind);

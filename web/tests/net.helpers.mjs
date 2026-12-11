@@ -184,7 +184,7 @@ export async function waitFor(pred, { timeout = 5000, step = 20, what = "conditi
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Records every channel event as {type, detail}. */
-export function record(ch, types = ["connection", "message", "backlog", "folded", "partner", "mySeat", "parked", "sent", "own"]) {
+export function record(ch, types = ["connection", "message", "backlog", "folded", "partner", "mySeat", "parked", "sent", "own", "sendFailed", "sendOk", "unsent"]) {
   const log = [];
   for (const t of types) ch.addEventListener(t, (e) => log.push({ type: t, detail: e.detail }));
   log.of = (t) => log.filter((x) => x.type === t).map((x) => x.detail);
@@ -196,7 +196,7 @@ export const FAST = {
   seatCheckMs: 150,
   heartbeatMs: 300,
   partnerPollMs: 150,
-  outboxRetryMs: 150,
+  sendRetryMs: 150,
   cursorWriteMs: 600,
   feed: { backoffMinMs: 100, backoffMaxMs: 400, misconfiguredRetryMs: 500, firstPutTimeoutMs: 2000, pollVisibleMs: 150, pollHiddenMs: 300, sseRetryMs: 60_000, idleTimeoutMs: 10_000 },
 };

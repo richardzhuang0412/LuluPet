@@ -9,7 +9,7 @@ import { v2, TZ } from "./deps.js";
 import { store } from "./store.js";
 import { isActive } from "./activity.js";
 
-const SETTINGS_EVERY_MS = 10 * 60_000;
+const SETTINGS_EVERY_MS = 30 * 60_000;   // v0.25.1 (was 10 min)
 const KEEP_DAYS = 14;
 const DEFAULT_COUNT = 4;
 
@@ -196,8 +196,15 @@ export function createEyedrops({ sync, deviceId, scheduler, show, hide, onChange
   const progress = () => E.progress(settings, days, now(), TZ, E.decodeNag(nag, now()));
 
   setInterval(() => replan(), 60_000);
-  setInterval(() => pullSettings(), SETTINGS_EVERY_MS);
-  if (sync) pullSettings(); else replan();
+  // v0.25.1: every 30 min (was 10) — one GET per device that rarely finds a change — and when the page comes back to
+  // the front after a while (a change made on the Mac meanwhile shows up then).
+  let lastPull = Date.now();
+  const pull = () => { lastPull = Date.now(); return pullSettings(); };
+  setInterval(() => pull(), SETTINGS_EVERY_MS);
+  globalThis.document?.addEventListener?.("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Date.now() - lastPull > 5 * 60_000) pull();
+  });
+  if (sync) pull(); else replan();
 
   return {
     settings: () => settings,

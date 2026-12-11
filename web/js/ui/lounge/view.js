@@ -11,6 +11,8 @@ import { colorOf, FORMER_COLOR, TEXT_MAX } from "../../core/group.js";
 import { SpritePlayer } from "../world/sprite.js";
 import { createTimers } from "../world/timers.js";
 import { clipFor, restClip, idleHeightOf, fidgetsOf, EMOTES } from "./clips.js";
+import { loungeLinkNote } from "../../core/link.js";
+import { unsentHelpEl } from "../unsent.js";
 
 export const SIZES = Object.freeze({ S: { pet: 60, stage: 150 }, M: { pet: 88, stage: 210 }, L: { pet: 116, stage: 262 } });
 const SIZE_KEY = "lulupet.loungeSize";
@@ -37,7 +39,7 @@ const writeSize = (s) => { try { localStorage.setItem(SIZE_KEY, JSON.stringify(s
  * byId(id), thumb(sticker, px, doc)} (non-intimate list only); canPopout: show ⧉; standalone: the Windows window
  * (no collapse button: the window itself is the room).
  */
-export function createLoungeView({ doc = document, port, manifest, url, stickers, canPopout = false, standalone = false, viewId = "v" + Math.random().toString(36).slice(2, 8) }) {
+export function createLoungeView({ doc = document, port, manifest, url, stickers, canPopout = false, standalone = false, publicHelp = false, viewId = "v" + Math.random().toString(36).slice(2, 8) }) {
   const win = doc.defaultView;
   const timers = createTimers(win);
   const model = new RoomModel();
@@ -128,7 +130,8 @@ export function createLoungeView({ doc = document, port, manifest, url, stickers
     el.dataset.writing = s?.writing ? "1" : "0";   // this device writes my pet now (seat rule)
     const on = (s?.members ?? []).filter((m) => m.online);
     nameEl.textContent = `🏠 ${s?.name || "客厅"}`;
-    whoEl.textContent = s ? `${on.length} 人在` + (s.state === "offline" ? " · 断网了，重连中" : s.state === "polling" ? " · 慢速同步" : "") : "";
+    // v0.26: why we can't reach the server — 「断网了」 only when this device has no network
+    whoEl.textContent = s ? `${on.length} 人在` + (s.state === "offline" ? " · " + loungeLinkNote(s.trouble ?? "unreachable") : s.state === "polling" ? " · 慢速同步" : "") : "";
     // door plate: offline members, gray
     setChildren(plate, (s?.members ?? []).filter((m) => !m.online).map((m) => h("div", h("i"), m.nick)));
     plate.hidden = !plate.childElementCount;
@@ -166,7 +169,7 @@ export function createLoungeView({ doc = document, port, manifest, url, stickers
    */
   function renderLog() {
     const lines = snap?.log ?? [];
-    const ids = lines.map((l) => `${l.id}${l.failed ? "!" : ""}${l.former ? "~" : ""}${l.color}|${l.nick}|${l.text}`).join("\n");
+    const ids = lines.map((l) => `${l.id}${l.failed ? "!" : ""}${l.help ? "?" : ""}${l.former ? "~" : ""}${l.color}|${l.nick}|${l.text}`).join("\n");
     if (ids === logIds) return;
     const first = logIds === "";
     logIds = ids;
@@ -175,10 +178,12 @@ export function createLoungeView({ doc = document, port, manifest, url, stickers
     setChildren(logEl, lines.map((l) => {
       const color = l.former ? FORMER_COLOR : colorOf(l.color);
       const retry = l.failed ? h("button.lg-retry", { type: "button", title: "再发一次", onclick: () => port.post({ type: "resend", id: l.id }) }, "没发出去 · 重发") : null;
-      if (l.sys) return h(l.failed ? "div.sys.failed" : "div.sys", l.text, retry);
+      // v0.26: the first line that did not go out this session: 「噜噜中转现在太挤了，… → 怎么建」 (once)
+      const help = l.failed && l.help ? unsentHelpEl(l.help.trouble, l.help.hosted, { cls: "div.lg-unsent-help", publicURL: publicHelp }) : null;
+      if (l.sys) return h(l.failed ? "div.sys.failed" : "div.sys", l.text, retry, help);
       const who = h("b", l.nick);
       who.style.color = color;   // CSSOM, not a style attribute (CSP)
-      return h(`div${l.toMe ? ".to-me" : ""}${l.failed ? ".failed" : ""}`, who, "：", l.text, retry);
+      return h(`div${l.toMe ? ".to-me" : ""}${l.failed ? ".failed" : ""}`, who, "：", l.text, retry, help);
     }));
     logEl.scrollTop = atBottom ? logEl.scrollHeight : before;
   }

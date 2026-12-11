@@ -101,14 +101,16 @@ test("vectors: sticker search (搜表情)", () => {
   for (const c of s.normalize) assert.equal(ST.normalizeQuery(c.raw), c.expect, JSON.stringify(c.raw));
   assert.ok(s.cases.length >= 20);
   for (const c of s.cases) {
-    const visible = ST.visibleIds(s.catalog, c.allowsIntimate);
+    // allowsIntimate false = solo (hidden); friendFirst (v0.26 friend mode) = shown, demoted after the friend ones
+    const visible = ST.visibleIds(s.catalog, c.allowsIntimate, c.friendFirst === true);
+    const demoted = ST.demotedIds(s.catalog, c.friendFirst === true);
     const byId = new Map(s.catalog.map((x) => [x.id, x]));
-    const pool = ST.ranked(s.counts, {}, visible).map((id) => byId.get(id));
+    const pool = ST.ranked(s.counts, {}, visible, demoted).map((id) => byId.get(id));
     const got = ST.searchStickers(c.query, pool);
-    assert.deepEqual(got, c.expect, `${JSON.stringify(c.query)} ${c.allowsIntimate ? "couple" : "friend"}`);
-    assert.deepEqual(ST.searchResults(c.query, s.catalog, visible, s.counts, {}).map((x) => x.id), c.expect);
+    assert.deepEqual(got, c.expect, `${JSON.stringify(c.query)} ${c.friendFirst ? "friend" : c.allowsIntimate ? "couple" : "solo"}`);
+    assert.deepEqual(ST.searchResults(c.query, s.catalog, visible, s.counts, {}, demoted).map((x) => x.id), c.expect);
     for (const id of got) assert.ok(ST.matchesSticker(c.query, byId.get(id)));
-    if (!c.allowsIntimate) for (const id of got) assert.ok(!byId.get(id).intimate, "friend mode: no intimate results");
+    if (!c.allowsIntimate) for (const id of got) assert.ok(!byId.get(id).intimate, "solo: no intimate results");
   }
 });
 
@@ -140,7 +142,11 @@ test("vectors: pair code, policy, away card", () => {
     assert.equal(PC.normalize(c.raw), c.normalized);
     assert.equal(PC.isValid(c.normalized), c.valid);
   }
-  for (const c of V.policy) assert.equal(PO.allowsIntimate(c.myMode, c.partnerMode), c.allowsIntimate, JSON.stringify(c));
+  for (const c of V.policy) {
+    assert.equal(PO.allowsIntimate(c.myMode, c.partnerMode), c.allowsIntimate, JSON.stringify(c));
+    assert.equal(PO.allowsIntimateAutomatically(c.myMode, c.partnerMode), c.allowsIntimateAutomatically, JSON.stringify(c));
+    assert.equal(PO.prefersFriendActions(c.myMode, c.partnerMode), c.prefersFriendActions, JSON.stringify(c));
+  }
   assert.deepEqual(A.summarize(V.away.messages.map(dec), V.away.now, V.away.me), V.away.expect);
 });
 

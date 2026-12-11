@@ -1,6 +1,7 @@
 // 快捷栏 / 常用 / 全部表情. Port of StickerPanel (Sources/LuluCore/StickerPanel.swift). Pure; the stored inputs are the
 // localStorage keys `stickerQuickBar` (array of ids), `stickerSendCounts` ({id: n}), `stickerRecent` ({id: ms}).
-// `visible` = ids the current mode may show (friend mode hides intimate ones) and this build has.
+// `visible` = ids the current mode may show (solo hides intimate ones) and this build has. `demoted` (v0.26 「朋友动作优先」)
+// = ids listed after the others: friend mode's intimate stickers, else none.
 
 export const MAX_QUICK_BAR = 8;
 export const MAX_FREQUENT = 16;
@@ -45,16 +46,23 @@ export function sendCounts(messages, me) {
   return { ...out };
 }
 
-/** Order for stickers nobody sent: the original 24 first, then library order. */
-function baseOrder(library) {
+/** v0.26: `ids` with the `demoted` ones moved after the others, each part keeping its order ([] = unchanged). */
+export function friendFirst(ids, demoted = []) {
+  const d = new Set(demoted ?? []);
+  if (!d.size) return ids.slice();
+  return [...ids.filter((id) => !d.has(id)), ...ids.filter((id) => d.has(id))];
+}
+
+/** Order for stickers nobody sent: the original 24 first, then library order; `demoted` ids after all others. */
+function baseOrder(library, demoted) {
   const order = new Map();
-  for (const id of [...DEFAULT_FAVORITES, ...library]) if (!order.has(id)) order.set(id, order.size);
+  for (const id of friendFirst([...DEFAULT_FAVORITES, ...library], demoted)) if (!order.has(id)) order.set(id, order.size);
   return order;
 }
 
-/** All `visible` ids ranked: more sends first, ties by newest `recent`, then the default order. */
-export function ranked(counts, recent, visible) {
-  const order = baseOrder(visible);
+/** All `visible` ids ranked: more sends first, ties by newest `recent`, then the default order (`demoted` last in it). */
+export function ranked(counts, recent, visible, demoted = []) {
+  const order = baseOrder(visible, demoted);
   return dedupe(visible).sort((a, b) => {
     const ca = count(counts, a), cb = count(counts, b);
     if (ca !== cb) return cb - ca;
@@ -76,19 +84,19 @@ export function hiddenOnBar(stored, visible) {
   return dedupe(stored).slice(0, MAX_QUICK_BAR).filter((id) => !ok.has(id)).length;
 }
 
-/** The 快捷栏 as drawn: `quickBar`, with slots taken by hidden ids filled from the ranking (display only). */
-export function shownBar(stored, visible, counts, recent) {
-  const bar = quickBar(stored, visible);
+/** The 快捷栏 as drawn: `quickBar` (`demoted` ids after the others), with slots taken by hidden ids filled from the ranking (display only). */
+export function shownBar(stored, visible, counts, recent, demoted = []) {
+  const bar = friendFirst(quickBar(stored, visible), demoted);
   const gap = Math.min(hiddenOnBar(stored, visible), MAX_QUICK_BAR - bar.length);
   if (gap <= 0) return bar;
   const have = new Set(bar);
-  return [...bar, ...ranked(counts, recent, visible).filter((id) => !have.has(id)).slice(0, gap)];
+  return [...bar, ...ranked(counts, recent, visible, demoted).filter((id) => !have.has(id)).slice(0, gap)];
 }
 
 /** The automatic 常用: `ranked` minus the quick bar, at most 16. */
-export function frequent(bar, counts, recent, visible) {
+export function frequent(bar, counts, recent, visible, demoted = []) {
   const on = new Set(bar);
-  return ranked(counts, recent, visible).filter((id) => !on.has(id)).slice(0, MAX_FREQUENT);
+  return ranked(counts, recent, visible, demoted).filter((id) => !on.has(id)).slice(0, MAX_FREQUENT);
 }
 
 /**
@@ -135,9 +143,18 @@ export function recorded(id, ts, recent) {
   return r;
 }
 
-/** Intimate stickers hidden unless `allowsIntimate`; returns the visible ids of `catalog` ([{id, intimate}]). */
-export function visibleIds(catalog, allowsIntimate) {
-  return catalog.filter((s) => allowsIntimate || !s.intimate).map((s) => s.id);
+/**
+ * The visible ids of `catalog` ([{id, intimate}]) in panel order: intimate stickers hidden unless `allowsIntimate`;
+ * `friendFirstOrder` (v0.26 friend mode) lists them after the friend ones.
+ */
+export function visibleIds(catalog, allowsIntimate, friendFirstOrder = false) {
+  const shown = catalog.filter((s) => allowsIntimate || !s.intimate);
+  return (friendFirstOrder ? [...shown.filter((s) => !s.intimate), ...shown.filter((s) => s.intimate)] : shown).map((s) => s.id);
+}
+
+/** v0.26: the ids every list puts last — friend mode's intimate stickers; [] otherwise. */
+export function demotedIds(catalog, friendFirstOrder) {
+  return friendFirstOrder ? catalog.filter((s) => s.intimate).map((s) => s.id) : [];
 }
 
 /** 「全部表情」: [{group, title, stickers}] in STICKER_GROUPS order; unknown / missing group last as 「其他」 (group null). */
@@ -197,7 +214,7 @@ export function matchesSticker(query, s) {
 
 /**
  * The ids of `stickers` that `query` finds, best first; equal matches keep the input order (pass them in usage order,
- * `ranked`). Pass only what the current mode shows (friend mode: no intimate ones). Empty query = every id, unchanged.
+ * `ranked`). Pass only what the current mode shows (solo: no intimate ones). Empty query = every id, unchanged.
  */
 export function searchStickers(query, stickers) {
   const q = normalizeQuery(query);
@@ -209,11 +226,12 @@ export function searchStickers(query, stickers) {
 
 /**
  * What the search boxes show: the `visible` stickers of `catalog` in usage order (`ranked`), filtered and sorted by
- * `query` → sticker objects. Intimate stickers the mode hides are never in `visible`, so never in the results.
+ * `query` → sticker objects. Intimate stickers the mode hides are never in `visible`, so never in the results; friend
+ * mode's (`demoted`) come after equally good friend matches.
  */
-export function searchResults(query, catalog, visible, counts, recent) {
+export function searchResults(query, catalog, visible, counts, recent, demoted = []) {
   const byId = new Map(catalog.map((s) => [s.id, s]));
-  const pool = ranked(counts, recent, visible).map((id) => byId.get(id)).filter(Boolean);
+  const pool = ranked(counts, recent, visible, demoted).map((id) => byId.get(id)).filter(Boolean);
   const order = searchStickers(query, pool);
   return order.map((id) => byId.get(id));
 }

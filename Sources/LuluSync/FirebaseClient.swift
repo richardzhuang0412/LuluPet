@@ -6,6 +6,8 @@ public enum FirebaseError: Error, Equatable {
     /// Stream closed by the server via `cancel` / `auth_revoked` (rules deny access).
     case cancelled
     case badURL
+    /// v0.25.1: not sent — the server is held after a 429 / 503 / daily-limit answer (`RelayGate`); seconds left.
+    case throttled(retryAfter: TimeInterval)
 }
 
 /// Thin wrapper over the Firebase Realtime Database REST API for one pair.

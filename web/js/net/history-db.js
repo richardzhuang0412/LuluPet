@@ -114,6 +114,12 @@ export async function openHistory({ pairCode, seat }, { backend, now = () => Dat
       }
     },
 
+    /** v0.26 「重发」: the old copy of a message that did not go out leaves the record. */
+    async remove(ids) {
+      const list = (ids || []).filter((x) => typeof x === "string" && x);
+      if (list.length) await db.removeMany(list);
+    },
+
     /** Newest stored ts, 0 when empty. */
     latestTs: () => db.maxTs(),
 
@@ -175,7 +181,7 @@ export function deleteHistory(idb = globalThis.indexedDB) {
   });
 }
 
-// ---- backends: {open, close, getMeta, setMeta, putMany([{id, ts, raw}]), before(ts, id, limit), maxTs, clear} ----
+// ---- backends: {open, close, getMeta, setMeta, putMany([{id, ts, raw}]), removeMany(ids), before(ts, id, limit), maxTs, clear} ----
 
 /** In memory (Node tests; browsers without IndexedDB). `shared` lets two opens see the same data. */
 export function createMemoryBackend(shared = { rows: new Map(), meta: null }) {
@@ -186,6 +192,7 @@ export function createMemoryBackend(shared = { rows: new Map(), meta: null }) {
     async getMeta() { return shared.meta ? structuredClone(shared.meta) : null; },
     async setMeta(m) { shared.meta = structuredClone(m); },
     async putMany(recs) { for (const r of recs) shared.rows.set(r.id, structuredClone(r)); },
+    async removeMany(ids) { for (const id of ids) shared.rows.delete(id); },
     async before(ts, id, limit) {
       const below = (r) => r.ts < ts || (r.ts === ts && id != null && r.id < id);
       return [...shared.rows.values()].filter(below).sort(byTsId).slice(-limit).map((r) => structuredClone(r));
@@ -225,6 +232,12 @@ export function createIDBBackend(idb) {
       const t = tx("messages", "readwrite");
       const s = t.objectStore("messages");
       for (const r of recs) s.put(r);
+      await done(t);
+    },
+    async removeMany(ids) {
+      const t = tx("messages", "readwrite");
+      const s = t.objectStore("messages");
+      for (const id of ids) s.delete(id);
       await done(t);
     },
     before(ts, id, limit) {

@@ -128,6 +128,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var partnerOnline: Bool?
     /// v0.11 一个人: no connection / partner status line, no 去找TA, 传话 becomes 表情.
     private var solo = false
+    /// v0.26: 噜噜中转 pair (the status line says 「噜噜中转现在太挤了」 instead of a generic 「连不上」).
+    var hosted = false { didSet { if hosted != oldValue { render() } } }
     private let topSeparator = NSMenuItem.separator()
 
     override init() {
@@ -583,7 +585,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         switch solo ? nil : connection {
         case nil: text = "未设置"
         case .connecting?: text = "连接中…"
-        case .offline?: text = "未连接：网络断开，正在重试"
+        case .offline(let t)?: text = t.statusLine(hosted: hosted)
         case .misconfigured(let reason)?: text = "未连接：\(reason)"
         case .connected? where seatClash:
             text = "⚠️ 配对冲突：两边占了同一边，请一方改成粘贴配对码"

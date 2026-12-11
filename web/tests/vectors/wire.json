@@ -3220,62 +3220,86 @@
   {
    "myMode": "solo",
    "partnerMode": null,
-   "allowsIntimate": false
+   "allowsIntimate": false,
+   "allowsIntimateAutomatically": false,
+   "prefersFriendActions": false
   },
   {
    "myMode": "solo",
    "partnerMode": "solo",
-   "allowsIntimate": false
+   "allowsIntimate": false,
+   "allowsIntimateAutomatically": false,
+   "prefersFriendActions": false
   },
   {
    "myMode": "solo",
    "partnerMode": "couple",
-   "allowsIntimate": false
+   "allowsIntimate": false,
+   "allowsIntimateAutomatically": false,
+   "prefersFriendActions": false
   },
   {
    "myMode": "solo",
    "partnerMode": "friend",
-   "allowsIntimate": false
+   "allowsIntimate": false,
+   "allowsIntimateAutomatically": false,
+   "prefersFriendActions": false
   },
   {
    "myMode": "couple",
    "partnerMode": null,
-   "allowsIntimate": true
+   "allowsIntimate": true,
+   "allowsIntimateAutomatically": true,
+   "prefersFriendActions": false
   },
   {
    "myMode": "couple",
    "partnerMode": "solo",
-   "allowsIntimate": true
+   "allowsIntimate": true,
+   "allowsIntimateAutomatically": true,
+   "prefersFriendActions": false
   },
   {
    "myMode": "couple",
    "partnerMode": "couple",
-   "allowsIntimate": true
+   "allowsIntimate": true,
+   "allowsIntimateAutomatically": true,
+   "prefersFriendActions": false
   },
   {
    "myMode": "couple",
    "partnerMode": "friend",
-   "allowsIntimate": false
+   "allowsIntimate": true,
+   "allowsIntimateAutomatically": false,
+   "prefersFriendActions": true
   },
   {
    "myMode": "friend",
    "partnerMode": null,
-   "allowsIntimate": false
+   "allowsIntimate": true,
+   "allowsIntimateAutomatically": false,
+   "prefersFriendActions": true
   },
   {
    "myMode": "friend",
    "partnerMode": "solo",
-   "allowsIntimate": false
+   "allowsIntimate": true,
+   "allowsIntimateAutomatically": false,
+   "prefersFriendActions": true
   },
   {
    "myMode": "friend",
    "partnerMode": "couple",
-   "allowsIntimate": false
+   "allowsIntimate": true,
+   "allowsIntimateAutomatically": false,
+   "prefersFriendActions": true
   },
   {
    "myMode": "friend",
    "partnerMode": "friend",
-   "allowsIntimate": false
+   "allowsIntimate": true,
+   "allowsIntimateAutomatically": false,
+   "prefersFriendActions": true
   }
  ],
  "away": {
@@ -10959,6 +10983,114 @@
      0.7
     ],
     "expect": "dance"
+   },
+   {
+    "pool": [
+     "kiss"
+    ],
+    "preferred": "kiss",
+    "policy": {
+     "myMode": "friend",
+     "partnerMode": "friend",
+     "me": "lulu",
+     "partner": "lumei"
+    },
+    "last": null,
+    "rands": [
+     0.5
+    ],
+    "explicit": true,
+    "expect": "kiss"
+   },
+   {
+    "pool": [
+     "kiss",
+     "dance"
+    ],
+    "preferred": "nuzzle",
+    "policy": {
+     "myMode": "couple",
+     "partnerMode": "friend",
+     "me": "lumei",
+     "partner": "lulu"
+    },
+    "last": "dance",
+    "rands": [
+     0.1
+    ],
+    "explicit": true,
+    "expect": "kiss"
+   },
+   {
+    "pool": [],
+    "preferred": "hug",
+    "policy": {
+     "myMode": "friend",
+     "partnerMode": "friend",
+     "me": "lulu",
+     "partner": "lumei"
+    },
+    "last": null,
+    "rands": [
+     0.5
+    ],
+    "explicit": true,
+    "expect": "hug"
+   },
+   {
+    "pool": [
+     "kiss",
+     "dance"
+    ],
+    "preferred": "kiss",
+    "policy": {
+     "myMode": "friend",
+     "partnerMode": "friend",
+     "me": "lulu",
+     "partner": "lumei"
+    },
+    "last": null,
+    "rands": [
+     0.1
+    ],
+    "explicit": false,
+    "expect": "dance"
+   },
+   {
+    "pool": [
+     "kiss"
+    ],
+    "preferred": "kiss",
+    "policy": {
+     "myMode": "friend",
+     "partnerMode": "friend",
+     "me": "lulu",
+     "partner": "lulu"
+    },
+    "last": null,
+    "rands": [
+     0.5
+    ],
+    "explicit": true,
+    "expect": null
+   },
+   {
+    "pool": [
+     "kiss"
+    ],
+    "preferred": "kiss",
+    "policy": {
+     "myMode": "solo",
+     "partnerMode": null,
+     "me": "lulu",
+     "partner": "lumei"
+    },
+    "last": null,
+    "rands": [
+     0.5
+    ],
+    "explicit": true,
+    "expect": null
    }
   ],
   "timing": [
@@ -13046,7 +13178,7 @@
   }
  ],
  "stickerSearch": {
-  "_about": "搜表情: visible = catalog minus intimate unless allowsIntimate; pool = ranked(counts, {}, visible); expect = filter(query, pool). pinyin: Swift StickerSearch.pinyin(of:) and the manifest (tools/build_web_assets.py) must give these.",
+  "_about": "搜表情: visible = catalog minus intimate unless allowsIntimate (false = solo); friendFirst (v0.26 friend mode) = intimate ones demoted (ranked(..., demoted)); pool = ranked(counts, {}, visible, demoted); expect = filter(query, pool). pinyin: Swift StickerSearch.pinyin(of:) and the manifest (tools/build_web_assets.py) must give these.",
   "normalize": [
    {
     "raw": " Bao～抱！",
@@ -13610,6 +13742,98 @@
     "query": "zzz",
     "allowsIntimate": true,
     "expect": []
+   },
+   {
+    "query": "",
+    "allowsIntimate": true,
+    "friendFirst": true,
+    "expect": [
+     "wanan",
+     "baibai",
+     "heihei",
+     "missyou",
+     "night",
+     "heart",
+     "happy",
+     "bleh",
+     "xindong",
+     "haha",
+     "xiaosi",
+     "ah",
+     "kunle",
+     "haode",
+     "shoudao",
+     "baituo",
+     "buma",
+     "shengdan",
+     "facai",
+     "xiayu",
+     "future",
+     "hug",
+     "kiss"
+    ]
+   },
+   {
+    "query": "bb",
+    "allowsIntimate": true,
+    "friendFirst": true,
+    "expect": [
+     "baibai",
+     "hug"
+    ]
+   },
+   {
+    "query": "baobao",
+    "allowsIntimate": true,
+    "friendFirst": true,
+    "expect": [
+     "hug"
+    ]
+   },
+   {
+    "query": "b",
+    "allowsIntimate": true,
+    "friendFirst": true,
+    "expect": [
+     "baibai",
+     "heart",
+     "baituo",
+     "buma",
+     "hug"
+    ]
+   },
+   {
+    "query": "亲",
+    "allowsIntimate": true,
+    "friendFirst": true,
+    "expect": [
+     "kiss"
+    ]
+   },
+   {
+    "query": "心",
+    "allowsIntimate": true,
+    "friendFirst": true,
+    "expect": [
+     "xindong",
+     "heart",
+     "happy",
+     "heihei",
+     "bleh",
+     "haha",
+     "xiaosi"
+    ]
+   },
+   {
+    "query": "h",
+    "allowsIntimate": true,
+    "friendFirst": true,
+    "expect": [
+     "heihei",
+     "haha",
+     "haode",
+     "shengdan"
+    ]
    }
   ]
  }

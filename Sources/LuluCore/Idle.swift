@@ -111,7 +111,7 @@ public struct PowerProfile: Equatable, Sendable {
 
     public static let ac = PowerProfile(heartbeat: Presence.heartbeatInterval, presencePoll: Presence.pollInterval,
                                         hoverInterval: 0.1, fullscreenPoll: 3)
-    public static let battery = PowerProfile(heartbeat: 30, presencePoll: 30, hoverInterval: 0.25, fullscreenPoll: 8)
+    public static let battery = PowerProfile(heartbeat: Presence.heartbeatInterval, presencePoll: 30, hoverInterval: 0.25, fullscreenPoll: 8)
 
     public static func current(onBattery: Bool) -> PowerProfile { onBattery ? .battery : .ac }
 

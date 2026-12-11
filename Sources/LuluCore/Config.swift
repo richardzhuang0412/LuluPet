@@ -261,7 +261,7 @@ public struct ConfigStore: @unchecked Sendable {
     }
 
     /// v0.15.1 快捷栏 (`stickerQuickBar`, ordered array of sticker ids, at most 8); nil = not seeded yet.
-    /// Ids the current mode hides (friend mode: intimate stickers) stay stored.
+    /// Ids the current mode hides (solo: intimate stickers) stay stored.
     public var stickerQuickBar: [String]? {
         get { defaults.stringArray(forKey: "stickerQuickBar") }
         nonmutating set { defaults.set(newValue, forKey: "stickerQuickBar") }

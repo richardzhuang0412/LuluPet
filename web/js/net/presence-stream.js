@@ -6,10 +6,12 @@
 //   w.start(); w.live; w.get("lulu"); w.stop();
 
 import { backoffAfter } from "../core/wire.js";
+import { jittered, afterHold } from "../core/retry.js";
 
 export const PRESENCE_STREAM_TIMING = Object.freeze({
   backoffMinMs: 1000,
-  backoffMaxMs: 30_000,
+  backoffMaxMs: 60_000,    // v0.25.1 (was 30 s): jittered, 1 min after network errors …
+  serverBackoffMaxMs: 300_000,   // … 5 min after the server answered 429 / 5xx; nudge() (network back / visible) at once
   idleTimeoutMs: 90_000,   // the relay sends keep-alive every 25 s
 });
 
@@ -42,6 +44,15 @@ export class PresenceStream {
   start() {
     if (this.running) return;
     this.running = true;
+    this.backoffMs = this.t.backoffMinMs;
+    this.connect();
+  }
+
+  /** Network back / tab visible again: a stream waiting out its backoff reconnects now (unless the server said wait). */
+  nudge() {
+    if (!this.running || this.retryTimer == null || (this.fb.retryIn?.() ?? 0) > 0) return;
+    this.cancel(this.retryTimer);
+    this.retryTimer = null;
     this.backoffMs = this.t.backoffMinMs;
     this.connect();
   }
@@ -84,9 +95,12 @@ export class PresenceStream {
       this.close();
       this.cancel(idle);
       this.backoffMs = backoffAfter(this.backoffMs / 1000, (this.sched.now() - began) / 1000) * 1000;
-      const wait = this.backoffMs;
-      this.backoffMs = Math.min(this.backoffMs * 2, this.t.backoffMaxMs);
-      this.later(() => this.connect(), wait);
+      // v0.25.1: jittered, never before a hold of this server is over (core/retry.js); a stream refused while the
+      // server answers errors backs off up to 5 min (it used to be reopened every 30 s forever).
+      const cap = this.fb.serverTrouble?.() ? Math.max(this.t.backoffMaxMs, this.t.serverBackoffMaxMs) : this.t.backoffMaxMs;
+      const wait = Math.max(jittered(Math.min(this.backoffMs, cap)), afterHold(this.fb.retryIn?.() ?? 0));
+      this.backoffMs = Math.min(this.backoffMs * 2, cap);
+      this.retryTimer = this.later(() => { this.retryTimer = null; this.connect(); }, wait);
     };
     const activity = () => {
       this.cancel(idle);

@@ -59,8 +59,8 @@ const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, PUT, PATCH, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Accept, If-Match, X-Firebase-ETag",
-  "Access-Control-Expose-Headers": "ETag",
-  "Access-Control-Max-Age": "600",
+  "Access-Control-Expose-Headers": "ETag, Retry-After",   // v0.25.1: pages read Retry-After (core/retry.js); without this a browser hides it
+  "Access-Control-Max-Age": "86400",   // v0.25.1 (was 600): Chromium keeps a preflight ≤ 2 h, Firefox ≤ 24 h
 };
 
 function json(status, body, extra = {}) {
@@ -69,7 +69,12 @@ function json(status, body, extra = {}) {
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...CORS, ...extra },
   });
 }
-const err = (status, message) => json(status, { error: message });
+/** v0.25.1: a 429 says when to come back (clients ≥ 0.25.1 honour it, core/retry.js; without it they assume the
+ * platform's daily limit and wait 15 min). The buckets refill per minute: half a minute is enough. */
+export const RETRY_AFTER_S = 30;
+/** v0.25.1: a room's `last_write` is kept to this precision (it only feeds the 180-day idle clean-up). */
+export const TOUCH_EVERY_MS = 3_600_000;
+const err = (status, message) => json(status, { error: message }, status === 429 ? { "Retry-After": String(RETRY_AFTER_S) } : {});
 
 const PUSH_CHARS = "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
 /** Firebase-style push key: 8 chars of time, 12 random (same shape as web/js/core/pushkey.js). */
@@ -416,7 +421,12 @@ export class Relay {
       }
       const pair = this.store.pair(rid);
       if (delta > 0 && (pair?.bytes ?? 0) + delta > lim.maxPairBytes) throw new RuleError(413, sp.group ? "Group storage full" : "Pair storage full");
-      if (pair !== null || delta > 0) this.store.touch(rid, now, delta);
+      // v0.25.1: rows written are what the Durable Object free tier runs out of first. `last_write` (indexed, only used
+      // for the 180-day idle clean-up) moves at most once per TOUCH_EVERY_MS; `bytes` only when the size changed (same
+      // row, no index entry). A keep-alive of the same size is one row written (the node), not three.
+      if (pair === null) { if (delta > 0) this.store.touch(rid, now, delta); }
+      else if (now - pair.lastWrite >= TOUCH_EVERY_MS) this.store.touch(rid, now, delta);
+      else if (delta !== 0) this.store.addBytes(rid, delta);
     });
 
     for (const c of changes) this.publish(rid, c);

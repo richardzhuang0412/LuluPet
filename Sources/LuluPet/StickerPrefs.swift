@@ -7,7 +7,12 @@ import LuluCore
 @MainActor final class StickerPrefsModel: ObservableObject {
     private let store: ConfigStore?
     /// The stored 快捷栏 (at most 8 ids; ids the current mode hides stay in it).
-    @Published private(set) var quickBar: [String]
+    @Published private var storedBar: [String]
+    /// v0.26 「朋友动作优先」: friend mode's intimate sticker ids (else empty), set from the panel's choices (`adopt`).
+    @Published private(set) var demoted: Set<String> = []
+    /// The 快捷栏 in the current mode's order: the stored list, with `demoted` ids after the friend ones (friend mode);
+    /// every edit starts from it, so what is stored after an edit is what was shown.
+    var quickBar: [String] { StickerPanel.friendFirst(storedBar, demoted: demoted) }
     @Published private(set) var counts: [String: Int]
     @Published private(set) var recent: [String: Int64]
     /// A short confirmation shown beside the 快捷栏 title for a moment.
@@ -46,11 +51,11 @@ import LuluCore
         needsScan = deferScan
         self.counts = counts
         if let stored = store?.stickerQuickBar {
-            quickBar = Array(stored.prefix(StickerPanel.maxQuickBar))
+            storedBar = Array(stored.prefix(StickerPanel.maxQuickBar))
         } else {
             let seeded = StickerPanel.seedQuickBar(favorites: store?.stickerFavorites, counts: counts, recent: recent, library: library)
             store?.stickerQuickBar = seeded
-            quickBar = seeded
+            storedBar = seeded
             NSLog("[lulu] stickers: quick bar seeded: %@", seeded.joined(separator: ","))
         }
     }
@@ -78,8 +83,16 @@ import LuluCore
     func isOnBar(_ id: String) -> Bool { quickBar.contains(id) }
     var barIsFull: Bool { quickBar.count >= StickerPanel.maxQuickBar }
 
+    /// The panel / settings tiles of the current mode: remembers which of them friend mode lists last. Returns them.
+    @discardableResult
+    func adopt(_ choices: [ComposeWindow.StickerChoice]) -> [ComposeWindow.StickerChoice] {
+        let d = Set(choices.filter(\.demoted).map(\.id))
+        if d != demoted { demoted = d }
+        return choices
+    }
+
     private func setBar(_ list: [String]) {
-        quickBar = list
+        storedBar = list
         store?.stickerQuickBar = list
     }
 
@@ -118,7 +131,7 @@ import LuluCore
     func move(_ id: String, by delta: Int, visible: [String]) { setBar(StickerPanel.moved(id, by: delta, in: quickBar, visible: visible)) }
     func recommend(visible: [String]) {
         scanIfNeeded()
-        setBar(StickerPanel.recommended(stored: quickBar, counts: counts, recent: recent, visible: visible))
+        setBar(StickerPanel.recommended(stored: quickBar, counts: counts, recent: recent, visible: visible, demoted: demoted))
     }
 
     private func say(_ text: String) {

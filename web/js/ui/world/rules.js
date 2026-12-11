@@ -93,15 +93,18 @@ export class PetLocation {
 export const coupleMove = (kind, text, label) => visits.coupleMove(kind, text ?? null, label ?? null);
 export const keywordCouples = (text) => (typeof text === "string" ? visits.keywordCouples(text) : null);
 /**
- * policy = {allowsCoupleClips (false when both pets are the same character), allowsIntimate} → couple name or null.
- * W1 decides from modes; the world already knows the verdicts, so they are passed as modes it maps back.
+ * policy = {allowsCoupleClips (false when both pets are the same character), allowsIntimate, autoIntimate} → couple
+ * name or null. `explicit` (v0.26): the message is an intimate sticker the user chose (friend mode may then play an
+ * intimate clip). W1 decides from modes; the world already knows the verdicts, so they are passed as modes it maps back.
  */
-export function meetingCouple({ pool, preferred, couples, policy, last = null, roll }) {
+export function meetingCouple({ pool, preferred, couples, policy, last = null, roll, explicit = false }) {
   if (!policy?.allowsCoupleClips) return null;
-  const mode = policy.allowsIntimate ? "couple" : "friend";
+  const auto = policy.autoIntimate ?? policy.allowsIntimate;
+  const mode = auto ? "couple" : "friend";
   return visits.meetingCouple({
     pool, preferred, couples: couples ?? {}, last: last ?? null, rand: randOf(roll),
     policy: { myMode: mode, partnerMode: mode, me: "lulu", partner: "lumei" },
+    explicit: !!explicit && policy.allowsIntimate !== false,
   });
 }
 export const coupleMirrored = (luluOnLeft, host, visitor, hostIsLeft) => visits.coupleMirrored(luluOnLeft, host, visitor, hostIsLeft);

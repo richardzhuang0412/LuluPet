@@ -92,16 +92,24 @@ public enum StickerPanel {
         return counts
     }
 
-    /// Order for stickers nobody sent: the original 24 first (old order), then library order.
-    private static func baseOrder(_ library: [String]) -> [String: Int] {
+    /// v0.26 「朋友动作优先」: `ids` with the `demoted` ones (friend mode: intimate stickers) moved after the others,
+    /// each part keeping its order. Empty `demoted` (couple / solo) = `ids` unchanged.
+    public static func friendFirst(_ ids: [String], demoted: Set<String>) -> [String] {
+        guard !demoted.isEmpty else { return ids }
+        return ids.filter { !demoted.contains($0) } + ids.filter { demoted.contains($0) }
+    }
+
+    /// Order for stickers nobody sent: the original 24 first (old order), then library order; `demoted` ids after all others.
+    private static func baseOrder(_ library: [String], demoted: Set<String>) -> [String: Int] {
         var order: [String: Int] = [:]
-        for id in defaultFavorites + library where order[id] == nil { order[id] = order.count }
+        for id in friendFirst(defaultFavorites + library, demoted: demoted) where order[id] == nil { order[id] = order.count }
         return order
     }
 
-    /// All `visible` ids ranked: more sends first, ties by newest `recent`, then the default order.
-    public static func ranked(counts: [String: Int], recent: [String: Int64], visible: [String]) -> [String] {
-        let order = baseOrder(visible)
+    /// All `visible` ids ranked: more sends first, ties by newest `recent`, then the default order (v0.26: `demoted`
+    /// ids — friend mode's intimate stickers — after the friend ones in it).
+    public static func ranked(counts: [String: Int], recent: [String: Int64], visible: [String], demoted: Set<String> = []) -> [String] {
+        let order = baseOrder(visible, demoted: demoted)
         var seen = Set<String>()
         let ids = visible.filter { seen.insert($0).inserted }
         return ids.sorted { a, b in
@@ -120,7 +128,8 @@ public enum StickerPanel {
         return Array(stored.filter { ok.contains($0) && seen.insert($0).inserted }.prefix(maxQuickBar))
     }
 
-    /// How many of the first 8 stored slots are taken by ids the current mode hides (friend mode hides intimate ones).
+    /// How many of the first 8 stored slots are taken by ids the current mode hides (solo hides intimate ones; ids this
+    /// build lacks).
     public static func hiddenOnBar(stored: [String], visible: [String]) -> Int {
         let ok = Set(visible)
         var seen = Set<String>()
@@ -130,26 +139,29 @@ public enum StickerPanel {
     /// The 快捷栏 as the compose panel draws it: `quickBar`, and when hidden ids still occupy stored slots, those slots
     /// are filled from the next ranked stickers (display only: the stored list is untouched), so the visible bar is not
     /// short while the stored bar is full. A bar that simply has free slots stays short.
-    public static func shownBar(stored: [String], visible: [String], counts: [String: Int], recent: [String: Int64]) -> [String] {
-        let base = quickBar(stored: stored, visible: visible)
+    /// v0.26: `demoted` ids (friend mode's intimate stickers) are drawn after the friend ones.
+    public static func shownBar(stored: [String], visible: [String], counts: [String: Int], recent: [String: Int64],
+                                demoted: Set<String> = []) -> [String] {
+        let base = friendFirst(quickBar(stored: stored, visible: visible), demoted: demoted)
         let gap = min(hiddenOnBar(stored: stored, visible: visible), maxQuickBar - base.count)
         guard gap > 0 else { return base }
         let have = Set(base)
-        return base + ranked(counts: counts, recent: recent, visible: visible).filter { !have.contains($0) }.prefix(gap)
+        return base + ranked(counts: counts, recent: recent, visible: visible, demoted: demoted).filter { !have.contains($0) }.prefix(gap)
     }
 
     /// Only a real sticker of the current mode can be dropped onto the bar (dragged text must not say 已装上).
     public static func canDrop(_ id: String, visible: [String]) -> Bool { visible.contains(id) }
 
     /// The automatic 常用: `ranked`, minus the quick bar, at most 16. Nobody sent anything → the default order.
-    public static func frequent(quickBar: [String], counts: [String: Int], recent: [String: Int64], visible: [String]) -> [String] {
+    public static func frequent(quickBar: [String], counts: [String: Int], recent: [String: Int64], visible: [String],
+                                demoted: Set<String> = []) -> [String] {
         let bar = Set(quickBar)
-        return Array(ranked(counts: counts, recent: recent, visible: visible).filter { !bar.contains($0) }.prefix(maxFrequent))
+        return Array(ranked(counts: counts, recent: recent, visible: visible, demoted: demoted).filter { !bar.contains($0) }.prefix(maxFrequent))
     }
 
     /// First run of v0.15.1: a customized `stickerFavorites` (differs from the default 24) seeds the bar with its
     /// first entries; the rest of the slots go to the most-sent stickers, then to the default order. `library` is
-    /// every id of the catalog (not the policy-filtered ones: the stored bar keeps intimate stickers in friend mode).
+    /// every id of the catalog (not the policy-filtered ones: the stored bar keeps intimate stickers in solo).
     public static func seedQuickBar(favorites: [String]?, counts: [String: Int], recent: [String: Int64], library: [String]) -> [String] {
         let ok = Set(library)
         var bar: [String] = []
@@ -214,10 +226,11 @@ public enum StickerPanel {
     }
 
     /// 「按常用推荐」: the 8 most-sent stickers; ids hidden by the policy that were on the bar stay (taking their slots).
-    public static func recommended(stored: [String], counts: [String: Int], recent: [String: Int64], visible: [String]) -> [String] {
+    public static func recommended(stored: [String], counts: [String: Int], recent: [String: Int64], visible: [String],
+                                   demoted: Set<String> = []) -> [String] {
         let ok = Set(visible)
         let kept = stored.filter { !ok.contains($0) }
-        return Array(ranked(counts: counts, recent: recent, visible: visible).prefix(max(0, maxQuickBar - kept.count))) + kept
+        return Array(ranked(counts: counts, recent: recent, visible: visible, demoted: demoted).prefix(max(0, maxQuickBar - kept.count))) + kept
     }
 
     /// Stamp the use of a sticker; keeps the table small.

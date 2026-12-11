@@ -123,6 +123,9 @@ Who writes and how often (one device per member: the holder, by the seat rule of
 - **Actions** (happy, sleep, …) and position changes: one sample on change.
 - **Heartbeat**: PATCH of `presence/<slot>` every **45 s**, and at once when the inner presence changes
   (outfit, dnd, focus, `roomOpen`). Online = `now − lastSeen < 120 s` (receiver's clock, as in pairs).
+  Mac v0.25.1 (relay load, upgrade-compat §26): 45 s only while the device is in use (input since its last write);
+  with no input since then the keep-alive is every 90 s (still inside 120 s). Retries back off and honour 429 /
+  `Retry-After`.
 - Entering: a member coming online with no room sample is shown entering from the right edge (receiver-side).
 - Nothing about positions is in messages; nothing is persisted beyond the latest sample per member.
 

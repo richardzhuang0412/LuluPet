@@ -41,7 +41,7 @@ public final class GroupClient: Sendable {
         case (404, .firebase): return "找不到这个 Firebase 数据库，检查一下地址"
         case (401, .firebase), (403, .firebase): return "你们的 Firebase 还没加「群」的规则（见 docs/firebase-setup.md 的 groups 段）"
         case (401, .hosted), (403, .hosted): return "中转拒绝了这个群（可能换了新群码）"
-        default: return code >= 500 ? nil : "服务器回了 \(code)"
+        default: return code >= 500 || code == 429 ? nil : "服务器回了 \(code)"   // v0.25.1: 429 = busy, retried quietly
         }
     }
 

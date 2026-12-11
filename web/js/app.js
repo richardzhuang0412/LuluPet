@@ -3,7 +3,7 @@
 // js/ui/petmode.js) and 展开面板 (tabs / phones: world on top or left, panel tabs 传话 · 记录 · 小工具 · 设置); 🍊 menu;
 // 置顶小窗 (PiP) moves the world element; controllers for 勿扰 / 番茄钟 / 换装 / 喝水站立 / 眼药水 live in js/ui.
 
-import { DEV, loadNet, v2, TZ, build, msgKey, allowsIntimate, decodeReply, SEATS, dndActive, focusActive, createScheduler, createToolsSync,
+import { DEV, loadNet, v2, TZ, build, msgKey, allowsIntimate, allowsIntimateAutomatically, prefersFriendActions, decodeReply, SEATS, dndActive, focusActive, createScheduler, createToolsSync,
   isSolo, tabsFor, tabFor, pairFeatures, SoloChannel } from "./ui/deps.js";
 import { h, $, setChildren, toast, nameOf, setToastDoc } from "./ui/dom.js";
 import { store, deviceId, loadConfig } from "./ui/store.js";
@@ -14,8 +14,9 @@ import { createWeatherCard, snapshotFor } from "./ui/weather-card.js";
 import { createAwayCard } from "./ui/away-card.js";
 import { createSetup, noteHostedPartner } from "./ui/setup.js";
 import { createSoloSetup } from "./ui/solo-setup.js";
+import { helpButton } from "./ui/help.js";
 import { createPip, pipSupported } from "./ui/pip.js";
-import { connectionLine, partnerBadge, partnerNote } from "./ui/status.js";
+import { connectionLine, partnerBadge, partnerNote, linkFor } from "./ui/status.js";
 import { watchInput, idlePermission, startIdle, onActiveChange } from "./ui/activity.js";
 import { createReminders } from "./ui/reminders.js";
 import { createEyedrops } from "./ui/eyedrops.js";
@@ -23,8 +24,9 @@ import { createPomodoro } from "./ui/pomodoro.js";
 import { createDnd } from "./ui/dnd.js";
 import { createOutfits } from "./ui/outfits.js";
 import { createHistoryTab } from "./ui/history-tab.js";
+import { createHelperSlot } from "./ui/unsent.js";
 import { createToolsTab } from "./ui/tools-tab.js";
-import { createSettingsTab } from "./ui/settings-tab.js";
+import { createSettingsTab, versionLine } from "./ui/settings-tab.js";
 import { createGroupFeature } from "./ui/lounge/group-feature.js";
 import { openMenu, closeMenu } from "./ui/menu.js";
 import { openSheet, openTodos, openChangelog, setupTodos, whatsNew, isStandalone, setSheetDoc, canInstall, onInstallable, promptInstall, installHow } from "./ui/sheets.js";
@@ -149,7 +151,8 @@ async function showSetup() {
     h("h2", "第一次用噜噜"),
     choice("pair", "和 TA 配对", "两个人各有一只，能传话、串门、偷看"),
     choice("solo", "一个人用 / 只加群（不用配对）", "桌面上住一只自己的宠物；有群邀请的话可以直接加入"));
-  setChildren(view.setup, pick, pair.el, solo.el);
+  const foot = h("div.setup-foot", h("span.muted.small", "不知道怎么选？"), helpButton("帮助 / 常见问题", "", "button.link"));
+  setChildren(view.setup, pick, pair.el, solo.el, foot);
   show();
   document.body.classList.add("first-run");
   view.setup.hidden = false;
@@ -188,6 +191,7 @@ async function run(config) {
     mine: null, yielding: true, identity: null,
     partner: null, partnerKnown: false, online: false, wasOnline: null,
     connected: false,
+    link: null,   // v0.26: {trouble, hosted} while the pair can't reach its server (TA's badge is not 🟢 then)
     worldPose: "idle",
     hiddenUntil: 0,
     unread: new Set(),
@@ -208,6 +212,9 @@ async function run(config) {
   };
   const taName = () => nameOf(partnerLook().character);
   const intimate = () => allowsIntimate(myMode(), partnerLook().mode);
+  // v0.26 「朋友动作优先」: friend mode lists intimate stickers last; only couple mode picks intimate clips by itself.
+  const friendFirst = () => prefersFriendActions(myMode(), partnerLook().mode);
+  const autoIntimate = () => allowsIntimateAutomatically(myMode(), partnerLook().mode);
   // Like the Mac's PairChannel.partnerNeverSeen: a presence with any lastSeen (0 = signed off) or a dnd means TA has paired.
   const everSeen = () => !!(state.partner && (typeof state.partner.lastSeen === "number" || state.partner.dnd || state.online));
   const partnerDnd = () => (state.online && dndActive(state.partner?.dnd, Date.now()) ? state.partner.dnd : null);
@@ -257,7 +264,7 @@ async function run(config) {
     log: DEV ? (l) => console.log("[world]", l) : null,
     policy: () => {
       const p = partnerLook();
-      return { allowsIntimate: intimate(), allowsCoupleClips: p.character !== myCharacter(), partnerCharacter: p.character, partnerOutfit: p.outfit };
+      return { allowsIntimate: intimate(), autoIntimate: autoIntimate(), allowsCoupleClips: p.character !== myCharacter(), partnerCharacter: p.character, partnerOutfit: p.outfit };
     },
     onReply: (msg, answer) => reply(msg, answer),
     onRead: (m) => markRead(m),
@@ -296,7 +303,12 @@ async function run(config) {
     onDone: (msgs) => { for (const m of msgs.slice().sort((a, b) => a.ts - b.ts)) markRead(m); },
   });
   const yieldNote = h("div.yield-note", { hidden: true }, "家里的 Mac 在线，TA 看到的是 Mac 上的状态");
-  const history = can.history ? createHistoryTab({ config, me, partnerName: taName }) : { el: h("div"), add() {}, open() {} };
+  // v0.26 「没发出去 · 重发」: my messages that did not go out (never sent later by themselves) + the helper, once.
+  const unsentSlot = createHelperSlot();
+  const unsentIds = () => new Set((channel?.unsent ?? []).map((m) => m.id));
+  const history = can.history ? createHistoryTab({ config, me, partnerName: taName,
+    unsent: unsentIds, onResend: (id) => resendUnsent(id), helperFor: (id) => unsentSlot.forId(id) })
+    : { el: h("div"), add() {}, open() {}, refresh() {}, remove() {} };
   const tools = createToolsTab({ pomodoro, reminders, eyedrops, onSettingsChange: () => refreshUi() });
   // ---- 群 / 客厅 (separate from the pair: own config, channel, lock and record) ----
   const desktopBridge = window.luluDesktop?.isDesktop ? window.luluDesktop : null;
@@ -329,10 +341,10 @@ async function run(config) {
     openTodos: (page) => openTodos(todoCtx, setTodoCount, page === "set" ? "set" : "todo"),
     openChangelog: () => openChangelog(version),
     todoCount: () => todoCount,
-    version: () => (version ? `网页版 v${version}` : "网页版"),
+    version: () => versionLine(version, window.luluDesktop),
     onPrefs: (o = {}) => applyPrefs(o),
     downloadAll: (onProgress) => prefetch(prefetchList(looks(), { full: true }), { onProgress }),
-    intimate,
+    intimate, friendFirst,
     modeSection: () => (isPhone() || !can.minimal ? null : modeSection({ minimal: false })),
   });
   const loungePane = h("div.pane-lounge-inner");
@@ -724,10 +736,10 @@ async function run(config) {
     if (!can.partnerLine) { view.ta.textContent = ""; return; }   // 一个人用: no TA
     const now = Date.now();
     // Before the first presence read, "还没上线过" would be a false alarm.
-    const b = state.partnerKnown ? partnerBadge(state.partner, state.online, now) : { dot: "⏳", text: "看看 TA 在不在…" };
+    const b = state.partnerKnown ? partnerBadge(state.partner, state.online, now, state.link) : { dot: "⏳", text: "看看 TA 在不在…" };
     view.ta.textContent = `${taName()} · ${b.dot} ${b.text}`;
     compose.setPartner(taName(), partnerNote(state.partner, state.online, now));
-    compose.setPolicy(intimate());
+    compose.setPolicy(intimate(), friendFirst());
     weather.set(
       { place: state.mine?.place, avatar: myCharacter() === "lumei" ? "🎀" : "🍊" },
       { place: state.partner?.place, badge: b, avatar: partnerLook().character === "lumei" ? "🎀" : "🍊" });
@@ -738,7 +750,7 @@ async function run(config) {
   function orangeMenu({ anchor, x, y, doc } = {}) {
     const items = () => {
       const s = reminders.settings();
-      const b = state.partnerKnown ? partnerBadge(state.partner, state.online, Date.now()) : { dot: "⏳", text: "看看 TA 在不在…" };
+      const b = state.partnerKnown ? partnerBadge(state.partner, state.online, Date.now(), state.link) : { dot: "⏳", text: "看看 TA 在不在…" };
       const ps = pomodoro.state();
       const p = prefs.get();
       const dndOn = dnd.isOn();
@@ -808,12 +820,17 @@ async function run(config) {
 
   // ---- channel events ----
   const on = (type, fn) => channel.addEventListener(type, (e) => { try { fn(e.detail || {}); } catch (err) { console.error(err); } });
-  on("connection", ({ state: s, reason }) => {
-    const line = connectionLine(s, reason);
+  on("connection", ({ state: s, reason, trouble }) => {
+    const hosted = !!channel.isHosted;
+    const line = connectionLine(s, reason, { trouble, hosted });
     view.conn.textContent = s === "connected" ? "" : line.text;
     view.conn.title = line.text;
     view.conn.dataset.tone = line.tone;
     state.connected = s === "connected" || s === "polling";
+    // v0.26: while we can't reach the server, TA's badge (panel, 🍊, Windows tray) says so instead of a stale 🟢 在线.
+    const linkWas = state.link;
+    state.link = linkFor(s, trouble, hosted, state.link);
+    if (linkWas !== state.link) renderPartner();
     const elsewhere = s === "elsewhere";
     // The pet popup waits a moment for the tab that opened it to step aside; it keeps showing the pet meanwhile.
     view.blocked.hidden = !elsewhere || isPetPopup();
@@ -852,7 +869,26 @@ async function run(config) {
     renderTitle();
   });
   on("folded", ({ count }) => { if (count > 0) away.fold(count); });
-  on("parked", () => toast("有一条消息没发出去", 6000));
+  // v0.26: a message that did not go out (quick tries used up / the relay holding us / refused) is marked in 传话 and
+  // 记录 with 「没发出去 · 重发」 (+ the helper the first time); it is never sent later by itself.
+  on("sendFailed", ({ msg, trouble }) => {
+    if (!msg) return;
+    unsentSlot.note(msg.id, trouble ?? null, !!channel.isHosted);
+    renderUnsent();
+  });
+  on("sendOk", ({ id }) => { unsentSlot.drop(id); renderUnsent(); });
+  on("unsent", ({ id }) => { unsentSlot.drop(id); history.remove([id]); renderUnsent(); });
+  function renderUnsent() {
+    compose.setUnsent((channel.unsent ?? []).map((msg) => ({ msg, help: unsentSlot.forId(msg.id) })), resendUnsent);
+    history.refresh();
+  }
+  /** 「重发」: a new copy goes out now (the old line leaves the record). */
+  function resendUnsent(id) {
+    const sent = channel.resend?.(id);
+    if (sent) history.add([sent], { toBottom: true });
+    renderUnsent();
+  }
+  if (can.channel) renderUnsent();   // what did not go out before this page was (re)loaded
   on("own", ({ msg }) => {
     if (!msg) return;
     history.add([msg]);

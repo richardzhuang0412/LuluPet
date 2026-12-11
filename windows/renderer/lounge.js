@@ -18,7 +18,7 @@ async function main() {
     byId: (id) => { const s = stickerById(id); return s && !s.intimate ? s : null; },
     thumb: (s, px, doc) => thumbEl(s, px, doc),
   };
-  const view = createLoungeView({ doc: document, port, manifest, url, stickers, standalone: true });
+  const view = createLoungeView({ doc: document, port, manifest, url, stickers, standalone: true, publicHelp: true });
   host.replaceChildren(view.el);
   // 主窗口还没回话（没建群 / 还在启动）：几秒后给个提示；它一发来状态，视图自己会刷新掉。
   let heard = false;

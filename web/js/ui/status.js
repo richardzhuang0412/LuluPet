@@ -2,18 +2,35 @@
 
 import { ago } from "./dom.js";
 import { dndActive, focusActive, focusMinutesLeft } from "./deps.js";
+import { linkLine, linkBadge } from "../core/link.js";
 
 const MOODS = { angry: ["😤", "生气中"], busy: ["💼", "忙碌中"], resting: ["😴", "休息中"] };
 
-/** The `connection` event → one line. `reason` may be a sentence, an HTTP status or a short code. */
-export function connectionLine(state, reason) {
+/**
+ * The `connection` event → one line. `reason` may be a sentence, an HTTP status or a short code. v0.26: `trouble`
+ * (the event's, with "offline") + `hosted` say why: 「网络断开」 only when this device has no network.
+ */
+export function connectionLine(state, reason, { trouble = null, hosted = false } = {}) {
   switch (state) {
     case "connecting": return { text: "连接中…", tone: "wait" };
     case "connected": return { text: "已连接", tone: "ok" };
     case "polling": return { text: "已连接（轮询模式）", tone: "ok" };
-    case "offline": return { text: "未连接：网络断开，正在重试", tone: "bad" };
+    case "offline": return { text: trouble ? linkLine(trouble, hosted) : "未连接：网络断开，正在重试", tone: "bad" };
     default: return { text: "未连接：" + reasonText(reason), tone: "bad" };
   }
+}
+
+/**
+ * v0.26: {trouble, hosted} while the pair can't reach its server (TA's badge then says so), null while reads work.
+ * "connecting" keeps what was (a reconnect attempt is no news); `was` is returned when nothing changed.
+ */
+export function linkFor(state, trouble, hosted, was = null) {
+  let next;
+  if (state === "offline") next = { trouble: trouble ?? "unreachable", hosted: !!hosted };
+  else if (state === "misconfigured") next = { trouble: "unreachable", hosted: !!hosted };
+  else if (state === "connecting") return was;
+  else return null;
+  return was && was.trouble === next.trouble && was.hosted === next.hosted ? was : next;
 }
 
 function reasonText(reason) {
@@ -25,11 +42,15 @@ function reasonText(reason) {
   if (reason === "badURL" || reason === "url") return "数据库地址格式有误";
   if (reason === "cancel" || reason === "auth_revoked") return "数据库规则拒绝访问";
   if (Number.isFinite(code)) return `HTTP ${code}`;
-  return "网络断开，正在重试";
+  return "连不上服务器，正在重试";
 }
 
-/** PartnerBadge.make: {dot, text}. presence null = TA never came. */
-export function partnerBadge(p, online, now = Date.now()) {
+/**
+ * PartnerBadge.make: {dot, text}. presence null = TA never came. v0.26: `link.trouble` set (we can't reach the server
+ * right now) → 「⚠️ 连不上中转」 / 「⚠️ 连不上数据库」 / 「⚠️ 网络断开」, never a stale 🟢 在线.
+ */
+export function partnerBadge(p, online, now = Date.now(), link = null) {
+  if (link?.trouble) return linkBadge(link.trouble, !!link.hosted);
   if (!p || !(typeof p.lastSeen === "number" || p.dnd || online)) return { dot: "⚪️", text: "还没上线过" };
   if (online) {
     if (dndActive(p.dnd, now)) {
@@ -54,7 +75,8 @@ export function partnerNote(p, online, now = Date.now()) {
 }
 
 /** The headline about TA in the main page header. */
-export function partnerHeadline(p, online) {
+export function partnerHeadline(p, online, link = null) {
+  if (link?.trouble) return linkBadge(link.trouble, !!link.hosted).text;
   if (!p || !(typeof p.lastSeen === "number" || p.dnd || online)) return "等 TA 配对中…";
   return online ? "对方在线" : "对方离线";
 }

@@ -52,7 +52,9 @@ public final class ToolsSync: Sendable {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
+        try client.room.gate.check(req.url!)   // v0.25.1: not while the relay holds us off
         let (data, response) = try await session.data(for: req)
+        client.room.gate.note(response, body: data)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw FirebaseError.http(http.statusCode) }
         return data
     }

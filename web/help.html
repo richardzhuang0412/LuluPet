@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#fbeee0">
+  <title>噜噜 · 帮助</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/help.css">
+  <script type="module" src="js/help-page.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><img src="icons/favicon-32.png" alt="" width="20" height="20"><span>噜噜</span></a>
+    <span class="top-title">帮助</span>
+    <nav class="top-nav" aria-label="目录">
+      <a href="#firebase">自建数据库</a>
+      <a href="#faq">常见问题</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <section class="card intro">
+      <h1>噜噜桌宠 · 帮助</h1>
+      <p>这里有两部分：<a href="#firebase">自己建一个免费的数据库（Firebase）</a>的一步步说明，和<a href="#faq">常见问题</a>（怎么下载、更新、卸载，噜噜中转安不安全……）。</p>
+      <p class="muted small">噜噜桌宠是免费的个人粉丝向作品，不需要注册账号。</p>
+    </section>
+
+    <!-- ================================================================================================== -->
+    <section class="card" id="firebase">
+      <h2>自建数据库（自己的 Firebase）</h2>
+      <p>两个人用噜噜时，消息要经过一个「中转站」。默认用作者运行的<a href="#relay">噜噜中转</a>，什么都不用设置。
+        如果中转满了、连不上，或者你们不想经过别人的服务器，可以花大约 10–15 分钟，用 Google 的免费服务 <b>Firebase</b> 建一个只属于你们的数据库。</p>
+
+      <div class="box">
+        <h3 class="box-title">开始之前</h3>
+        <ul>
+          <li>需要一个 <b>Google 账号</b>（Gmail 就是）。</li>
+          <li>只要<b>一个人</b>做第 1～4 步，最后把一串「数据库网址」发给 TA 就好。</li>
+          <li><b>免费</b>：Firebase 的免费方案就够两个人用，不用绑银行卡。</li>
+          <li>在电脑上做最方便（手机上也能做，只是页面比较挤）。</li>
+        </ul>
+        <p class="warn">在中国大陆：Firebase 是 Google 的服务，<b>不开代理 / VPN 的话，可能打不开或者很慢</b>。
+          建数据库的人需要能打开 Google；之后两个人平时用噜噜时，网络也都要能连上 Firebase，否则会一直显示「未连接」。
+          网络不方便的话，继续用噜噜中转会更省心。</p>
+      </div>
+
+      <ol class="steps">
+        <li id="firebase-1">
+          <h3>第 1 步：建一个 Firebase 项目</h3>
+          <ol>
+            <li>用浏览器打开 <a href="https://console.firebase.google.com" target="_blank" rel="noopener noreferrer">console.firebase.google.com</a>，用 Google 账号登录。</li>
+            <li>点 <b>创建项目</b>（英文界面是 <b>Create a project</b> 或 <b>Get started with a Firebase project</b>）。</li>
+            <li>项目名称随便填，比如 <code>lulupet</code>，点继续。要接受条款就勾上；问要不要开 AI 助手（Gemini）可以关掉。</li>
+            <li>问要不要启用 <b>Google Analytics（谷歌分析）</b>时，<b>关掉</b>它（用不上），再点 <b>创建项目</b>。</li>
+            <li>等转圈结束，点 <b>继续</b>，就到了项目主页。</li>
+          </ol>
+        </li>
+
+        <li id="firebase-2">
+          <h3>第 2 步：建一个实时数据库</h3>
+          <ol>
+            <li>左边菜单找到 <b>Realtime Database</b>（实时数据库）。它可能在「Databases &amp; Storage（数据库和存储）」或「Build（构建）」下面；找不到就在左上角的搜索框里搜 <b>Realtime Database</b>。
+              <div class="note">注意：<b>不要</b>选 Firestore Database，那是另一个东西。</div></li>
+            <li>点 <b>创建数据库（Create database）</b>。</li>
+            <li>位置选 <b>United States (us-central1)</b>，点下一步。</li>
+            <li>安全规则选 <b>以锁定模式启动（Start in locked mode）</b>，点 <b>启用（Enable）</b>。下一步会换成噜噜用的规则。</li>
+          </ol>
+        </li>
+
+        <li id="firebase-3">
+          <h3>第 3 步：粘贴安全规则</h3>
+          <ol>
+            <li>数据库页面上方有几个标签：数据（Data）/ 规则（Rules）/ …，点 <b>规则（Rules）</b>。</li>
+            <li>把编辑框里原来的内容<b>全部删掉</b>，点下面的 <b>复制</b>，粘贴进去。这一段已经包括两个人配对和群，以后想建群也不用再改。</li>
+          </ol>
+          <div class="code-wrap">
+            <div class="code-bar"><span class="muted small">噜噜的安全规则（整段复制）</span><button class="btn primary" type="button" data-copy="rules">复制</button></div>
+            <pre class="code" id="rules" tabindex="0">{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "pairs": {
+      "$code": {
+        ".read": "$code.matches(/^[A-HJ-NP-Z2-9]{24}$/)",
+        ".write": "$code.matches(/^[A-HJ-NP-Z2-9]{24}$/)",
+        "messages": {
+          ".indexOn": ["ts"],
+          "$id": {
+            ".validate": "newData.hasChildren(['from','kind','ts']) &amp;&amp; newData.child('ts').isNumber() &amp;&amp; newData.child('ts').val() &lt;= now + 86400000 &amp;&amp; (!newData.child('text').exists() || (newData.child('text').isString() &amp;&amp; newData.child('text').val().length &lt;= 500)) &amp;&amp; (!newData.child('stickerId').exists() || (newData.child('stickerId').isString() &amp;&amp; newData.child('stickerId').val().length &lt;= 64)) &amp;&amp; (!newData.child('outfit').exists() || (newData.child('outfit').isString() &amp;&amp; newData.child('outfit').val().length &lt;= 64)) &amp;&amp; (!newData.child('remind').exists() || (newData.child('remind').isString() &amp;&amp; newData.child('remind').val().length &lt;= 64)) &amp;&amp; (!newData.child('answer').exists() || (newData.child('answer').isString() &amp;&amp; newData.child('answer').val().length &lt;= 64))"
+          }
+        }
+      }
+    },
+    "groups": {
+      "$gid": {
+        ".read": "$gid.matches(/^[a-z2-7]{32}$/)",
+        ".write": "$gid.matches(/^[a-z2-7]{32}$/) &amp;&amp; (!data.child('meta').child('closed').exists() || !newData.exists())",
+        "meta": {
+          "name": {
+            ".validate": "newData.hasChildren(['at','n','c']) &amp;&amp; newData.child('at').isNumber() &amp;&amp; newData.child('n').isString() &amp;&amp; newData.child('c').isString() &amp;&amp; newData.child('c').val().length &lt;= 1024"
+          },
+          "closed": {
+            ".validate": "newData.hasChildren(['at']) &amp;&amp; newData.child('at').isNumber()"
+          },
+          "$other": { ".validate": false }
+        },
+        "members": {
+          "$slot": {
+            ".validate": "$slot.matches(/^m[1-8]$/) &amp;&amp; newData.hasChildren(['k','at','n','c']) &amp;&amp; newData.child('k').isString() &amp;&amp; newData.child('k').val().matches(/^[a-z2-7]{16}$/) &amp;&amp; (!data.exists() || data.child('k').val() === newData.child('k').val()) &amp;&amp; newData.child('at').isNumber() &amp;&amp; newData.child('n').isString() &amp;&amp; newData.child('c').isString() &amp;&amp; newData.child('c').val().length &lt;= 4096"
+          }
+        },
+        "presence": {
+          "$slot": {
+            ".validate": "$slot.matches(/^m[1-8]$/) &amp;&amp; root.child('groups').child($gid).child('members').child($slot).exists() &amp;&amp; newData.hasChildren(['lastSeen','n','c']) &amp;&amp; newData.child('lastSeen').isNumber() &amp;&amp; newData.child('c').isString() &amp;&amp; newData.child('c').val().length &lt;= 4096",
+            "room": {
+              ".validate": "newData.hasChildren(['n','c']) &amp;&amp; newData.child('c').isString() &amp;&amp; newData.child('c').val().length &lt;= 1024"
+            }
+          }
+        },
+        "read": {
+          "$slot": {
+            ".validate": "$slot.matches(/^m[1-8]$/) &amp;&amp; root.child('groups').child($gid).child('members').child($slot).exists() &amp;&amp; newData.hasChildren(['ts']) &amp;&amp; newData.child('ts').isNumber()"
+          }
+        },
+        "messages": {
+          ".indexOn": ["ts"],
+          "$id": {
+            ".validate": "newData.hasChildren(['from','ts','kind','n','c']) &amp;&amp; newData.child('from').isString() &amp;&amp; newData.child('from').val().matches(/^m[1-8]$/) &amp;&amp; newData.child('kind').val() === 'sealed' &amp;&amp; newData.child('ts').isNumber() &amp;&amp; newData.child('ts').val() &lt;= now + 86400000 &amp;&amp; newData.child('c').isString() &amp;&amp; newData.child('c').val().length &lt;= 8192"
+          }
+        },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}</pre>
+          </div>
+          <ol start="3">
+            <li>点右上角的 <b>发布（Publish）</b>，看到「已发布」之类的提示就好了。
+              <div class="note">编辑框里有红色报错？多半是少复制了括号，删掉重新整段粘贴一次。</div>
+              <div class="note">页面上或者邮件里说「规则允许公开访问」「规则不安全」，可以不用管：只有知道你们配对码（或群码）的人才能读写你们那一格，别人猜不到。</div></li>
+          </ol>
+        </li>
+
+        <li id="firebase-4">
+          <h3>第 4 步：复制数据库网址</h3>
+          <ol>
+            <li>点 <b>数据（Data）</b> 标签。</li>
+            <li>最上面有一行网址，长这样：
+              <div class="url-sample">https://<i>你的项目</i>-default-rtdb<wbr>.firebaseio.com/</div>
+              点它旁边的复制图标，复制下来。<b>两个人要填同一个网址</b>，用微信发给 TA 就好。
+              <div class="note"><b>不要复制浏览器地址栏</b>里的网址（以 console.firebase.google.com 开头的那个），那个填进去连不上。</div>
+              <div class="note">网址的结尾是 firebasedatabase.app 也没关系，说明位置没选成美国，一样能用。</div></li>
+          </ol>
+          <p class="muted small">这个网址和配对码一样，只发给 TA，不要发到公开的地方。</p>
+        </li>
+
+        <li id="firebase-5">
+          <h3>第 5 步：在噜噜里换成自己的 Firebase</h3>
+          <p>自己的 Firebase 用的是一串 <b>24 位的配对码</b>（和噜噜中转 <code>R1-</code> 开头的那种不一样）。两个人要用同一个。</p>
+
+          <h4>🍎 Mac</h4>
+          <ol>
+            <li>点屏幕右上角菜单栏的 🍊 → <b>设置…</b> → <b>通用</b>。（第一次打开时的欢迎窗里也是这几项。）</li>
+            <li>「服务器」选 <b>高级：自己的 Firebase</b>。</li>
+            <li>「Firebase 数据库地址」里粘贴第 4 步的网址。</li>
+            <li>配对码：
+              <ul>
+                <li><b>情侣</b>：一个人选「我是噜噜」，另一个人选「我是噜妹」；<b>只让一个人</b>点 <b>生成</b>，把配对码发给 TA，TA 填进同一个框里（不要再点生成）。</li>
+                <li><b>朋友</b>：一个人点 <b>生成</b> 再发给 TA；TA 复制收到的配对码，然后点 <b>粘贴</b>（不要点生成）。</li>
+              </ul>
+            </li>
+            <li>点 <b>保存</b>（欢迎窗里是 <b>开始</b>）。</li>
+          </ol>
+
+          <h4>🌐 网页版 / 🪟 Windows</h4>
+          <ol>
+            <li>打开设置：网页版在面板里的 <b>⚙️ 设置</b>（极简模式在 ⋯ → 设置…）；Windows 在右下角托盘的 🍊 → <b>⚙️ 设置与连接…</b>。</li>
+            <li>在「连接」里点 <b>改连接设置…</b>；还没配对（一个人用）时点 <b>和 TA 配对…</b>。</li>
+            <li>「服务器」选 <b>高级：自己的 Firebase</b>，填 <b>Firebase 数据库地址</b> 和 <b>配对码</b>。</li>
+            <li>点 <b>下一步：选座位</b>，选你自己那一边（两个人各坐一边；TA 用 Mac 的话，选 TA 没坐的那一边），再点 <b>保存</b>（第一次是 <b>开始</b>）。</li>
+          </ol>
+
+          <div class="box" id="firebase-code">
+            <h3 class="box-title">网页版和 Windows 上没有「生成」按钮？</h3>
+            <p>如果有一个人用 Mac，就让 Mac 那边点「生成」。两个人都没有 Mac 的话，用这里生成一个（只在你的浏览器里算出来，不会发到任何地方），复制发给 TA，两个人都填这一个：</p>
+            <div class="gen-row">
+              <button class="btn" type="button" id="gen-code">生成一个配对码</button>
+              <code class="gen-out" id="gen-out" aria-live="polite"></code>
+              <button class="btn primary" type="button" data-copy="gen-out" id="gen-copy" hidden>复制</button>
+            </div>
+          </div>
+        </li>
+
+        <li id="firebase-6">
+          <h3>第 6 步：两个人都换过去，检查一下</h3>
+          <ul>
+            <li><b>两个人都要换</b>：同一个数据库网址、同一个配对码。只换了一个人的话，两边是连不上的。</li>
+            <li>换过去以后，以前的聊天记录还留在各自的电脑上；中转上的旧数据想删的话，换之前在设置里点「删除我们在中转上的数据」（不删也没关系）。</li>
+            <li>连上了：Mac 菜单栏 🍊 最上面一行显示「对方在线」；网页版 / Windows 上 TA 显示在线。双击噜噜发一颗 ❤️ 试试。</li>
+            <li>连不上：看看是不是网址复制成了浏览器地址栏、规则没点「发布」、两个人的配对码差了一个字，或者网络连不上 Google。</li>
+          </ul>
+        </li>
+      </ol>
+
+      <div class="box" id="firebase-group">
+        <h3 class="box-title">群也想搬到自己的 Firebase？</h3>
+        <p>群不会跟着配对一起搬，要重新建一个。第 3 步的规则已经包括群，不用再改。</p>
+        <ol>
+          <li>一个人打开群的设置（Mac：🍊 → <b>群设置…</b>；网页版 / Windows：设置 → <b>群</b>），点 <b>退出这个群</b>。</li>
+          <li>再点 <b>建一个群</b>，「放在」选 <b>自己的 Firebase</b>，填上第 4 步的数据库网址，建好后 <b>复制邀请</b>，发到你们的微信群。</li>
+          <li>其他人也先 <b>退出这个群</b>，再点 <b>加入一个群</b>，把新的邀请文字粘贴进去（邀请里已经带着数据库网址，不用另外填）。</li>
+          <li>旧群不想留的话，最后一个人退出前可以点 <b>删除我们的群数据</b>。</li>
+        </ol>
+        <p class="muted small">「换新群码」是用来请某个人离开的：它会在<b>同一个地方</b>建一个新群（新码只私下发给要留下的人），不会把群搬到 Firebase。群已经在自己的 Firebase 上时，想移出某人也是用它。</p>
+      </div>
+    </section>
+
+    <!-- ================================================================================================== -->
+    <section class="card" id="faq">
+      <h2>常见问题</h2>
+
+      <details id="install">
+        <summary>怎么下载安装？</summary>
+        <div class="ans">
+          <table class="dl">
+            <tr><th>🍎 Mac</th><td>Apple 芯片（M1 及以后），macOS 14 或更新。<br>
+              下载 <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet.zip">LuluPet.zip</a>（约 190 MB），双击解压，<b>先把 LuluPet 拖进「应用程序」再打开</b>。<br>
+              第一次打开会被系统拦一下：macOS 15 / 26 点弹窗里的「完成」，然后去 <b>系统设置 → 隐私与安全性</b>，往下找到「已阻止使用『LuluPet』」，点 <b>仍要打开</b>；macOS 14 在「应用程序」里右键 LuluPet → 打开。只需要第一次。</td></tr>
+            <tr><th>🪟 Windows</th><td>Windows 10 / 11，不用管理员权限。<br>
+              大多数电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-x64.exe">LuluPet-Windows-Setup-x64.exe</a><br>
+              骁龙（Snapdragon）等 ARM 电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-arm64.exe">LuluPet-Windows-Setup-arm64.exe</a><br>
+              不知道是哪种：「设置 → 系统 → 系统信息」里「系统类型」写 x64 就选第一个，写 ARM 就选第二个。双击安装，被拦的话见 <a href="#windows-blocked">下面</a>。</td></tr>
+            <tr><th>🌐 网页版</th><td>公司电脑、装不了软件时：用 Chrome 或 Edge 打开 <a href="./">app.richzlulupet.com</a> 就能用，不用下载（有安静的「极简模式」）。</td></tr>
+            <tr><th>📱 iPhone</th><td>用 Safari 打开 <a href="./">app.richzlulupet.com</a> → 点「分享」→ <b>添加到主屏幕</b>，以后从主屏幕的噜噜图标打开。</td></tr>
+          </table>
+          <p>Mac、Windows、网页版可以混着用，同一个配对码、同一个群都行。</p>
+        </div>
+      </details>
+
+      <details id="relay">
+        <summary>噜噜中转是什么？安全吗？</summary>
+        <div class="ans">
+          <p>噜噜中转是作者运行的一台服务器，帮两个人（和群里的朋友）互相传消息，什么都不用设置。</p>
+          <p><b>消息在离开你的设备之前就加密了</b>，钥匙是从配对码（群是群码）算出来的，只在你们自己的设备上。</p>
+          <ul>
+            <li><b>作者和服务器看不到</b>：文字、表情、提醒的内容，你的城市、造型、心情。</li>
+            <li><b>服务器能看到</b>：你们的 IP 地址（大概能看出在哪个城市）、什么时候在线、什么时候发了一条消息（大概多大、是消息还是提醒）、勿扰到几点、读到了哪一条。</li>
+            <li>作者没法替你们发能被打开的假消息；最坏的情况是消息被扣下、收不到。</li>
+            <li>消息在中转上最多存一年，很久没人用的配对会被整个删掉；设置里的「删除我们在中转上的数据」随时能立刻删光。聊天记录一直留在你自己的设备上。</li>
+          </ul>
+          <p>配对码就是你们俩的钥匙：只发给 TA，不要发到公开的地方。不想经过别人的服务器，可以用<a href="#firebase">自己的 Firebase</a>。</p>
+        </div>
+      </details>
+
+      <details id="relay-full">
+        <summary>提示「噜噜中转现在太挤了」「没发出去」是什么意思？怎么办？</summary>
+        <div class="ans">
+          <p>噜噜中转是作者运行的，它每天能处理的消息有上限。看到「噜噜中转现在太挤了」，说明<b>中转暂时忙不过来，标着「没发出去」的那条消息没有发出去</b>（TA 不会收到它，也不会过后自己补发）。</p>
+          <ul>
+            <li><b>过一会儿点那条消息旁边的「重发」</b>就好，通常不用等太久。</li>
+            <li>经常遇到、或者急着用：可以花 10 分钟<a href="#firebase">建一个自己的 Firebase</a>，两个人一起换过去，就不再经过噜噜中转了。</li>
+          </ul>
+          <p class="muted small">你们的配对、设置和聊天记录都不受影响。</p>
+        </div>
+      </details>
+
+      <details id="update">
+        <summary>怎么更新？</summary>
+        <div class="ans">
+          <ul>
+            <li><b>Mac</b>：点菜单栏 🍊 → <b>检查更新…</b>（有新版本时宠物也会冒出「有新版本 · 更新」），点一下自动下载、替换、重启。App 要放在「应用程序」文件夹里才能一键更新。</li>
+            <li><b>Windows</b>：托盘 🍊 菜单里出现「⬆️ 有新版本 · 去下载」时，下载新的安装包（链接见<a href="#install">怎么下载安装</a>），直接双击覆盖安装。</li>
+            <li><b>网页版 / iPhone</b>：不用下载，看到「网页版有更新 · 刷新」点一下就好。</li>
+          </ul>
+          <p>配对、聊天记录和设置都会保留。两个人最好都用新版本。</p>
+        </div>
+      </details>
+
+      <details id="uninstall">
+        <summary>怎么卸载？</summary>
+        <div class="ans">
+          <ul>
+            <li><b>Mac</b>：🍊 → <b>退出</b>，再把「应用程序」里的 LuluPet 拖进废纸篓。</li>
+            <li><b>Windows</b>：「设置 → 应用 → 已安装的应用」→ 找到「噜噜桌宠」→ 卸载。它会问要不要连数据一起删：选「否」的话，以后重装还能接着用。</li>
+            <li><b>网页版</b>：设置 → 连接 → 改连接设置… → <b>清除本机设置</b>，或者在浏览器里删掉这个网站的数据。装成 App 的，像普通 App 一样删掉。</li>
+            <li><b>iPhone</b>：长按主屏幕上的噜噜图标 → 删除。</li>
+          </ul>
+          <p class="muted small">用自己的 Firebase 的话，数据在你们自己的项目里，不想留可以去 Firebase 网站上把那个项目删掉。</p>
+        </div>
+      </details>
+
+      <details id="windows-blocked">
+        <summary>Windows 第一次打开被拦住了怎么办？</summary>
+        <div class="ans">
+          <ul>
+            <li>浏览器说「不常下载」或者「可能有害」：选 <b>保留</b>。</li>
+            <li>双击安装包时出现蓝色的「<b>Windows 已保护你的电脑</b>」：点「<b>更多信息</b>」→「<b>仍要运行</b>」。</li>
+          </ul>
+          <p>这是因为安装包没有买微软的代码签名证书，Windows 不认识它，不是病毒提示。只在第一次安装时会这样。</p>
+          <p class="muted small">装好后宠物在桌面上，菜单在右下角托盘的 🍊 里（右键宠物也有）。</p>
+        </div>
+      </details>
+
+      <details id="solo">
+        <summary>一个人用可以吗？只想和朋友进群呢？</summary>
+        <div class="ans">
+          <p>都可以，<b>不用配对、不用注册</b>。</p>
+          <ul>
+            <li><b>Mac</b>：第一次打开时选 <b>一个人</b>。想进群：🍊 → <b>群…</b>，把朋友发的 <code>G1-</code> 开头的邀请文字粘贴进去。</li>
+            <li><b>网页版 / Windows</b>：第一次打开选 <b>一个人用 / 只加群（不用配对）</b>，挑噜噜或噜妹和造型；有群邀请的话在同一页粘贴，点 <b>加入并开始</b>。以后在 设置 → <b>群</b> 里也能建群、加入。</li>
+          </ul>
+          <p>以后想和 TA 配对：Mac 在 🍊 → 设置… → 通用 里改模式；网页版 / Windows 在 设置 → 连接 →「和 TA 配对…」。</p>
+        </div>
+      </details>
+
+      <details id="friend-mode">
+        <summary>情侣模式和朋友模式有什么不一样？</summary>
+        <div class="ans">
+          <ul>
+            <li><b>情侣</b>：一个噜噜、一个噜妹，见面时会随机抱抱、亲亲。</li>
+            <li><b>朋友</b>：可以选同一个角色；朋友动作优先，亲密动作也能用。抱抱、亲亲这类表情排在后面，见面时随机的互动只挑朋友动作，自己发了抱抱、亲亲才会抱、会亲。两只是同一个角色时，各自开心、冒爱心。</li>
+            <li>群（客厅）里没有亲密表情。</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+
+    <footer class="foot">
+      <a class="btn" href="./">回到噜噜</a>
+      <p class="muted small">噜噜桌宠 · 免费、非商用的粉丝作品；「水豚噜噜」形象版权归原作者。</p>
+    </footer>
+  </main>
+</body>
+</html>

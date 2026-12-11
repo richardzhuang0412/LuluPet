@@ -71,17 +71,21 @@ final class ComposeWindow: NSPanel {
         var group: String? = nil
         /// What 「搜表情」 matches (name, pinyin, initials, keywords).
         var search: StickerSearch.Entry? = nil
+        /// v0.26 friend mode: an intimate sticker, listed after the friend ones (「朋友动作优先」).
+        var demoted = false
 
         /// A very wide strip (≥ 1.85 : 1, e.g. 冷战 with the pets far apart): letterboxed, not cropped to an empty middle.
         /// Ordinary 16:9 stickers (贴贴, 送你花, 晚安…) still fill their tile as before.
         var isWide: Bool { thumbnail.map { $0.size.height > 0 && $0.size.width / $0.size.height >= 1.85 } ?? false }
     }
 
-    /// Sticker tiles for the library, minus what `policy` hides (kiss / hug and the like in friend mode).
+    /// Sticker tiles for the library in panel order (`ContentPolicy.orderedStickers`): solo hides kiss / hug and the
+    /// like; v0.26 friend mode shows them after the friend stickers (`demoted`).
     static func choices(_ stickers: StickerCatalog, policy: ContentPolicy) -> [StickerChoice] {
-        stickers.stickers.filter { policy.allowsSticker(intimate: $0.intimate) }.map { s in
+        let demoted = policy.demotedStickers(stickers.stickers)
+        return policy.orderedStickers(stickers.stickers).map { s in
             StickerChoice(id: s.id, label: s.label, thumbnail: stickers.url(for: s.id).flatMap(Self.firstFrame), group: s.group,
-                          search: StickerSearch.entry(for: s))
+                          search: StickerSearch.entry(for: s), demoted: demoted.contains(s.id))
         }
     }
 
@@ -96,6 +100,12 @@ final class ComposeWindow: NSPanel {
         var awayTitle = "🍊 你不在的时候"
         /// The batch came in during 勿扰: list it like the 诚意清单.
         var awaySincerity = false
+        /// v0.26: ids of my messages that did not go out (「没发出去 · 重发」), read again on `HistoryModel.unsentDidChange`.
+        var unsent: () -> Set<String> = { [] }
+        /// v0.26: the one-line helper under the first failed message of this session: (message id, helper line).
+        var helper: () -> (id: String, line: UnsentHelpLine)? = { nil }
+        /// v0.26: 「重发」 clicked.
+        var onResend: ((String) -> Void)?
     }
 
     /// Called once the「记录」tab has been shown (the "你不在的时候" batch counts as seen).
@@ -117,8 +127,8 @@ final class ComposeWindow: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
 
-        // v0.11: kiss / hug stickers are hidden when the policy (friend mode) does not allow intimate content.
-        let choices = Self.choices(stickers, policy: policy)
+        // v0.11: kiss / hug stickers are hidden in solo; v0.26 friend mode lists them after the friend ones.
+        let choices = sprefs.adopt(Self.choices(stickers, policy: policy))
         NSLog("[lulu] compose: %ld stickers (%@), policy %@%@", choices.count, choices.map(\.id).joined(separator: ","),
               policy.mode.rawValue, solo ? ", solo panel" : "")
         let thumbs = Dictionary(choices.compactMap { c in c.thumbnail.map { (c.id, $0) } }, uniquingKeysWith: { a, _ in a })
@@ -530,10 +540,11 @@ private struct ComposeView: View {
     /// 「更多表情…」 row that opens the whole library by emotion (remembered while the app runs).
     private var stickerGrid: some View {
         let visibleIDs = stickers.map(\.id)
-        // prelaunch-C: slots held by hidden (friend-mode) stickers are filled from the next ranked ones, display only
-        let barIDs = StickerPanel.shownBar(stored: prefs.quickBar, visible: visibleIDs, counts: prefs.counts, recent: prefs.recent)
+        // prelaunch-C: slots held by hidden (solo: intimate) stickers are filled from the next ranked ones, display only
+        let barIDs = StickerPanel.shownBar(stored: prefs.quickBar, visible: visibleIDs, counts: prefs.counts, recent: prefs.recent, demoted: prefs.demoted)
         let byID = Dictionary(stickers.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let freqIDs = StickerPanel.frequent(quickBar: prefs.quickBar + barIDs, counts: prefs.counts, recent: prefs.recent, visible: visibleIDs)
+        let freqIDs = StickerPanel.frequent(quickBar: prefs.quickBar + barIDs, counts: prefs.counts, recent: prefs.recent, visible: visibleIDs,
+                                            demoted: prefs.demoted)
         let freq = freqIDs.compactMap { byID[$0] }
         let hasMore = stickers.count > barIDs.count + freq.count
         return VStack(alignment: .leading, spacing: 6) {
@@ -584,7 +595,7 @@ private struct ComposeView: View {
 
     /// Visible stickers matching the query: best match first, ties by how often I sent them (`StickerPanel.ranked`).
     private func searchHits(byID: [String: ComposeWindow.StickerChoice], visibleIDs: [String]) -> [ComposeWindow.StickerChoice] {
-        let pool = StickerPanel.ranked(counts: prefs.counts, recent: prefs.recent, visible: visibleIDs).compactMap { byID[$0]?.search }
+        let pool = StickerPanel.ranked(counts: prefs.counts, recent: prefs.recent, visible: visibleIDs, demoted: prefs.demoted).compactMap { byID[$0]?.search }
         return StickerSearch.filter(query: search.query, stickers: pool).compactMap { byID[$0] }
     }
 

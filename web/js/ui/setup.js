@@ -9,6 +9,7 @@ import { h, setChildren, ago, toast, copyText } from "./dom.js";
 import { pairCode, checkDatabaseURL, deleteHistory, hostedCode, storedConfig, parseConfig, createPairDb,
   relayNotOpen, partnerTooOldForRelay } from "./deps.js";
 import { store } from "./store.js";
+import { helpButton } from "./help.js";
 import { outfitLabel } from "./assets.js";
 
 const SEAT_NAME = { lulu: "噜噜座", lumei: "噜妹座" };
@@ -206,6 +207,7 @@ export function createSetup({ current, onSave, heading = null, seatsReader = rea
 
   const firebasePanel = h("div.setup-panel",
     h("p.muted", "和 Mac 上 🍊 → 设置 → 通用 里填的一样。只存在这个浏览器里，不会出现在网址里。"),
+    h("div.row-end", helpButton("还没有数据库？看怎么建（约 10 分钟）", "firebase", "button.link")),
     h("label.field", h("span.field-label", "Firebase 数据库地址"), dbInput, dbMsg),
     h("label.field", h("span.field-label", "配对码"), codeInput, codeMsg));
   const notOpen = relayNotOpen();
@@ -255,7 +257,7 @@ export async function deleteRelayData(config) {
     toast("中转上的数据删掉了，这台设备要重新配对");
     return true;
   } catch (e) {
-    toast(`没删成（${e?.status ? "HTTP " + e.status : "网络断开"}），稍后再试`, 6000);
+    toast(`没删成（${e?.status ? "HTTP " + e.status : "连不上"}），稍后再试`, 6000);
     return false;
   }
 }

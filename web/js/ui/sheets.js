@@ -95,7 +95,8 @@ export async function allSetupItems({ macApp }) {
     : isIOS() ? installHow() : `${installHow()}不装也行：用「打开桌宠小窗」。`,
     button: installPrompt ? "安装" : null, go: () => promptInstall(),
     done: isStandalone(), doneLine: isIOS() ? "已经从主屏幕打开了。" : "已经装成 App 了。" });
-  out.push({ id: "keepAlive", icon: "⚡️", title: "让 Chrome 别把它睡掉",
+  // the Windows client is its own app: no Chrome to keep awake (VM test v0.26)
+  if (!globalThis.window?.luluDesktop?.isDesktop) out.push({ id: "keepAlive", icon: "⚡️", title: "让 Chrome 别把它睡掉",
     detail: "Chrome 设置 → 性能（地址栏输入 chrome://settings/performance）→「始终保持这些网站处于活动状态」→ 添加 → 填这个网站的网址，后台也一直在线。",
     button: "设置好了", go: () => dismiss("keepAlive"), done: dismissed.has("keepAlive"), keepDetail: true });
   const app = macApp();

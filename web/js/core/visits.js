@@ -4,7 +4,7 @@
 // `rand()` → [0, 1); a pick of n is floor(rand() × n).
 
 import { poolPick, NO_COUPLE } from "./reactions.js";
-import { allowsIntimate as policyAllowsIntimate, effectiveMode } from "./policy.js";
+import { allowsIntimate as policyAllowsIntimate, allowsIntimateAutomatically, effectiveMode } from "./policy.js";
 
 export const RUN_SPEED = 220;
 export const STAND_GAP = 16;
@@ -68,14 +68,17 @@ export function keywordCouples(text) {
 /**
  * The couple clip for a meeting under the content policy; null = no clip (both pets `happy` + hearts).
  * `couples` = {name: {intimate}} (built clips); policy = {myMode, partnerMode, me, partner} (characters).
- * Same character (or solo / partner unknown) → nothing; friend mode → no intimate clip.
+ * Same character (or solo / partner unknown) → nothing; friend mode → no intimate clip unless `explicit` (v0.26: the
+ * message is an intimate sticker the user chose; every automatic choice stays friendly).
  */
-export function meetingCouple({ pool, preferred, couples, policy, last = null, rand = Math.random }) {
+export function meetingCouple({ pool, preferred, couples, policy, last = null, rand = Math.random, explicit = false }) {
   const mode = effectiveMode(policy.myMode, policy.partnerMode);
   const paired = mode !== "solo";
   if (!paired || policy.partner == null || policy.partner === policy.me) return null;
   const names = Object.keys(couples ?? {});
-  if (policyAllowsIntimate(policy.myMode, policy.partnerMode)) return coupleName(pool, preferred, names, last, rand);
+  if (allowsIntimateAutomatically(policy.myMode, policy.partnerMode) || (explicit && policyAllowsIntimate(policy.myMode, policy.partnerMode))) {
+    return coupleName(pool, preferred, names, last, rand);
+  }
   const allowed = names.filter((n) => !couples[n].intimate);
   const filtered = (pool ?? []).filter((n) => n === NO_COUPLE || allowed.includes(n));
   return coupleName(filtered, preferred, allowed, last, rand);

@@ -828,15 +828,11 @@ function createTray() {
   rebuildTrayMenu();
 }
 
+// 双人 Firebase 配置教程：网页版帮助页的「自建数据库」一节（web/js/ui/help.js 的 HELP_URL，图文步骤 + 规则），
+// 在系统浏览器里打开（不再打开本地 .md / GitHub）。固定地址，经过同一个 isWebURL 检查。
+const FIREBASE_GUIDE_URL = "https://app.richzlulupet.com/help#firebase";
 function openFirebaseGuide() {
-  const candidates = [
-    path.join(ASSET_ROOT, "README-Windows.md"),
-    path.join(__dirname, "README.md"),
-    path.join(ASSET_ROOT, "docs", "firebase-setup.md"),
-  ];
-  const target = candidates.find((p) => fs.existsSync(p));
-  if (target) shell.openPath(target);
-  else shell.openExternal("https://github.com/richardzhuang0412/LuluConnect/blob/main/docs/firebase-setup.md");
+  if (isWebURL(FIREBASE_GUIDE_URL)) shell.openExternal(FIREBASE_GUIDE_URL);
 }
 
 // 注册全局快捷键（与 macOS 版保持一致的键位习惯）

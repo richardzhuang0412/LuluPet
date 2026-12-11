@@ -1,12 +1,13 @@
 // 传话 (ComposeWindow compose tab): a text box (500 UTF-16 units, Enter sends), the 快捷栏 (8 favourites, each with its
 // name under it, like the Mac quick bar), small ❤️ 爱心 · 💧 喝水 · 🧍 动动 buttons (+ 🏃 去找TA · 👀 偷看 in the tab) and
-// 「全部表情 ›」 for the grouped grid. Friend mode hides intimate stickers. 装上 / 拿下 the quick bar with right-click
+// 「全部表情 ›」 for the grouped grid. v0.26 friend mode lists intimate stickers after the friend ones (「朋友动作优先」). 装上 / 拿下 the quick bar with right-click
 // (long-press on phones) or in 设置 → 表情. The same element moves into the PiP window / the 传话 popup (`.compact`).
 
 import { h, setChildren, toast } from "./dom.js";
 import { stickerList, thumbEl, defaultFavorites } from "./assets.js";
 import { stickerRules, clampText } from "./deps.js";
 import { store } from "./store.js";
+import { retryButton, unsentHelpEl, unsentLabel } from "./unsent.js";
 
 const MAX = 500;
 
@@ -24,7 +25,7 @@ export function quickBar() {
   }
   return {
     counts, recent, stored,
-    shown: (visible) => stickerRules.shownBar(stored(), visible, counts(), recent()),
+    shown: (visible, demoted = []) => stickerRules.shownBar(stored(), visible, counts(), recent(), demoted),
     toggle(s, visible) {
       const bar = stored();
       if (bar.includes(s.id)) {
@@ -64,16 +65,18 @@ export function stickerSearch({ onInput, onEnter, onEscape, cls = "sticker-searc
     query: () => input.value,
     active: () => stickerRules.normalizeQuery(input.value) !== "",
     clear() { input.value = ""; },
-    results: (visible) => stickerRules.searchResults(input.value, stickerList(), visible, bar.counts(), bar.recent()),
+    results: (visible, demoted = []) => stickerRules.searchResults(input.value, stickerList(), visible, bar.counts(), bar.recent(), demoted),
   };
 }
 
 /** send({kind, …}); act("heart" | "visit" | "peek" | "water" | "stand"). */
 export function createCompose({ send, act, onExpand }) {
   let allowIntimate = true;
+  let friendFirst = false;   // v0.26 friend mode: intimate stickers listed last
   let expanded = false;
   const bar = quickBar();
-  const visibleIds = () => stickerRules.visibleIds(stickerList(), allowIntimate);
+  const visibleIds = () => stickerRules.visibleIds(stickerList(), allowIntimate, friendFirst);
+  const demoted = () => stickerRules.demotedIds(stickerList(), friendFirst);
 
   const coarse = matchMedia("(pointer: coarse)").matches;
   const hint = h("div.compose-hint", { hidden: true, role: "status" });
@@ -81,7 +84,7 @@ export function createCompose({ send, act, onExpand }) {
   const moreBtn = h("button.link.more", { type: "button", "aria-expanded": "false", onclick: () => toggleMore() }, "全部表情 ›");
   const search = stickerSearch({
     onInput: () => renderAll(),
-    onEnter: () => { const first = search.active() && search.results(visibleIds())[0]; if (first) sendSticker(first); },
+    onEnter: () => { const first = search.active() && search.results(visibleIds(), demoted())[0]; if (first) sendSticker(first); },
     onEscape: () => { toggleMore(false); text.focus({ preventScroll: true }); },
   });
   const allList = h("div.all-list");
@@ -93,7 +96,9 @@ export function createCompose({ send, act, onExpand }) {
 
   // Like the Mac compose window: text first, the 8 favourites with their names, a row of small actions, the full grid on demand.
   // `.compact` (PiP / the small 传话 popup) hides the hints and the 去找TA / 偷看 extras.
+  const unsentBox = h("div.compose-unsent", { hidden: true, role: "status" });   // v0.26 「没发出去 · 重发」
   const el = h("section.compose", { "aria-label": "传话" },
+    unsentBox,
     hint,
     h("div.text-box", text, h("div.text-foot",
       coarse ? null : h("span.enter-hint", "Enter 发送 · Shift+Enter 换行"), counter, sendBtn)),
@@ -172,20 +177,21 @@ export function createCompose({ send, act, onExpand }) {
       return b;
     };
     if (search.active()) {   // 搜表情: one flat grid, best match first; Enter sends the first
-      const hits = search.results(ids);
+      const hits = search.results(ids, demoted());
       setChildren(allList, hits.length
         ? [h("div.group-title", `找到 ${hits.length} 个` + (coarse ? "" : " · 回车发送第一个")), h("div.sticker-grid", hits.map(tile))]
         : h("div.search-empty", "没找到，换个词试试"));
       return;
     }
-    const list = stickerList().filter((s) => visible.has(s.id));
+    const byId = new Map(stickerList().map((s) => [s.id, s]));
+    const list = ids.map((id) => byId.get(id)).filter(Boolean);   // panel order (friend: intimate ones last in each group)
     setChildren(allList, stickerRules.grouped(list).map(({ title, stickers }) =>
       h("div.sticker-group", h("div.group-title", title), h("div.sticker-grid", stickers.map(tile)))));
   }
 
   function render() {
     const byId = new Map(stickerList().map((s) => [s.id, s]));
-    setChildren(quick, bar.shown(visibleIds()).map((id) => byId.get(id)).filter(Boolean).map((s) => stickerButton(s, true)));
+    setChildren(quick, bar.shown(visibleIds(), demoted()).map((id) => byId.get(id)).filter(Boolean).map((s) => stickerButton(s, true)));
     if (expanded) renderAll();
   }
 
@@ -197,9 +203,11 @@ export function createCompose({ send, act, onExpand }) {
     setCompact(on) { el.classList.toggle("compact", !!on); if (on) toggleMore(false); },
     showAll: (on) => toggleMore(on),
     isExpanded: () => expanded,
-    setPolicy(intimate) {
-      if (intimate === allowIntimate) return;
+    /** intimate: intimate stickers may be used (couple / friend); friend: v0.26 「朋友动作优先」 (list them last). */
+    setPolicy(intimate, friend = false) {
+      if (intimate === allowIntimate && !!friend === friendFirst) return;
       allowIntimate = intimate;
+      friendFirst = !!friend;
       render();
     },
     /** name: 噜噜 / 噜妹; note: 「TA 开了勿扰，消息会先放在 TA 那儿」 or null. */
@@ -207,6 +215,18 @@ export function createCompose({ send, act, onExpand }) {
       text.placeholder = `想对${name}说点什么…`;
       hint.hidden = !note;
       hint.textContent = note || "";
+    },
+    /**
+     * v0.26: my messages that did not go out, newest last: [{msg, help: {trouble, hosted}|null}] — the newest 2 as
+     * 「“晚上吃啥” 没发出去 · 重发」 (+ the helper once per session); [] hides the strip.
+     */
+    setUnsent(items, onResend) {
+      const shown = (items || []).slice(-2);
+      unsentBox.hidden = !shown.length;
+      setChildren(unsentBox, shown.map(({ msg, help }) => h("div.unsent-line",
+        h("span.unsent-what", unsentLabel(msg)), " ", retryButton(() => onResend(msg.id)),
+        help ? unsentHelpEl(help.trouble, help.hosted) : null)),
+      (items || []).length > 2 ? h("div.unsent-more", `还有 ${items.length - 2} 条没发出去，在「记录」里`) : null);
     },
     /** A sticker my seat sent from elsewhere (the channel's `own` event); counted once per message key. */
     countSent(id, key) {

@@ -26,7 +26,7 @@ let seq = 0;
 
 const world = createWorld({
   manifest, sound, assetsBase: base, log: (s) => log("[world] " + s),
-  policy: () => ({ allowsIntimate: mode === "couple", allowsCoupleClips: true, partnerCharacter: taChar, partnerOutfit: null }),
+  policy: () => ({ allowsIntimate: true, autoIntimate: mode === "couple", allowsCoupleClips: true, partnerCharacter: taChar, partnerOutfit: null }),
   onReply: (m, a) => log(`onReply ${m.id} ${a}`),
   onRead: (m) => log(`onRead ${m.id ?? m.kind}`),
   onCompose: (tab) => log(`onCompose ${tab}`),

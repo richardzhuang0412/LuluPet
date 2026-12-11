@@ -20,6 +20,8 @@ import { MessageFeed, SEND_TIMEOUT_MS, PRESENCE_TIMEOUT_MS } from "./firebase.js
 import { createPairDb, isHostedConfig } from "./pair-db.js";
 import { PresenceStream } from "./presence-stream.js";
 import { createScheduler } from "./scheduler.js";
+import { afterHold, RetryBackoff } from "../core/retry.js";
+import { classifyLink } from "../core/link.js";
 
 export const LOCK_NAME = "lulupet-channel";
 const MAX_FAILED_KEPT = 200;   // OutboxStore.maxFailedKept
@@ -27,15 +29,21 @@ const SENT_KEYS_KEPT = 200;    // keys this browser sent, so their stream echo i
 
 /** Channel timing (ms). Tests shorten these; `feed` overrides FEED_TIMING in firebase.js. */
 export const CHANNEL_TIMING = Object.freeze({
-  seatCheckMs: 10_000,     // §4.2: read my own seat every 10 s …
-  heartbeatMs: 20_000,     // … and heartbeat when ≥ 20 s since my last PUT (unless yielding to my Mac)
+  seatCheckMs: 10_000,     // §4.2: read my own seat every 10 s (hosted: from the presence stream, no request) …
+  heartbeatMs: 55_000,     // … and keep-alive 55 s after my last PUT (own timer; the tick is the fallback) (unless yielding to my Mac). v0.25.1: was
+                           // 20 s; receivers keep their 75 s online window (upgrade-compat §27), a change beats at once
+  beatRetryMs: 10_000,     // a keep-alive that failed is tried again this soon (not a whole keep-alive later)
   partnerPollMs: 15_000,   // Presence.pollInterval
-  outboxRetryMs: 5_000,    // PairChannel.outboxRetryInterval
+  // v0.26 (= PairChannel.sendRetryBase / sendTries): a message is tried at once, then after 2, 4, 8 s (≈ 14 s); still not
+  // out (or the relay holds us: at once) → 「没发出去 · 重发」. Never delivered later by itself: TA expects it now.
+  sendRetryMs: 2_000,
+  sendTries: 4,
   cursorWriteMs: 10_000,   // §5.2: shared read cursor written at most every 10 s
   sendTimeoutMs: SEND_TIMEOUT_MS,
   presenceTimeoutMs: PRESENCE_TIMEOUT_MS,
   signOffTimeoutMs: 2_000,
-  lookBeatMinMs: 5_000,    // upgrade-compat §12: a look / 勿扰 / 专注 change beats at once, at most every 5 s (coalesced)
+  lookBeatMinMs: 30_000,   // v0.25.1 (was 5 s, upgrade-compat §12): an outfit / pose change waits ≥ 30 s after the last write
+  urgentBeatGapMs: 250,    // … 勿扰 / 专注 go out at once (≥ 0.25 s after the last write); both coalesce (PresenceWritePolicy)
 });
 
 export function createChannel(opts) {
@@ -57,7 +65,7 @@ export class Channel extends EventTarget {
    * defaultOutfits {lulu?, lumei?}: the outfit published while no Mac has written my seat (§4.3).
    */
   constructor({ config, store, deviceId, fetch, EventSource, scheduler, timing = {}, lock = true, lockName = LOCK_NAME,
-                lifecycle, isHidden, now, defaultOutfits = {} } = {}) {
+                lifecycle, isHidden, now, defaultOutfits = {}, isOnline } = {}) {
     super();
     if (config?.seat !== "lulu" && config?.seat !== "lumei") throw new Error("config.seat must be lulu or lumei");
     this.config = config;
@@ -73,6 +81,7 @@ export class Channel extends EventTarget {
     this.lifecycle = lifecycle ?? (typeof window !== "undefined" && typeof document !== "undefined");
     this.isHidden = isHidden;
     this.clock = now ?? (() => Date.now());
+    this.isOnline = isOnline ?? (() => globalThis.navigator?.onLine !== false);
     this.givenScheduler = scheduler ?? null;
     // 噜噜中转 pairs: same paths on the relay, sealed / opened by pair-db.js; self-hosted: plain createFirebase().
     this.hosted = isHostedConfig(config);
@@ -83,6 +92,7 @@ export class Channel extends EventTarget {
     this.timers = new Set();
     this._state = null;
     this._reason = null;
+    this._trouble = null;
 
     this.defaultOutfits = defaultOutfits;
     this.identity = adoptIdentity(null, this.seat, defaultOutfits);
@@ -93,13 +103,15 @@ export class Channel extends EventTarget {
     this.lastBeatAt = 0;
     this.lastSeatReadAt = 0;
     this.beaten = false;
+    // A failed keep-alive is retried after beatRetryMs, doubling (jittered) up to a keep-alive (= the Mac's beatBackoff).
+    this.beatBackoff = new RetryBackoff({ baseMs: this.t.beatRetryMs, capMs: this.t.heartbeatMs });
     this.signedOff = false;
     // What this web pet looks like / is doing (v2 §4.4). Written into the heartbeat only while this tab owns my seat;
     // while yielding to my Mac it is only remembered (and goes out with the first heartbeat after taking over).
     this.look = { outfit: null, pose: "idle" };
     this.dnd = null;      // {mood, until} (until 0 = until turned off), same as the Mac's presence `dnd`
     this.focus = null;    // {phase, until}, same as the Mac's presence `focus`
-    this.lastLookBeatAt = -Infinity;
+    this.lookAt = Infinity;   // when the pending change beat (lookTimer) fires
     this.lookTimer = null;
 
     this.delivered = new Set();
@@ -112,18 +124,25 @@ export class Channel extends EventTarget {
     this.lastCursorWriteAt = 0;
     this.cursorTimer = null;
 
-    // Outbox (§2.1, OutboxStore): same pair code and seat only, anything else is dropped.
+    // Outbox (§2.1, OutboxStore): same pair code and seat only, anything else is dropped. v0.26: what was still waiting
+    // when the page went away is NOT sent by itself now (TA would get it hours late): it shows as 「没发出去 · 重发」.
     this.outbox = [];
     this.failed = [];
+    this.failedMsgs = [];   // the failed messages themselves (for 「重发」), oldest first
     const saved = store.get("outbox");
     if (saved && saved.pairCode === config.pairCode && saved.seat === this.seat) {
-      this.outbox = (Array.isArray(saved.messages) ? saved.messages : []).filter((m) => m && isValidPushKey(m.id));
+      const valid = (m) => m && typeof m === "object" && isValidPushKey(m.id);
+      const left = (Array.isArray(saved.messages) ? saved.messages : []).filter(valid);
+      this.failedMsgs = (Array.isArray(saved.failedMsgs) ? saved.failedMsgs : []).filter(valid);
+      for (const m of left) if (!this.failedMsgs.some((x) => x.id === m.id)) this.failedMsgs.push(m);
       this.failed = (Array.isArray(saved.failed) ? saved.failed : []).filter((x) => typeof x === "string");
+      for (const m of left) if (!this.failed.includes(m.id)) this.failed.push(m.id);
     }
     const sentKeys = store.get("sentKeys");
     for (const k of Array.isArray(sentKeys) ? sentKeys : []) if (typeof k === "string") this.sentIds.add(k);
-    for (const m of this.outbox) this.sentIds.add(m.id);
-    this.lastSentTs = this.outbox.reduce((a, m) => Math.max(a, Number(m.ts) || 0), 0);
+    for (const m of this.failedMsgs) this.sentIds.add(m.id);
+    this.lastSentTs = this.failedMsgs.reduce((a, m) => Math.max(a, Number(m.ts) || 0), 0);
+    this.tries = new Map();   // message id → tries so far (this page)
     this.persistOutbox();
     this.flushing = false;
     this.retryTimer = null;
@@ -137,9 +156,9 @@ export class Channel extends EventTarget {
       if (e?.persisted && this.frozen && this.session) { this.frozen = false; this.start(); }
     };
     this.onVisible = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") this.feed?.nudge();
+      if (typeof document !== "undefined" && document.visibilityState === "visible") { this.feed?.nudge(); this.presenceStream?.nudge(); }
     };
-    this.onOnline = () => this.feed?.nudge();
+    this.onOnline = () => { this.feed?.nudge(); this.presenceStream?.nudge(); };
   }
 
   // ---- public state ----
@@ -147,6 +166,12 @@ export class Channel extends EventTarget {
   /** "connecting" | "connected" | "polling" | "offline" | "misconfigured" | "elsewhere" | null (not started) */
   get state() { return this._state; }
   get reason() { return this._reason; }
+  /** v0.26: while state is "offline": "offline" (no network here) | "busy" (噜噜中转 too full) | "unreachable". */
+  get trouble() { return this._trouble; }
+  /** v0.26: 噜噜中转 pair (the helper then offers 自建数据库). */
+  get isHosted() { return this.hosted; }
+  /** v0.26: messages of mine that did not go out (「没发出去 · 重发」), oldest first (copies). */
+  get unsent() { return this.failedMsgs.map((m) => ({ ...m })); }
   get running() { return this.session !== null; }
   /** Unsent messages, oldest first (copies). */
   get pending() { return this.outbox.map((m) => ({ ...m })); }
@@ -279,15 +304,27 @@ export class Channel extends EventTarget {
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
-  setState(state, reason = null) {
-    if (state === this._state && reason === this._reason) return;
+  setState(state, reason = null, trouble = null) {
+    if (state === this._state && reason === this._reason && trouble === this._trouble) return;
     this._state = state;
     this._reason = reason;
-    if (state !== null) this.emit("connection", { state, reason });
+    this._trouble = trouble;
+    if (state !== null) this.emit("connection", trouble ? { state, reason, trouble } : { state, reason });
+  }
+
+  /**
+   * v0.26: why the server can't be reached ("offline" | "busy" | "unreachable", core/link.js), from `e` (a FirebaseError)
+   * and what this server's gate saw (a hold, a recent 429 / 5xx, network errors in a row).
+   */
+  linkTrouble(e = null) {
+    const held = (this.fb.retryIn?.() ?? 0) > 0;
+    const status = e?.status ?? (this.fb.serverTrouble?.() ? 503 : null);
+    return classifyLink({ kind: held ? "throttled" : e?.kind ?? null, status, online: this.isOnline(),
+      failures: this.fb.netFailures?.() ?? 0, hosted: this.hosted });
   }
 
   feedState(state, reason) {
-    this.setState(state, reason);
+    this.setState(state, reason, state === "offline" ? this.linkTrouble() : null);
     // Reads work again: don't make a waiting outbox sit out its retry delay.
     if ((state === "connected" || state === "polling") && this.retryTimer != null) {
       this.cancel(this.retryTimer);
@@ -322,6 +359,8 @@ export class Channel extends EventTarget {
       if (m.from === this.seat) {
         // My seat (home Mac / another web / my own echo): never shown; keeps my timestamps strictly increasing.
         this.lastSentTs = Math.max(this.lastSentTs, m.ts);
+        // v0.26: one that looked failed (a timeout, a reload mid-send) went out after all: no 「没发出去」 any more.
+        if (this.failed.includes(m.id)) this.clearFailed(m.id, true);
         if (!this.sentIds.has(m.id) && !this.ownSeen.has(m.id)) {
           this.ownSeen.add(m.id);
           this.emit("own", { msg: m });
@@ -404,8 +443,9 @@ export class Channel extends EventTarget {
   // ---- sending ----
 
   /**
-   * Queues the message (persisted) and sends it as an idempotent PUT to its own push key; retried every 5 s until
-   * it succeeds or is parked (400 / 413 / 422; 401 / 403 while reads work). `from` is my seat; `character` /
+   * Queues the message (persisted) and sends it as an idempotent PUT to its own push key. v0.26: tried 4 times within
+   * ≈ 14 s (no more tries while the relay holds us), then 「没发出去」 (`sendFailed`), also when parked (400 / 413 / 422;
+   * 401 / 403 while reads work). Never sent later by itself: `resend(id)` sends it again. `from` is my seat; `character` /
    * `outfit` default to my seat's identity (my own look while owning the seat, see `outfit`), `trip` to
    * `opts.trip`, else `msg.trip`, else "local" (v2 §4.1: "deliver" only when the little world really went out);
    * `ts` is made strictly increasing. Returns the message as queued (with its `id` = Firebase key). Messages queued
@@ -434,9 +474,48 @@ export class Channel extends EventTarget {
 
   persistOutbox() {
     if (!this.outbox.length && !this.failed.length) { this.store.remove("outbox"); return; }
+    const failed = this.failed.slice(-MAX_FAILED_KEPT);
     this.store.set("outbox", {
-      pairCode: this.config.pairCode, seat: this.seat, messages: this.outbox, failed: this.failed.slice(-MAX_FAILED_KEPT),
+      pairCode: this.config.pairCode, seat: this.seat, messages: this.outbox, failed,
+      failedMsgs: this.failedMsgs.filter((m) => failed.includes(m.id)),
     });
+  }
+
+  /** v0.26: the message did not go out: 「没发出去 · 重发」 (kept across reloads until resent or seen on the server). */
+  markFailed(m, { status = null, trouble = null } = {}) {
+    this.outbox = this.outbox.filter((x) => x.id !== m.id);
+    this.tries.delete(m.id);
+    if (!this.failed.includes(m.id)) this.failed.push(m.id);
+    if (!this.failedMsgs.some((x) => x.id === m.id)) this.failedMsgs.push({ ...m });
+    while (this.failedMsgs.length > MAX_FAILED_KEPT) this.failedMsgs.shift();
+    this.persistOutbox();
+    this.emit("sendFailed", { msg: { ...m }, status, trouble });
+    if (trouble == null) this.emit("parked", { msg: { ...m }, status });
+  }
+
+  clearFailed(id, wentOut = false) {
+    if (!this.failed.includes(id) && !this.failedMsgs.some((x) => x.id === id)) return;
+    this.failed = this.failed.filter((x) => x !== id);
+    this.failedMsgs = this.failedMsgs.filter((x) => x.id !== id);
+    this.persistOutbox();
+    if (wentOut) this.emit("sendOk", { id });
+  }
+
+  /**
+   * 「重发」: a message of mine that did not go out is sent again as a NEW message (new ts and key: TA's stream only
+   * takes messages newer than what TA has seen). The old one goes ("unsent" {id}: drop it from the record). Returns the
+   * new message (as queued), or null when `id` is not a failed message.
+   */
+  resend(id) {
+    const old = this.failedMsgs.find((m) => m.id === id);
+    if (!old) return null;
+    this.clearFailed(id);
+    this.emit("unsent", { id });
+    const m = { ...old };
+    delete m.id;
+    delete m.ts;
+    m.trip = "local";   // no little world runs for a resend
+    return this.send(m);
   }
 
   async flush() {
@@ -448,6 +527,7 @@ export class Channel extends EventTarget {
         const next = this.outbox[0];
         try {
           await this.fb.put(`messages/${next.id}`, encodePayload(next), { timeoutMs: this.t.sendTimeoutMs });
+          this.tries.delete(next.id);
           if (this.outbox[0]?.id === next.id) this.outbox.shift();
           this.persistOutbox();
           if (s === this.session) this.emit("sent", { msg: { ...next } });
@@ -455,15 +535,22 @@ export class Channel extends EventTarget {
           if (s !== this.session) break;
           const status = e?.kind === "http" ? e.status : null;
           if (outboxVerdict(status, this.readsWork) === "park") {
-            // The server refuses this very message for good: park it, carry on with the rest.
-            if (this.outbox[0]?.id === next.id) this.outbox.shift();
-            if (!this.failed.includes(next.id)) this.failed.push(next.id);
-            this.persistOutbox();
-            this.emit("parked", { msg: { ...next }, status });
-          } else {
-            this.retryTimer = this.later(() => { this.retryTimer = null; this.flush(); }, this.t.outboxRetryMs);
-            break;
+            // The server refuses this very message for good: 「没发出去」, carry on with the rest.
+            this.markFailed(next, { status });
+            continue;
           }
+          const tries = (this.tries.get(next.id) ?? 0) + 1;
+          this.tries.set(next.id, tries);
+          // v0.26: the relay holds us (too full) or the quick tries are used up → 「没发出去 · 重发」, never later by itself.
+          if (e?.kind === "throttled" || tries >= this.t.sendTries) {
+            // The ones queued behind it waited through the same trouble: they did not go out either (else each would
+            // take its own ≈ 14 s, one after the other). Same as the Mac.
+            const trouble = this.linkTrouble(e);
+            for (const m of [...this.outbox]) this.markFailed(m, { status, trouble });
+            continue;
+          }
+          this.retryTimer = this.later(() => { this.retryTimer = null; this.flush(); }, this.t.sendRetryMs * 2 ** (tries - 1));
+          break;
         }
       }
     } finally {
@@ -505,11 +592,24 @@ export class Channel extends EventTarget {
     const now = this.clock();
     this.lastBeatAt = now;
     this.beaten = true;
+    // v0.25.1: the next keep-alive exactly heartbeatMs after this beat (also after a change beat between two seat
+    // ticks), not at the first 10 s tick past it: the gap TA sees stays at 55 s.
+    this.cancel(this.keepAliveTimer);
+    this.keepAliveTimer = this.later(() => {
+      this.keepAliveTimer = null;
+      if (s === this.session && !this.yielding && !this.signedOff && this.clock() - this.lastBeatAt >= this.t.heartbeatMs - 1000) this.beat(s);
+    }, this.t.heartbeatMs);
     try {
       await this.fb.put(`presence/${this.seat}`, heartbeatBody(this.myIdentity(), now, this.extras(now)),
         { timeoutMs: this.t.presenceTimeoutMs });
+      this.beatBackoff.reset();
     } catch {
-      // Next tick tries again.
+      // v0.25.1: with a 55 s keep-alive a lost beat matters (TA's 75 s window): try again in beatRetryMs (at a seat
+      // tick), not a whole keep-alive later — then ~20 s, ~40 s, … ≤ a keep-alive while it keeps failing, and not
+      // before the server's hold is over (= the Mac's PresenceWritePolicy.failed + beatBackoff). VM test v0.26: a fixed
+      // 10 s retry wrote presence 6× a minute to a relay answering 503 (Retry-After not readable cross-origin).
+      const retryIn = Math.min(Math.max(this.beatBackoff.next(), afterHold(this.fb.retryIn?.() ?? 0)), this.t.heartbeatMs);
+      if (this.lastBeatAt === now) this.lastBeatAt = now - this.t.heartbeatMs + retryIn;
     }
   }
 
@@ -545,7 +645,7 @@ export class Channel extends EventTarget {
       : null;
     if (same(next, this.dnd)) return;
     this.dnd = next;
-    this.lookChanged();
+    this.lookChanged(true);
   }
 
   /** Pomodoro focus round running (not paused): {phase: "focus", until: Unix ms}, or null. */
@@ -555,22 +655,30 @@ export class Channel extends EventTarget {
       : null;
     if (same(next, this.focus)) return;
     this.focus = next;
-    this.lookChanged();
+    this.lookChanged(true);
   }
 
-  /** Beat now (at most every lookBeatMinMs; closer changes coalesce into one) — only while owning my seat. */
-  lookChanged() {
-    if (!this.active || this.yielding || this.signedOff || this.lookTimer != null) return;
+  /**
+   * A change to publish — only while owning my seat (= the Mac's PresenceWritePolicy). `urgent` (勿扰 / 专注): at once,
+   * at least urgentBeatGapMs after the previous write; outfit / pose only (TA's 想 TA bubble): not sooner than
+   * lookBeatMinMs (30 s) after the previous write of any kind. Changes in between ride on the one pending beat, which
+   * counts as the keep-alive.
+   */
+  lookChanged(urgent = false) {
+    if (!this.active || this.yielding || this.signedOff) return;
     const s = this.session;
-    const fire = () => {
+    const now = this.clock();
+    const gap = Math.min(urgent ? this.t.urgentBeatGapMs : this.t.lookBeatMinMs, this.t.heartbeatMs);
+    const at = Math.max(now, this.lastBeatAt + gap);
+    if (this.lookTimer != null && this.lookAt <= at) return;
+    this.cancel(this.lookTimer);
+    this.lookAt = at;
+    // Even "now" waits for the end of this task: the shell sets look + 勿扰 + 专注 together, and they must leave in one beat.
+    this.lookTimer = this.later(() => {
       this.lookTimer = null;
       if (s !== this.session || this.yielding || this.signedOff) return;
-      this.lastLookBeatAt = this.clock();
       this.beat(s);
-    };
-    const wait = this.lastLookBeatAt + this.t.lookBeatMinMs - this.clock();
-    // Even "now" waits for the end of this task: the shell sets look + 勿扰 + 专注 together, and they must leave in one beat.
-    this.lookTimer = this.later(fire, Math.max(0, wait));
+    }, at - now);
   }
 
   /**
@@ -642,7 +750,8 @@ const signOffBody = (identity, extras) => signOffPayload(identity, extras);
  *   connection {state, reason}   state: "connecting" | "connected" (stream) | "polling" (SSE fallback, reads work) |
  *                                "offline" (retrying) | "misconfigured" (reason: Chinese text, e.g.
  *                                "数据库规则拒绝访问 (HTTP 401)") | "elsewhere" (another tab owns the connection);
- *                                reason is null except for "misconfigured".
+ *                                reason is null except for "misconfigured". v0.26: with "offline" also
+ *                                trouble: "offline" (no network here) | "busy" (噜噜中转 too full) | "unreachable".
  *   backlog    {msgs: Msg[]}     partner messages that arrived while away (first put of a connection / first poll),
  *                                oldest first, at most 50, only ones not delivered before. For the summary card.
  *   message    {msg: Msg, live: true}   one live partner message (never repeated).
@@ -650,7 +759,12 @@ const signOffBody = (identity, extras) => signOffPayload(identity, extras);
  *   partner    {presence: Presence|null, online: boolean}   on every change of the partner's presence (null = never written).
  *   mySeat     {presence: Presence|null, yielding: boolean, identity: {character, mode, outfit?, place?}}
  *                                my seat as last read; yielding = my Mac is online there, so this tab does not heartbeat.
- *   parked     {msg: Msg, status: number|null}   the server refused this message for good (「有一条消息没发出去」).
+ *   sendFailed {msg: Msg, status: number|null, trouble: "offline"|"busy"|"unreachable"|null}   v0.26: the message did
+ *                                not go out (quick tries used up / relay holding us / refused for good: trouble null):
+ *                                「没发出去 · 重发」 (ch.unsent, ch.resend(id)). Never sent later by itself.
+ *   sendOk     {id}              a message that looked failed went out after all (its echo came).
+ *   unsent     {id}              resend(id): the old failed message leaves the record (a new one comes with the send).
+ *   parked     {msg: Msg, status: number|null}   the server refused this message for good (also a sendFailed).
  *   sent       {msg: Msg}        (extra) the message reached the server.
  *   own        {msg: Msg}        (extra) a message from MY seat written elsewhere (home Mac / another web): not shown,
  *                                for sticker send counts and the 记录 history (history-db.js put).

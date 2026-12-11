@@ -59,11 +59,14 @@ public enum Visits {
 
     /// v0.11: the couple clip for a meeting under `policy` (nil = no couple clip: both pets play `happy` + hearts).
     /// Same choice as `coupleName(pool:…)`, but only clips the policy allows are candidates: nothing for two of the
-    /// same character, no intimate clip (kiss, hug…) unless couple mode. Couple mode keeps the old behaviour.
+    /// same character; no intimate clip (kiss, hug…) in friend mode unless `explicitIntimate` (v0.26: the message is
+    /// an intimate sticker the user chose — 「朋友动作优先」, every automatic choice stays friendly). Couple mode keeps
+    /// the old behaviour.
     public static func meetingCouple<G: RandomNumberGenerator>(pool: [String], preferred: CoupleMove, catalog: CoupleCatalog,
-                                                               policy: ContentPolicy, last: String?, using rng: inout G) -> String? {
+                                                               policy: ContentPolicy, last: String?, explicitIntimate: Bool = false,
+                                                               using rng: inout G) -> String? {
         guard policy.allowsCoupleClips else { return nil }
-        if policy.allowsIntimate {
+        if policy.allowsIntimateAutomatically || (explicitIntimate && policy.allowsIntimate) {
             return coupleName(pool: pool, preferred: preferred, available: catalog.names, last: last, using: &rng)
         }
         let allowed = Set(catalog.names.filter { policy.allowsCouple(named: $0, catalog: catalog) })

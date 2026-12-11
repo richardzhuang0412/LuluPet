@@ -17,11 +17,13 @@ const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, PUT, PATCH, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Accept, If-Match, X-Firebase-ETag",
-  "Access-Control-Expose-Headers": "ETag",
-  "Access-Control-Max-Age": "600",
+  "Access-Control-Expose-Headers": "ETag, Retry-After",   // v0.25.1: pages read Retry-After (core/retry.js); without this a browser hides it
+  "Access-Control-Max-Age": "86400",   // v0.25.1 (was 600): Chromium keeps a preflight ≤ 2 h, Firefox ≤ 24 h
 };
 const SSE_HEADERS = { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", ...CORS };
-const KEEPALIVE_MS = 25_000;
+// v0.25.1: 40 s (was 25 s). The Worker holds every SSE stream for hours and the Free plan counts CPU per request; a
+// keep-alive costs a few µs, but fewer is better. Clients reconnect after 90 s of silence: two keep-alives still fit.
+const KEEPALIVE_MS = 40_000;
 const DAY_MS = 86_400_000;
 
 const json = (status, body) => new Response(JSON.stringify(body), {
@@ -39,13 +41,32 @@ export default {
     const stub = env.PAIRS.get(env.PAIRS.idFromName(m[1] === "groups" ? `g:${m[2]}` : m[2]));
     const headers = new Headers(request.headers);
     headers.set("x-relay-ip", request.headers.get("cf-connecting-ip") ?? "?");
-    if (request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/event-stream")) {
-      headers.set("Upgrade", "websocket");
-      return sseOverSocket(await stub.fetch(new Request(request.url, { headers })));
+    try {
+      if (request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/event-stream")) {
+        headers.set("Upgrade", "websocket");
+        return sseOverSocket(await stub.fetch(new Request(request.url, { headers })));
+      }
+      return await stub.fetch(new Request(request, { headers }));
+    } catch (e) {
+      return unavailable(e);
     }
-    return stub.fetch(new Request(request, { headers }));
   },
 };
+
+/**
+ * v0.25.1: the Durable Object threw (over a free-tier limit — rows written, duration —, overloaded, being reset).
+ * A 503 with Retry-After instead of a bare 500: clients ≥ 0.25.1 then wait (all their loops, core/retry.js) instead of
+ * retrying at once. A daily limit only resets at 00:00 UTC, so those wait longer.
+ */
+export function unavailable(e) {
+  const msg = String(e?.message ?? e ?? "");
+  const daily = /exceeded|limit|quota/i.test(msg);
+  const retryAfter = daily ? 1800 : 60;
+  return new Response(JSON.stringify({ error: daily ? "Relay over its daily limit" : "Relay busy" }), {
+    status: 503,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Retry-After": String(retryAfter), ...CORS },
+  });
+}
 
 /** Durable Object answer (101 + WebSocket, or an error) → SSE response held by the Worker. */
 function sseOverSocket(res) {
@@ -132,12 +153,20 @@ export class PairRelay {
   }
 
   /** Daily housekeeping of this pair (idle TTL, message retention) — DESIGN §4.3. */
+  // v0.25.1: checked once per wake-up of the object, not on every write (each getAlarm is a storage read).
   async armAlarm() {
+    if (this.alarmArmed) return;
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + DAY_MS);
+    this.alarmArmed = true;
   }
   async alarm() {
     this.relay.housekeep(Date.now());
-    if (this.relay.store.allPairs(1).length) await this.ctx.storage.setAlarm(Date.now() + DAY_MS);
-    else await this.ctx.storage.deleteAll();
+    if (this.relay.store.allPairs(1).length) {
+      await this.ctx.storage.setAlarm(Date.now() + DAY_MS);
+      this.alarmArmed = true;
+    } else {
+      await this.ctx.storage.deleteAll();
+      this.alarmArmed = false;
+    }
   }
 }

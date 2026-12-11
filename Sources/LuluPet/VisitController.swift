@@ -34,6 +34,8 @@ final class VisitController {
         var local = false
         /// 「放个屁」: the message's `ts`, so the prank's random choices are the same on every screen (`Reaction.prankPick`).
         var seed: Int64 = 0
+        /// v0.26: an intimate sticker the user chose (抱抱, 亲亲…): friend mode may play an intimate couple clip for it.
+        var intimate = false
     }
 
     enum VisitorState: String { case absent, entering, meeting, staying, leaving }
@@ -86,6 +88,8 @@ final class VisitController {
     private var pendingHearts = false
     /// reactions.json: couple clip pool for the meeting, and a clip the visitor plays once after it.
     private var pendingCouples: [String] = []
+    /// v0.26: the meeting's message is an intimate sticker (`Event.intimate`).
+    private var pendingIntimate = false
     private var pendingVisitorClip: String?
     /// v0.25: the message of the next meeting is a prank (reactions.json `"host"`): its reaction, and whether we sent it
     /// ourselves (a local meeting: our own pet is the one that plays the prank).
@@ -124,6 +128,13 @@ final class VisitController {
     var onToastLost: ((String) -> Void)?
     /// v0.6: shown when the pet is back from a bounce (partner offline) instead of the delivered toast.
     private var homeNotice: String?
+
+    /// v0.26: the message this trip carried did not go out (「没发出去」 was shown): the return must not say it is
+    /// stored for TA (「先放在 TA 那儿啦」 / 「消息先存着」).
+    func messageDidNotGoOut() {
+        guard homeNotice != nil else { return }
+        homeNotice = "这条没发出去，在「记录」里可以重发"
+    }
     /// v0.14.4: the partner answered a 叫 TA 喝水 / 起来动动 while our pet was at their desk: the return toast says it
     /// (「TA 说马上喝 💧」…) instead of 「送到啦」. Cleared when used / on the next trip.
     var homeToastOverride: String?
@@ -312,6 +323,7 @@ final class VisitController {
         pendingMove = e.move
         pendingHearts = e.kind == .poke
         pendingCouples = e.reaction?.couples ?? []
+        pendingIntimate = e.intimate
         pendingVisitorClip = visitorClip(e)
         pendingPrank = e.reaction.flatMap { $0.isPrank ? ($0, e.local, e.seed) : nil }
         pendingSounds = e.sounds
@@ -438,7 +450,8 @@ final class VisitController {
         visitorState = .meeting
         let available = couples.names
         let policy = self.policy
-        let name = Visits.meetingCouple(pool: pendingCouples, preferred: pendingMove, catalog: couples, policy: policy, last: lastCouple, using: &rng)
+        let name = Visits.meetingCouple(pool: pendingCouples, preferred: pendingMove, catalog: couples, policy: policy, last: lastCouple,
+                                        explicitIntimate: pendingIntimate, using: &rng)
         lastCouple = name ?? Visits.noCouple
         let clip = name.flatMap { couples.clip(named: $0) }
         // v0.25 prank (「放个屁」): no couple clip, no hearts, no happy sound — the prank clip is the meeting (its own
@@ -464,7 +477,7 @@ final class VisitController {
             playCouple(cc, name: name, host: host, visitor: visitor, completion: current { [weak self] in self?.stay() })
         } else {
             Self.log("meeting: no couple clip from \(poolText) (have \(available.sorted()); policy \(policy.mode.rawValue), "
-                     + "\(policy.allowsCoupleClips ? "intimate \(policy.allowsIntimate ? "ok" : "refused")" : "same character")), both play happy + hearts")
+                     + "\(policy.allowsCoupleClips ? "intimate \(policy.allowsIntimateAutomatically || (pendingIntimate && policy.allowsIntimate) ? "ok" : "friend first")" : "same character")), both play happy + hearts")
             bothHappy(host: host, visitor: visitor, completion: current { [weak self] in self?.stay() })
         }
     }
@@ -700,7 +713,8 @@ final class VisitController {
         visitorState = .meeting
         pendingDwell = max(Visits.bubbleDwell, stayUntil - now)
         let name = Visits.meetingCouple(pool: ["hug", "kiss", "hug_sit", "kiss_sit"].filter(couples.names.contains),
-                                        preferred: .hug, catalog: couples, policy: policy, last: lastCouple, using: &rng)
+                                        preferred: .hug, catalog: couples, policy: policy, last: lastCouple,
+                                        explicitIntimate: false, using: &rng)   // a merge is automatic: friend first
         lastCouple = name
         let merged = name.flatMap { couples.clip(named: $0) }
         onSound?(SoundEvent.meetingKeys(reaction: [], clipSound: merged?.sound, fallback: [], couple: name), visitorRole)

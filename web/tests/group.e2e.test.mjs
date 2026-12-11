@@ -299,7 +299,7 @@ for (const backend of ["relay", "firebase"]) {
     const a = mk(faultyFetch(offline));
     const B = channel(cfgB, "web-b");
     const events = [];
-    for (const t of ["sent", "sendOk", "sendFailed", "unsent"]) a.addEventListener(t, (e) => events.push([t, e.detail.msg?.id ?? e.detail.id]));
+    for (const t of ["sent", "sendOk", "sendFailed", "unsent"]) a.addEventListener(t, (e) => events.push([t, e.detail.msg?.id ?? e.detail.id, e.detail.trouble]));
     let a2 = null;
     try {
       await a.start();
@@ -307,6 +307,10 @@ for (const backend of ["relay", "firebase"]) {
       await assert.rejects(a.sendText("没网的时候说的话", { to: cfgB.slot }));
       const failedId = events.find(([t]) => t === "sendFailed")?.[1];
       assert.ok(failedId && events[0][0] === "sent" && events[0][1] === failedId, JSON.stringify(events));
+      // v0.26: why — never 「网络断开」 while the device is online; 「太挤了」 only on 噜噜中转
+      const trouble = events.find(([t]) => t === "sendFailed")[2];
+      if (backend === "relay") assert.ok(trouble === "busy" || trouble === "unreachable", trouble);
+      else assert.equal(trouble, "unreachable");
       assert.deepEqual(a.outbox.map((m) => [m.id, m.text, m.to]), [[failedId, "没网的时候说的话", cfgB.slot]]);
       assert.equal(store.get("outbox").length, 1, "kept in the store");
       a.stop();

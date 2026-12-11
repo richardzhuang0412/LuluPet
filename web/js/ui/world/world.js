@@ -89,7 +89,10 @@ export function createWorld(opts = {}) {
     policy() {
       const p = (typeof policy === "function" ? policy() : policy) || {};
       return {
-        allowsIntimate: p.allowsIntimate !== false, allowsCoupleClips: p.allowsCoupleClips !== false,
+        // v0.26: allowsIntimate = intimate stickers may play their clips (couple / friend); autoIntimate = automatic
+        // choices may be intimate (couple only). A caller without autoIntimate meant both with allowsIntimate.
+        allowsIntimate: p.allowsIntimate !== false, autoIntimate: p.autoIntimate ?? p.allowsIntimate !== false,
+        allowsCoupleClips: p.allowsCoupleClips !== false,
         partnerCharacter: p.partnerCharacter ?? null, partnerOutfit: p.partnerOutfit ?? null,
       };
     },
@@ -100,7 +103,7 @@ export function createWorld(opts = {}) {
       if (w.mood.hidden) return;
       if ((w.mood.dnd || w.mood.focus) && !ALWAYS_EVENTS.has(key)) return;
       if (awayOnlyUntil > Date.now() && key !== "awaySummary" && !ALWAYS_EVENTS.has(key)) return;
-      sound.play(keys, { visitor: about ?? null, intimateOK: w.policy().allowsIntimate });
+      sound.play(keys, { visitor: about ?? null, intimateOK: w.policy().autoIntimate });   // intimate voice lines: couple only
     },
     changed() { bubbles.layout(); refreshPose(); },
     homeX: () => w.xFrac * w.width,

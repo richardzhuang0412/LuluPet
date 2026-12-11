@@ -46,6 +46,7 @@ export function createFakeChannel({ config }) {
   t.start = () => {
     emit("connection", { state: "connecting" });
     at(500, () => {
+      if (busy) at(200, goBusy);
       emit("connection", { state: "connected" });
       emit("mySeat", { presence: fakeSeats(me).mine, yielding: true, identity: { character: me, mode: "couple", outfit: fakeSeats(me).mine.outfit, place: fakeSeats(me).mine.place } });
       emit("partner", { presence: partnerPresence(), online: true });
@@ -65,10 +66,25 @@ export function createFakeChannel({ config }) {
     timers.push(setInterval(() => emit("partner", { presence: partnerPresence(), online: true }), 20_000));
   };
   t.stop = () => { timers.forEach((x) => { clearTimeout(x); clearInterval(x); }); };
+  // v0.26 「没发出去」: ?busy=1 (or __fake.emit("busy")) = 噜噜中转 too full: every send fails, the status says why.
+  let busy = new URLSearchParams(location.search).get("busy") === "1";
+  let failed = [];
+  t.isHosted = config.server === "hosted" || new URLSearchParams(location.search).get("hosted") === "1";
+  Object.defineProperty(t, "unsent", { get: () => failed.map((m) => ({ ...m })) });
+  t.resend = (id) => {
+    const old = failed.find((m) => m.id === id);
+    if (!old) return null;
+    failed = failed.filter((m) => m.id !== id);
+    emit("unsent", { id });
+    const { id: _i, ts: _t, ...rest } = old;
+    return t.send(rest);
+  };
+  const goBusy = () => { busy = true; emit("connection", { state: "offline", reason: null, trouble: "busy" }); };
   t.send = (m, opts = {}) => {
     if (opts.trip) m = { ...m, trip: opts.trip };
     const out = { ...m, id: key(), ts: Date.now(), character: me, outfit: m.outfit ?? (me === "lulu" ? "classic" : "lace") };
     console.log("[fake] send", JSON.stringify(out));
+    if (busy) { at(300, () => { failed.push(out); emit("sendFailed", { msg: out, status: null, trouble: "busy" }); }); return out; }
     if (out.kind === "remind" && !out.ackOf) {
       at(3000, () => emit("message", { msg: msg({ kind: "remind", remind: out.remind, ackOf: out.id, answer: "now" }), live: true }));
     }
@@ -84,6 +100,7 @@ export function createFakeChannel({ config }) {
   window.__fake = {
     emit: (name) => {
       if (name === "parked") return emit("parked", { msg: scripted.text() });
+      if (name === "busy") return goBusy();
       if (name === "error") return emit("connection", { state: "error", reason: 403 });
       if (name === "offline") return emit("partner", { presence: { ...partnerPresence(), lastSeen: Date.now() - 40 * 60_000 }, online: false });
       if (name === "dnd") return emit("partner", { presence: { ...partnerPresence(), dnd: { mood: "busy", until: 0 } }, online: true });

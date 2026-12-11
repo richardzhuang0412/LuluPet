@@ -10,7 +10,7 @@ import * as R from "../js/core/remind.js";
 
 const now = 1791000000000;
 
-test("stickers: friend mode keeps intimate ids stored but hides them", () => {
+test("stickers: a mode that hides intimate ids (solo) keeps them stored", () => {
   const stored = ["hug", "missyou", "kiss", "hi"];
   const friend = ["missyou", "hi", "cry", "bear"];
   assert.deepEqual(ST.quickBar(stored, friend), ["missyou", "hi"]);
@@ -21,6 +21,44 @@ test("stickers: friend mode keeps intimate ids stored but hides them", () => {
   assert.deepEqual(ST.visibleIds([{ id: "hug", intimate: true }, { id: "hi" }], true), ["hug", "hi"]);
   assert.equal(ST.ranked({ constructor: 1 }, {}, ["hi", "constructor"])[0], "constructor", "own keys only");
   assert.deepEqual(ST.ranked({}, {}, ["hi", "toString"]), ["hi", "toString"]);
+});
+
+test("stickers v0.26 「朋友动作优先」: friend mode lists intimate stickers after the friend ones, couple unchanged", () => {
+  const catalog = [{ id: "missyou" }, { id: "hug", intimate: true }, { id: "kiss", intimate: true }, { id: "nuzzle", intimate: true },
+    { id: "flower" }, { id: "night" }, { id: "morning" }, { id: "run" }, { id: "heart" }, { id: "shy" }, { id: "angry" }, { id: "cry" }];
+  const ids = catalog.map((s) => s.id);
+  const friendVisible = ST.visibleIds(catalog, true, true);
+  const demoted = ST.demotedIds(catalog, true);
+  assert.deepEqual(friendVisible, ["missyou", "flower", "night", "morning", "run", "heart", "shy", "angry", "cry", "hug", "kiss", "nuzzle"], "still all there, intimate last");
+  assert.deepEqual(demoted, ["hug", "kiss", "nuzzle"]);
+  assert.deepEqual(ST.demotedIds(catalog, false), []);
+  assert.deepEqual(ST.visibleIds(catalog, true), ids, "couple: library order");
+  assert.deepEqual(ST.friendFirst(["a", "hug", "b"], ["hug"]), ["a", "b", "hug"]);
+  // default quick bar (seeded the same for everyone): friend mode draws the friend stickers first
+  const seeded = ST.seedQuickBar(null, {}, {}, ids);
+  assert.deepEqual(seeded, ["missyou", "hug", "kiss", "nuzzle", "flower", "night", "morning", "run"]);
+  assert.deepEqual(ST.shownBar(seeded, friendVisible, {}, {}, demoted), ["missyou", "flower", "night", "morning", "run", "hug", "kiss", "nuzzle"]);
+  assert.deepEqual(ST.shownBar(seeded, ids, {}, {}), seeded, "couple bar unchanged");
+  // 常用 seeding: friend ones first; the user's own sends still count
+  const freq = ST.frequent([], {}, {}, friendVisible, demoted);
+  assert.deepEqual(freq.slice(0, 9), ["missyou", "flower", "night", "morning", "run", "heart", "shy", "angry", "cry"]);
+  assert.deepEqual(freq.slice(9), ["hug", "kiss", "nuzzle"]);
+  assert.equal(ST.ranked({ hug: 3 }, {}, friendVisible, demoted)[0], "hug");
+  // search: still found (pickable), after equally good friend matches
+  const named = [{ id: "baibai", label: "拜拜", pinyin: "bai bai", initials: "bb" }, { id: "hug", label: "抱抱", pinyin: "bao bao", initials: "bb", intimate: true },
+    { id: "bear", label: "抱熊", pinyin: "bao xiong", initials: "bx" }];
+  const v = ST.visibleIds(named, true, true), d = ST.demotedIds(named, true);
+  assert.deepEqual(ST.searchResults("bb", [named[1], named[0], named[2]], v, {}, {}, d).map((s) => s.id), ["baibai", "hug"]);
+  assert.deepEqual(ST.searchResults("抱抱", named, v, {}, {}, d).map((s) => s.id), ["hug"]);
+});
+
+test("policy v0.26: friend mode may use intimate stickers, only couple picks them by itself", () => {
+  assert.equal(PO.allowsIntimate("friend", "friend"), true);
+  assert.equal(PO.allowsIntimate("solo", null), false);
+  assert.equal(PO.allowsIntimateAutomatically("friend", "couple"), false);
+  assert.equal(PO.allowsIntimateAutomatically("couple", "couple"), true);
+  assert.equal(PO.prefersFriendActions("couple", "friend"), true);
+  assert.equal(PO.prefersFriendActions("couple", null), false);
 });
 
 test("stickers: grouped / recorded / seed", () => {

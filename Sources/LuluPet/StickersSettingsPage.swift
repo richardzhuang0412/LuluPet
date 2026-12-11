@@ -27,7 +27,7 @@ struct StickersPage: View {
     var body: some View {
         let barIDs = StickerPanel.quickBar(stored: model.quickBar, visible: visible)
         let onBar = Set(barIDs)
-        // B17: slots held by stickers this mode hides (friend mode) are not free: say so instead of drawing them empty.
+        // B17: slots held by stickers this mode hides (solo: intimate ones) are not free: say so instead of drawing them empty.
         let hiddenCount = StickerPanel.hiddenOnBar(stored: model.quickBar, visible: visible)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -61,7 +61,7 @@ struct StickersPage: View {
                                 .fill(Color.gray.opacity(0.12))
                                 .overlay(Text("🔒").font(.system(size: 14)))
                                 .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 54)
-                                .help("这一格被朋友模式下隐藏的表情占着")
+                                .help("这一格被一个人模式下用不了的表情占着")
                         } else {
                             RoundedRectangle(cornerRadius: 8)
                                 .strokeBorder(Self.accent.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
@@ -82,7 +82,7 @@ struct StickersPage: View {
             }
 
             if hiddenCount > 0 {
-                Text("朋友模式下隐藏了 \(hiddenCount) 个表情，它们还占着快捷栏的格子（换回情侣模式就会出现）")
+                Text("一个人模式下有 \(hiddenCount) 个亲密表情用不了，它们还占着快捷栏的格子（和 TA 配对后就会出现）")
                     .font(.system(size: 11, design: .rounded)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -152,7 +152,7 @@ struct StickersPage: View {
 
     /// 搜表情 results: best match first, ties by how often I sent them.
     private var searchHits: [ComposeWindow.StickerChoice] {
-        let pool = StickerPanel.ranked(counts: model.counts, recent: model.recent, visible: visible).compactMap { byID[$0]?.search }
+        let pool = StickerPanel.ranked(counts: model.counts, recent: model.recent, visible: visible, demoted: model.demoted).compactMap { byID[$0]?.search }
         return StickerSearch.filter(query: query, stickers: pool).compactMap { byID[$0] }
     }
 

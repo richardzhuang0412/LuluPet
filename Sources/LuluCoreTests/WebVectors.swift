@@ -217,10 +217,13 @@ func runWebVectors() {
         check(cases.count >= 20, "web vectors sticker search: cases present")
         for c in cases {
             let allows = c["allowsIntimate"] as? Bool ?? false
-            let visible = catalog.filter { allows || !$0.intimate }.map(\.entry.id)
-            let pool = StickerPanel.ranked(counts: counts, recent: [:], visible: visible).compactMap { byID[$0] }
+            let friendFirst = c["friendFirst"] as? Bool ?? false   // v0.26 friend mode: intimate ones demoted
+            let shown = catalog.filter { allows || !$0.intimate }
+            let demoted: Set<String> = friendFirst ? Set(shown.filter(\.intimate).map(\.entry.id)) : []
+            let visible = StickerPanel.friendFirst(shown.map(\.entry.id), demoted: demoted)
+            let pool = StickerPanel.ranked(counts: counts, recent: [:], visible: visible, demoted: demoted).compactMap { byID[$0] }
             let got = StickerSearch.filter(query: c["query"] as? String ?? "", stickers: pool)
-            check(wvEqual(got, c["expect"]), "web vectors sticker search \(c["query"] ?? "") (\(allows ? "couple" : "friend")): \(got)")
+            check(wvEqual(got, c["expect"]), "web vectors sticker search \(c["query"] ?? "") (\(friendFirst ? "friend" : allows ? "couple" : "solo")): \(got)")
             check(got.allSatisfy { id in StickerSearch.matches(query: c["query"] as? String ?? "", sticker: byID[id]!) },
                   "web vectors sticker search matches agrees with filter: \(c["query"] ?? "")")
         }
@@ -256,7 +259,8 @@ func runWebVectors() {
     for c in list("policy") {
         let mine = PairMode(rawValue: c["myMode"] as? String ?? "") ?? .couple
         let p = ContentPolicy(myMode: mine, partnerMode: PairMode(rawValue: c["partnerMode"] as? String ?? ""), me: .lulu, partner: .lumei)
-        check(p.allowsIntimate == c["allowsIntimate"] as? Bool, "web vectors policy: \(c["myMode"] ?? "") / \(c["partnerMode"] ?? "nil")")
+        check(p.allowsIntimate == c["allowsIntimate"] as? Bool && p.allowsIntimateAutomatically == c["allowsIntimateAutomatically"] as? Bool
+              && p.prefersFriendActions == c["prefersFriendActions"] as? Bool, "web vectors policy: \(c["myMode"] ?? "") / \(c["partnerMode"] ?? "nil")")
     }
 
     // Away card (AwaySummary + the 5-minute stale rule for pokes / replies)
@@ -825,7 +829,8 @@ func runWebVectorsV2(_ v: [String: Any], now: Int64) {
                                    partner: (p["partner"] as? String).flatMap(PetCharacter.init(rawValue:)))
         var rng = WVScriptedRandom(wvUnits(c["rands"]))
         let got = Visits.meetingCouple(pool: c["pool"] as? [String] ?? [], preferred: Visits.CoupleMove(rawValue: c["preferred"] as? String ?? "") ?? .hug,
-                                       catalog: catalog, policy: policy, last: c["last"] as? String, using: &rng)
+                                       catalog: catalog, policy: policy, last: c["last"] as? String,
+                                       explicitIntimate: c["explicit"] as? Bool ?? false, using: &rng)
         check(wvEqual(got, c["expect"]), "web vectors meeting couple \(c["pool"] ?? "") \(p) → \(got ?? "nil")")
     }
     try? FileManager.default.removeItem(at: croot.deletingLastPathComponent())

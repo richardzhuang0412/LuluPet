@@ -82,18 +82,75 @@ test("outbox: survives a reload (same store), dropped for another pair code / se
   assert.equal(wrongSeat.ch.pending.length, 0);
   assert.equal(other.get("outbox"), null);
 
+  // v0.26: what was still waiting when the page went away is NOT sent by itself: 「没发出去 · 重发」. One that did
+  // reach the server after all (its echo shows up) loses the mark (sendOk).
+  await first.r.put(`messages/${m2.id}`, { from: "lulu", kind: "text", text: "b", ts: m2.ts, v: 1, character: "lulu", trip: "local" });
   const second = make({ code, store });
-  assert.equal(second.ch.pending.length, 2);
+  assert.equal(second.ch.pending.length, 0);
+  assert.deepEqual(second.ch.unsent.map((m) => m.id), [m1.id, m2.id]);
   const m3 = second.ch.send({ kind: "text", text: "c", ts: 1, v: 1 });
   assert.ok(m3.ts > m2.ts, "ts continues after the persisted outbox");
   await second.ch.start();
-  await waitFor(() => second.log.of("sent").length === 3, { what: "all sent" });
-  assert.deepEqual(second.log.of("sent").map((s) => s.msg.id), [m1.id, m2.id, m3.id]);
-  assert.equal(Object.keys(await second.r.get("messages")).length, 3);
+  await waitFor(() => second.log.of("sent").length === 1, { what: "the new one sent" });
+  await waitFor(() => second.log.of("sendOk").length === 1, { what: "m2's echo: it went out after all" });
+  assert.deepEqual(second.log.of("sendOk"), [{ id: m2.id }]);
+  await sleep(300);
+  assert.deepEqual(second.log.of("sent").map((s) => s.msg.id), [m3.id]);
+  assert.deepEqual(Object.keys(await second.r.get("messages") ?? {}).sort(), [m2.id, m3.id].sort(), "m1 never went out by itself");
+  assert.deepEqual(second.ch.unsent.map((m) => m.id), [m1.id]);
+  // 重发: a new message (new key, newer ts); the old one leaves the record.
+  const again = second.ch.resend(m1.id);
+  assert.notEqual(again.id, m1.id);
+  assert.equal(again.text, "a");
+  assert.ok(again.ts > m3.ts);
+  assert.deepEqual(second.log.of("unsent"), [{ id: m1.id }]);
+  await waitFor(() => second.log.of("sent").length === 2, { what: "resent" });
+  assert.deepEqual(second.ch.unsent, []);
   assert.equal(store.get("outbox"), null);
+  assert.equal(second.ch.resend("nope"), null);
 });
 
-test("outbox: 400 parks that message and the rest go on; 5xx retries", async () => {
+test("v0.26 send: a few quick tries (≈ 14 s, here × 150 ms), then 「没发出去」 with the reason — never later; held by the server → at once", async () => {
+  let mode = "down";
+  const f = faultyFetch((url, init) => {
+    if (init.method !== "PUT" || !url.includes("/messages/")) return;
+    if (mode === "down") throw new TypeError("Failed to fetch");
+    if (mode === "busy") return new Response("{}", { status: 429, headers: { "Retry-After": "120" } });
+  });
+  const { ch, log, r } = make({ fetch: f });
+  await ch.start();
+  await connected(log);
+  const putsOf = (m) => f.calls.filter((c) => c.method === "PUT" && c.url.includes(`/messages/${m.id}.json`)).length;
+  const m = ch.send({ kind: "text", text: "now", v: 1 });
+  const behind = ch.send({ kind: "poke", v: 1 });   // queued behind it: fails with it, not ≈ 14 s later
+  await waitFor(() => log.of("sendFailed").length === 2, { what: "failed", timeout: 5000 });
+  assert.equal(putsOf(m), 4, "4 tries");
+  assert.equal(putsOf(behind), 0, "the one behind fails together");
+  assert.deepEqual(log.of("sendFailed").map((x) => x.msg.id), [m.id, behind.id]);
+  log.splice(log.findIndex((x) => x.type === "sendFailed" && x.detail.msg.id === behind.id), 1);   // counts below: m's
+  const failed = log.of("sendFailed")[0];
+  assert.equal(failed.msg.id, m.id);
+  assert.equal(failed.trouble, "unreachable", "own Firebase, the network is fine");
+  assert.equal(log.of("parked").length, 0);
+  mode = "ok";
+  await sleep(1500);
+  assert.equal(putsOf(m), 4, "no later try");
+  assert.equal(await r.get(`messages/${m.id}`), null);
+  assert.deepEqual(ch.unsent.map((x) => x.id), [m.id, behind.id]);
+
+  // 429 + Retry-After: try 1 → 429 (the hold starts), try 2 → held locally (no request) → failed
+  mode = "busy";
+  const b = ch.send({ kind: "text", text: "busy", v: 1 });
+  await waitFor(() => log.of("sendFailed").length === 2, { what: "failed", timeout: 3000 });
+  assert.equal(putsOf(b), 1);
+  const n = ch.send({ kind: "poke", v: 1 });
+  await waitFor(() => log.of("sendFailed").length === 3, { what: "the next one fails at once", timeout: 500 });
+  assert.equal(log.of("sendFailed")[2].msg.id, n.id);
+  assert.equal(putsOf(n), 0, "no request while held");
+  ch.stop();
+});
+
+test("outbox: 400 parks that message and the rest go on; 5xx retries (its own backoff: a 503 without Retry-After is no hold)", async () => {
   let flaky = 2;
   const f = faultyFetch((url, init) => {
     if (init.method !== "PUT") return;

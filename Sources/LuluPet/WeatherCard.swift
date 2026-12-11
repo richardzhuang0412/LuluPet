@@ -25,6 +25,9 @@ struct PartnerStatus: Equatable {
     var lastSeenMs: Int64?
     var dnd: DNDStatus?
     var focus: FocusStatus?
+    /// v0.26: we can't reach the server right now (the badge says so instead of a stale 🟢 在线).
+    var link: LinkTrouble? = nil
+    var hosted = false
 }
 
 /// What the card shows. `hasMyCity == false` adds the 「设置我的城市」 link; no rows and a city = nothing to show.
@@ -120,7 +123,7 @@ private struct WeatherRowView: View {
 
     private var badge: PartnerBadge.Badge? {
         row.status.map { PartnerBadge.make(online: $0.online, neverSeen: $0.neverSeen, lastSeenMs: $0.lastSeenMs, dnd: $0.dnd,
-                                           focus: $0.focus, nowMs: Int64(now.timeIntervalSince1970 * 1000)) }
+                                           focus: $0.focus, nowMs: Int64(now.timeIntervalSince1970 * 1000), link: $0.link, hosted: $0.hosted) }
     }
 
     private var timeLine: String {

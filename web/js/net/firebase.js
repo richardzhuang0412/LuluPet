@@ -3,12 +3,35 @@
 // Paths are relative to /pairs/<code>/ ("messages", "messages/<key>", "presence/lulu", "read/lulu").
 
 import { backoffAfter } from "../core/wire.js";
+import { RetryGate, jittered, afterHold } from "../core/retry.js";
+
+const gates = new Map();
+const injected = new WeakMap();   // fetch implementation (tests) → its own gates
+/**
+ * v0.25.1: one back-off gate per server (the normalized base URL), shared by every request and stream of this page
+ * (core/retry.js). A fetch other than the page's own (tests inject fakes) gets gates of its own, so one test's 503s
+ * never hold up the next.
+ */
+export function gateFor(databaseURL, fetchImpl = null) {
+  const key = String(databaseURL ?? "").trim().replace(/\/+$/, "").toLowerCase();
+  let map = gates;
+  if (fetchImpl && fetchImpl !== globalThis.fetch) {
+    map = injected.get(fetchImpl);
+    if (!map) { map = new Map(); injected.set(fetchImpl, map); }
+  }
+  let g = map.get(key);
+  if (!g) { g = new RetryGate(); map.set(key, g); }
+  return g;
+}
 
 export const SEND_TIMEOUT_MS = 20_000;       // FirebaseClient.sendTimeout
 export const PRESENCE_TIMEOUT_MS = 10_000;   // FirebaseClient.presenceTimeout
 
 export class FirebaseError extends Error {
-  /** kind: "http" (status set) | "network" | "timeout" | "cancelled" (stream cancel / auth_revoked) | "badURL" */
+  /**
+   * kind: "http" (status set) | "network" | "timeout" | "cancelled" (stream cancel / auth_revoked) | "badURL" |
+   * "throttled" (not sent: the server asked us to wait, core/retry.js). `retryInMs`: how long to wait, when known.
+   */
   constructor(kind, status = null) {
     super(status ? `HTTP ${status}` : kind);
     this.name = "FirebaseError";
@@ -55,21 +78,32 @@ export function misconfigurationReason(err) {
  *   openEventSource(path, query)             → EventSource
  * Errors are FirebaseError.
  */
-export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventSource: ESImpl, root = "pairs" } = {}) {
+export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventSource: ESImpl, root = "pairs", gate } = {}) {
   const doFetch = fetchImpl ?? globalThis.fetch?.bind(globalThis);
   const ES = ESImpl ?? globalThis.EventSource;
   const url = (path, query) => buildURL(databaseURL, pairCode, path, query, root);
+  // v0.25.1: one back-off gate per server, shared by every loop of this page (core/retry.js).
+  const g = gate ?? gateFor(databaseURL, fetchImpl);
+  const throttled = () => {
+    const e = new FirebaseError("throttled");
+    e.retryInMs = g.blockedFor();
+    return e;
+  };
 
   // `headers` (groups only): extra request headers, e.g. {"if-match": "null_etag"} for a conditional slot claim.
   async function request(method, path, { body, query, timeoutMs = PRESENCE_TIMEOUT_MS, keepalive = false, headers } = {}) {
     const u = path === null ? buildURL(databaseURL, pairCode, "", "", root).replace(/\/\.json$/, ".json") : url(path, query);
+    // A pagehide sign-off still goes out (one request, and TA sees me offline at once).
+    if (!keepalive && g.blockedFor() > 0) throw throttled();
     const init = {
       method,
-      cache: "no-store",
       credentials: "omit",
       referrerPolicy: "no-referrer",
       signal: AbortSignal.timeout(timeoutMs),
     };
+    // Only reads bypass the HTTP cache: a write with `cache: "no-store"` also bypasses Chromium's CORS preflight cache,
+    // so every PUT / PATCH cost two requests (OPTIONS + the write). v0.25.1: writes use the default mode.
+    if (method === "GET") init.cache = "no-store";
     if (keepalive) init.keepalive = true;
     if (body !== undefined) {
       init.headers = { "Content-Type": "application/json" };
@@ -81,9 +115,15 @@ export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventS
       res = await doFetch(u, init);
       text = await res.text();
     } catch (e) {
+      g.onNetworkError();   // v0.26: in a row while online → 「噜噜中转现在太挤了」 (a real 1027 page has no CORS)
       throw new FirebaseError(e?.name === "TimeoutError" || e?.name === "AbortError" ? "timeout" : "network");
     }
-    if (!res.ok) throw new FirebaseError("http", res.status);
+    g.onResponse(res.status, { retryAfter: res.headers?.get?.("retry-after") ?? null, body: res.ok ? "" : String(text ?? "").slice(0, 512) });
+    if (!res.ok) {
+      const e = new FirebaseError("http", res.status);
+      if (g.blockedFor() > 0) e.retryInMs = g.blockedFor();
+      throw e;
+    }
     if (!text) return null;
     try { return JSON.parse(text); } catch { throw new FirebaseError("network"); }
   }
@@ -96,7 +136,14 @@ export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventS
     del: (path, opts = {}) => request("DELETE", path, opts),
     /** DELETE /pairs/<code>.json — the whole pair (噜噜中转「删除我们的数据」; never called for self-hosted pairs). */
     delPair: (opts = {}) => request("DELETE", null, opts),
+    /** ms until this server may be asked again (0 = now). */
+    retryIn: () => g.blockedFor(),
+    /** The server answered 429 / 5xx lately: loops may back off up to 5 min (else 1 min). */
+    serverTrouble: () => g.serverTrouble(),
+    /** v0.26: network errors to this server in a row (core/link.js). */
+    netFailures: () => g.netFailures,
     openEventSource(path, query) {
+      if (g.blockedFor() > 0) throw throttled();
       if (typeof ES !== "function") throw new FirebaseError("network");
       return new ES(url(path, query));
     },
@@ -105,8 +152,9 @@ export function createFirebase({ databaseURL, pairCode, fetch: fetchImpl, EventS
 
 /** Feed timing (ms). Tests shorten these. */
 export const FEED_TIMING = Object.freeze({
-  backoffMinMs: 1000,          // StreamBackoff: 1 s, doubling …
-  backoffMaxMs: 30_000,        // … up to 30 s
+  backoffMinMs: 1000,          // StreamBackoff: 1 s, doubling (jittered in [d/2, d]) …
+  backoffMaxMs: 60_000,        // … up to 1 min after network errors (v0.25.1, was 30 s) …
+  serverBackoffMaxMs: 300_000, // … up to 5 min after the server answered 429 / 5xx (RelayThrottle.serverCap)
   misconfiguredRetryMs: 60_000,
   idleTimeoutMs: 90_000,       // watchdog: no event at all for 90 s → reconnect
   firstPutTimeoutMs: 20_000,   // stream open but no first `put` (proxy buffering SSE) → polling
@@ -177,7 +225,8 @@ export class MessageFeed {
   clearTimers() { for (const h of this.timers) this.sched.clearTimeout(h); this.timers.clear(); }
 
   setState(state, reason = null) {
-    if (this.lastState === state && this.lastReason === reason) return;
+    // v0.26: every failed try reports "offline" again (its reason — no network / relay too full — may have changed).
+    if (this.lastState === state && this.lastReason === reason && state !== "offline") return;
     this.lastState = state;
     this.lastReason = reason;
     this.onState?.(state, reason);
@@ -279,8 +328,11 @@ export class MessageFeed {
     }
     const lived = this.sched.now() - c.began;
     this.backoffMs = backoffAfter(this.backoffMs / 1000, lived / 1000) * 1000;   // seconds, like StreamBackoff
-    const wait = this.backoffMs;
-    this.backoffMs = Math.min(this.backoffMs * 2, this.t.backoffMaxMs);
+    // v0.25.1 (= the Mac's RelayThrottle.retryDelay): jittered, 1 min cap (5 min after server errors), never before
+    // a hold of this server is over (core/retry.js).
+    const cap = this.fb.serverTrouble?.() ? Math.max(this.t.backoffMaxMs, this.t.serverBackoffMaxMs) : this.t.backoffMaxMs;
+    const wait = Math.max(jittered(Math.min(this.backoffMs, cap)), afterHold(this.fb.retryIn?.() ?? 0));
+    this.backoffMs = Math.min(this.backoffMs * 2, cap);
     this.setState("offline");
     this.later(() => this.connect(false), wait);
   }
@@ -324,6 +376,7 @@ export class MessageFeed {
       else this.setState("offline");
     }
     if (this.es) return;   // a trial stream took over meanwhile
-    this.pollTimer = this.later(() => this.pollNow(), wait ?? (this.isHidden() ? this.t.pollHiddenMs : this.t.pollVisibleMs));
+    const next = wait ?? (this.isHidden() ? this.t.pollHiddenMs : this.t.pollVisibleMs);
+    this.pollTimer = this.later(() => this.pollNow(), Math.max(next, afterHold(this.fb.retryIn?.() ?? 0)));
   }
 }

@@ -70,7 +70,7 @@ final class GroupSettingsModel: ObservableObject {
             case .closed?: status = "这个群换了新群码，问问朋友要新码"
             case .removed(let r)?: status = r
             case .problem(let p)?: status = p
-            case .offline?: status = "连接断了，正在重连…"
+            case .offline?: status = (ch?.trouble ?? .unreachable).loungeNote   // v0.26: the real reason
             default: status = nil
             }
         } else {

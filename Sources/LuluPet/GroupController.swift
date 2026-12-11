@@ -108,7 +108,15 @@ final class GroupController {
         ch.onRoom = { [weak self] slot, pos in self?.roomSample(slot, pos) }
         ch.onMessages = { [weak self] msgs, live in self?.received(msgs, live: live) }
         // a message of mine that did not go out (or went out after all): the record says so (「没发出去 · 重发」)
-        ch.onSendFailed = { [weak self] _ in self?.refreshLog(); self?.updatePill() }
+        ch.onSendFailed = { [weak self, weak ch] m, trouble in
+            guard let self, let ch else { return }
+            // v0.26: once per session (shared with the pair) the helper under the line (hosted: 自建数据库 → 怎么建)
+            if self.unsentHelper == nil, m.kind != .emote, OnceGate.unsentHelper.take() {
+                let h = UnsentHelp.line(trouble, hosted: ch.config.server == .hosted)
+                self.unsentHelper = (m.id, UnsentHelpLine(text: h.text, link: h.link))
+            }
+            self.refreshLog(); self.updatePill()
+        }
         ch.onUnsentChanged = { [weak self] in self?.refreshLog() }
         if DemoHooks.groupControl != nil { ch.sendRetryBase = 0.1 }   // test runs: a failed send shows within ~1 s
         channel = ch
@@ -142,6 +150,7 @@ final class GroupController {
             if let config { GroupConfig.save(config, env.store.defaults) }
         }
         lounge?.model.status = channelStatus
+        updateTitle()   // v0.26: 「· 中转太挤了，等它空出来」 follows the connection
         // The member list arrived / changed: record lines written before it (a new member's 「加入了群」 came before
         // the members were read again) get their colour now instead of the grey of a former member.
         let sig = ch.members.values.map { "\($0.slot)/\($0.k)/\($0.nick)/\($0.color)" }.sorted().joined(separator: ",")
@@ -218,7 +227,7 @@ final class GroupController {
         let m = w.model
         m.status = channelStatus   // a 客厅 opened after the group closed / went away says so too
         m.size = RoomLayout.Size(rawValue: env.store.defaults.string(forKey: Self.sizeKey) ?? "") ?? .m
-        m.stickers = env.stickers.stickers.filter { !$0.intimate }   // groups are always friend mode
+        m.stickers = ContentPolicy.groupStickers(env.stickers.stickers)   // groups never show intimate stickers
         m.stickerURL = { [weak self] id in self?.env.stickers.url(for: id) }
         m.onGather = { [weak self] in self?.gather() }
         m.onAnswer = { [weak self] a in self?.answerGather(a) }
@@ -393,6 +402,7 @@ final class GroupController {
         guard let w = lounge, let ch = channel else { return }
         w.model.title = "🏠 " + groupName
         w.model.who = "\(presentSlots().count) 人在 · 共 \(ch.members.count) 人"
+            + (ch.state == .offline ? " · " + (ch.trouble ?? .unreachable).loungeNote : "")   // v0.26: the real reason
         w.model.recipients = ch.members.values.filter { $0.slot != ch.mySlot }.sorted { $0.slot < $1.slot }.map { .init(id: $0.slot, nick: $0.nick) }
     }
 
@@ -651,7 +661,7 @@ final class GroupController {
     }
 
     func sendSticker(_ id: String, to: String?) {
-        guard let ch = channel, let s = env.stickers.stickers.first(where: { $0.id == id }), !s.intimate else { return }   // friend mode only
+        guard let ch = channel, let s = ContentPolicy.groupStickers(env.stickers.stickers).first(where: { $0.id == id }) else { return }   // no intimate ones
         ch.send(.sticker, to: recipient(to), extra: ["stickerId": .string(id)])
     }
 
@@ -797,6 +807,9 @@ final class GroupController {
         layoutPets()
     }
 
+    /// v0.26: the helper under the first group line of this session that did not go out.
+    private var unsentHelper: (id: String, line: UnsentHelpLine)?
+
     private func refreshLog() {
         guard let w = lounge, let ch = channel else { return }
         let f = DateFormatter()
@@ -806,7 +819,8 @@ final class GroupController {
             guard let text = GroupLogLine.text(m, members: ch.members, stickerLabel: { [weak self] id in self?.env.stickers.label(for: id) }) else { return nil }
             return .init(id: m.id, nick: m.nick, color: m.color ?? ch.members[m.from]?.color ?? 0, text: text,
                          time: f.string(from: Date(timeIntervalSince1970: Double(m.ts) / 1000)), system: m.kind.isSystem || m.kind == .gatherReply,
-                         former: GroupSender.isFormer(m, members: ch.members), unsent: unsent.contains(m.id))
+                         former: GroupSender.isFormer(m, members: ch.members), unsent: unsent.contains(m.id),
+                         helper: unsent.contains(m.id) && self.unsentHelper?.id == m.id ? self.unsentHelper?.line : nil)
         }
         w.model.log = Array(lines.suffix(60))
     }
@@ -814,6 +828,7 @@ final class GroupController {
     /// 「没发出去 · 重发」: the message goes again as a new one (the old line leaves the record).
     func resend(_ id: String) {
         guard let ch = channel, ch.resend(id) != nil else { return }
+        if unsentHelper?.id == id { unsentHelper = nil }
         refreshLog()
     }
 

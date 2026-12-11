@@ -5,12 +5,13 @@
 // TA's messages land in the conversation list; reminders become inline cards; system notifications carry the rest.
 
 import { settleBacklog } from "./backlog.js";
-import { v2, build, msgKey, allowsIntimate, decodeReply, isReplyable, SEATS, dndActive, focusActive, createScheduler, createToolsSync, loadNet, DEV } from "../deps.js";
+import { v2, build, msgKey, allowsIntimate, prefersFriendActions, decodeReply, isReplyable, SEATS, dndActive, focusActive, createScheduler, createToolsSync, loadNet, DEV } from "../deps.js";
 import { h, $, setChildren, toast, nameOf } from "../dom.js";
 import { store, deviceId } from "../store.js";
 import { stickerById, outfitOf } from "../assets.js";
 import { describe } from "../describe.js";
-import { connectionLine, partnerBadge, partnerNote } from "../status.js";
+import { connectionLine, partnerBadge, partnerNote, linkFor } from "../status.js";
+import { createHelperSlot } from "../unsent.js";
 import { onActiveChange } from "../activity.js";
 import { createReminders } from "../reminders.js";
 import { createEyedrops } from "../eyedrops.js";
@@ -19,7 +20,7 @@ import { createDnd } from "../dnd.js";
 import { createOutfits } from "../outfits.js";
 import { createHistoryTab } from "../history-tab.js";
 import { createToolsTab } from "../tools-tab.js";
-import { createSettingsTab } from "../settings-tab.js";
+import { createSettingsTab, versionLine } from "../settings-tab.js";
 import { createSetup, noteHostedPartner } from "../setup.js";
 import { openMenu } from "../menu.js";
 import { openSheet, openTodos, openChangelog, setupTodos, whatsNew, isStandalone } from "../sheets.js";
@@ -52,7 +53,7 @@ export async function runMinimal(config, { version }) {
 
   const state = {
     mine: null, identity: null, yielding: true,
-    partner: null, partnerKnown: false, online: false, connected: false,
+    partner: null, partnerKnown: false, online: false, connected: false, link: null,
     unread: new Map(),          // key → msg (TA's, not yet seen)
   };
   const pendingReminds = new Map();
@@ -64,6 +65,7 @@ export async function runMinimal(config, { version }) {
   const partnerCharacter = () => (state.partner?.character === "lulu" || state.partner?.character === "lumei" ? state.partner.character : ta);
   const taName = () => shownName(nameOf(partnerCharacter()), prefs().discreet);
   const intimate = () => allowsIntimate(myMode(), state.partner?.mode === "friend" ? "friend" : "couple");
+  const friendFirst = () => prefersFriendActions(myMode(), state.partner?.mode === "friend" ? "friend" : "couple");   // v0.26
   const everSeen = () => !!(state.partner && (typeof state.partner.lastSeen === "number" || state.partner.dnd || state.online));
   const partnerDnd = () => (state.online && dndActive(state.partner?.dnd, Date.now()) ? state.partner.dnd : null);
   const partnerFocus = () => (state.online && focusActive(state.partner?.focus, Date.now()) ? state.partner.focus : null);
@@ -124,7 +126,9 @@ export async function runMinimal(config, { version }) {
   const dndRow = h("div.mi-dndrow", { hidden: true, role: "group", "aria-label": "勿扰" });
   const banner = h("div.mi-banner", { hidden: true, role: "status" });
 
-  const history = createHistoryTab({ config, me, partnerName: taName, stickerThumbs: () => prefs().thumbs, thumbPx: 22 });
+  const unsentSlot = createHelperSlot();   // v0.26 「没发出去 · 重发」 + the helper once (ui/unsent.js)
+  const history = createHistoryTab({ config, me, partnerName: taName, stickerThumbs: () => prefs().thumbs, thumbPx: 22,
+    unsent: () => new Set((channel.unsent ?? []).map((m) => m.id)), onResend: (id) => resendUnsent(id), helperFor: (id) => unsentSlot.forId(id) });
   const compose = createMiniCompose({ send, act });
   const fullTools = createToolsTab({ pomodoro, reminders, eyedrops, onSettingsChange: () => refresh() });
   const openToolsMore = () => { openSheet({ icon: "🧰", title: "小工具设置", body: fullTools.el }); fullTools.show(); };
@@ -154,8 +158,8 @@ export async function runMinimal(config, { version }) {
     openTodos: (page) => openTodos(todoCtx, () => {}, page === "set" ? "set" : "todo"),
     openChangelog: () => openChangelog(version()),
     todoCount: () => todoCount,
-    version: () => (version() ? `网页版 v${version()}` : "网页版"),
-    onPrefs: () => {}, downloadAll: async () => {}, intimate,
+    version: () => versionLine(version(), window.luluDesktop),
+    onPrefs: () => {}, downloadAll: async () => {}, intimate, friendFirst,
     backdrop: null, layout: () => "panel", canChooseLayout: () => false, setLayout: () => {},
   });
   const openSettings = () => { openSheet({ icon: "⚙️", title: "设置", body: settings.el }); settings.show(); };
@@ -315,12 +319,12 @@ export async function runMinimal(config, { version }) {
 
   // ---- header / title / strip ----
   function renderPartner() {
-    const b = state.partnerKnown ? partnerBadge(state.partner, state.online, Date.now()) : { dot: "⏳", text: "看看 TA 在不在…" };
+    const b = state.partnerKnown ? partnerBadge(state.partner, state.online, Date.now(), state.link) : { dot: "⏳", text: "看看 TA 在不在…" };
     dot.dataset.tone = b.dot === "🟢" ? "ok" : b.dot === "⚪️" || b.dot === "⏳" ? "off" : "busy";
     nameEl.textContent = taName();
     statusEl.textContent = b.text;
     compose.setPartner(taName());
-    compose.setPolicy(intimate());
+    compose.setPolicy(intimate(), friendFirst());
     const note = partnerNote(state.partner, state.online, Date.now());
     statusEl.title = note || b.text;
   }
@@ -384,12 +388,16 @@ export async function runMinimal(config, { version }) {
 
   // ---- channel events ----
   const on = (type, fn) => channel.addEventListener(type, (e) => { try { fn(e.detail || {}); } catch (err) { console.error(err); } });
-  on("connection", ({ state: s, reason }) => {
-    const line = connectionLine(s, reason);
+  on("connection", ({ state: s, reason, trouble }) => {
+    const hosted = !!channel.isHosted;
+    const line = connectionLine(s, reason, { trouble, hosted });
     connEl.textContent = s === "connected" ? "" : line.text;
     connEl.title = line.text;
     connEl.dataset.tone = line.tone;
     state.connected = s === "connected" || s === "polling";
+    const linkWas = state.link;
+    state.link = linkFor(s, trouble, hosted, state.link);   // v0.26: TA's line says 「连不上中转」, not a stale 在线
+    if (linkWas !== state.link) renderPartner();
     const elsewhere = s === "elsewhere";
     $("#blocked").hidden = !elsewhere;
     host.hidden = elsewhere;
@@ -423,7 +431,18 @@ export async function runMinimal(config, { version }) {
     readSeen();
   });
   on("folded", ({ count }) => { if (count > 0) compose.showNote(`还有 ${count} 条更早的消息，已经算看过了`, 6000); });
-  on("parked", () => toast("有一条消息没发出去", 6000));
+  // v0.26: a message that did not go out: 「没发出去 · 重发」 in the log (+ the helper the first time), never sent later.
+  on("sendFailed", ({ msg, trouble }) => {
+    if (!msg) return;
+    unsentSlot.note(msg.id, trouble ?? null, !!channel.isHosted);
+    history.refresh();
+  });
+  on("sendOk", ({ id }) => { unsentSlot.drop(id); history.refresh(); });
+  on("unsent", ({ id }) => { unsentSlot.drop(id); history.remove([id]); });
+  function resendUnsent(id) {
+    const sent = channel.resend?.(id);
+    if (sent) history.add([sent], { toBottom: true });
+  }
   on("own", ({ msg }) => {
     if (!msg) return;
     history.add([msg]);

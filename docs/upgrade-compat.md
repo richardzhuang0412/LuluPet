@@ -135,7 +135,7 @@
 
 - 规格：docs/superpowers/specs/2026-10-05-modes-design.md。`Role`（lulu / lumei）从此是**座位**，线上的值、Firebase 路径、`message.from`、`presence/<role>` 一律不变；`PetCharacter` 表示画哪个角色，raw 值和 Role 相同。
 - 新的键 / 字段（全部可选，缺省 = 以前的行为）：`config.mode` / `config.character`、`deviceId`、`presence.character` / `mode` / `device`、`message.character`（具体见第 1 节表格）。
-- 对方的角色按 `presence.character` → 对方最近一条消息的 `character` → 对方座位同名角色推断（`PartnerIdentity.resolve`）；对方的模式取 `presence.mode`，缺省 = 情侣。两边模式不一致时按更严格的来：任意一方是朋友就过滤亲密内容（`ContentPolicy`）。
+- 对方的角色按 `presence.character` → 对方最近一条消息的 `character` → 对方座位同名角色推断（`PartnerIdentity.resolve`）；对方的模式取 `presence.mode`，缺省 = 情侣。两边模式不一致时按更严格的来：任意一方是朋友就过滤亲密内容（`ContentPolicy`）。v0.26 起朋友模式也能用亲密表情，只是排在后面、只有自己发的亲密表情才放亲密动画，见第 28 节。
 - 清单里的 `intimate`（只增，缺省 = false，老版本 / 老 Resources 全都当非亲密）：
   - `couples.json` 条目 `"intimate": true`，写进 `Couples/<name>/meta.json`（`CoupleClip.intimate`）。已标：`hug` `hug_slow` `hug_soft` `hug_sit` `hug_stand` `hug_kneel` `hug_bed` `kiss` `kiss_2` `kiss_sit` `nuzzle` `cuddle_bed` `comfort` `lean` `sniff`。
   - `stickers.json` 条目 `"intimate": true`，写进 `Stickers/stickers.json`（`Sticker.intimate`）。已标：`hug` `kiss` `nuzzle` `sleeptogether` `holdhands` `wink`。
@@ -319,7 +319,7 @@
   - `tools/<座位>/…` 每个写入的叶子 = `{n, c}`，绑定到自己的路径。
   - `read/<座位>`、`devices/<座位>/<id>`、`push/<座位>` 明文、格式不变。
   - 读：解不开的信封一律丢掉并计数（日志只写种类和个数），不推进已读、不抛给界面；presence 解不开 = 只有 `lastSeen` / `device`。
-- **presence 流**：托管配对每台设备多开一条 SSE `GET presence.json`，流连着的时候不再轮询自己和 TA 的座位（断了就回到轮询）；心跳 PUT 照旧 20 秒。所以一台设备在中转上同时开 **2 条流**（消息 + presence），中转 `maxStreams` = 20 / 配对。
+- **presence 流**：托管配对每台设备多开一条 SSE `GET presence.json`，流连着的时候不再轮询自己和 TA 的座位（断了就回到轮询）；心跳 PUT 照旧 20 秒（v0.25.1 起 Mac、网页、Windows 都是 55 秒的保活 + 变化时立刻写，见第 26、27 节）。所以一台设备在中转上同时开 **2 条流**（消息 + presence），中转 `maxStreams` = 20 / 配对。
 - **推送**：中转还**不发**推送（DESIGN §2.4，P2）。托管配对里网页不显示推送设置、不写 `push/{座位}` 和 `devices/{座位}`；Mac 只有在这个座位有推送订阅（`push/<座位>` 非空，每 10 分钟查一次）时才写设备活跃记录，所以现在实际上不写。
 - **版本门槛**：`HOSTED_MIN_APP` / `HostedRelay.minimumAppVersion` = `"0.23.0"`（第一个支持中转的版本）。TA 解开的 presence 里 `app` 比它旧 → 提示「TA 需要升级…才能继续用噜噜中转」。网页 / Windows 自己不写 `app`，所以不会被判成太旧。
 - **「删除我们在中转上的数据」**：`DELETE /pairs/<路由 id>.json`（整个房间）。这是第 2 节第 5 条、第 22 节之外删除远端数据的地方，必须用户点按钮并确认。
@@ -371,3 +371,106 @@
 - 动画片段的 spec 新增 `"allOutfits": true`（只有 `lulu_fart_01` 用）：这段动画进噜噜的每一套造型，和合体动画一样是「可以穿着别的衣服」的唯一例外（穿别的造型时放屁那 3 秒是蓝短裤）；它只被 `fart` 这个表情引用，测试钉死了它不在单击 / 戳一戳 / 小动作 / 停留姿势 / 工具 / 客厅 / 任何别的池子里。
 - spec 的 `"name"` 现在可以给同一个 GIF 的另一种剪法起名（`tools/build_sprites.py` 按名字去重，以前按 GIF）：`lumei_stomp_3s` = `lumei_stomp_01` 的前 29 帧（0.8 倍速，3.0 秒），只给 `fart` 用；`生气` 等表情还是完整的 6.3 秒 `lumei_stomp_01`。新片段只进噜妹的 lace 造型（和完整的跺脚一样）。
 - 新声音键 `fart`（sounds.json，自定义键，绑在 `lulu_fart_01` 上）= `v7/fart_02.m4a`（合成的「噗～」，`tools/make_fart_sounds.py`）；网页版不放录音，这个键按规则响统一的「啵」。没有新的本地设置键。
+
+## 26. 中转用量：Mac 端少写、会退避（v0.26）
+
+背景：噜噜中转（Cloudflare Free）一天的额度是 10 万次 Worker 请求、10 万次 Durable Object 请求、10 万行写入。之前一台 Mac 不管有没有变化每 20 秒（电池 30 秒）写一次 presence，群每 45 秒一次；中转回 429 以后各个循环照样按原来的节奏重试（一天 20 多万个 429）。线上格式**一个字节不变**（`SelfHostedWire.golden` / `HostedWire.golden` 照样逐字节通过），只改了**什么时候**写、失败以后**多久**再试。
+
+- **配对的 presence（`presence/<座位>`）**：
+  - 保活：**55 秒**一次，插电和电池一样（`Presence.heartbeatInterval`，`PowerProfile.ac/battery.heartbeat`）。
+  - 有人看得见的变化**马上写**：勿扰、专注、身份（角色 / 模式 / 设备）、城市、App 版本；同一时刻的几个变化合成一次写（两次写至少隔 0.25 秒）。写完保活重新计时。
+  - 造型 / 姿势（`outfit` / `pose`，给 TA 的「想 TA」气泡用）：离上一次写满 30 秒才写（以前 5 秒），中间的变化合成一次。
+  - 写失败：10 秒后再试，之后翻倍退避，最多等到下一次保活；中转说「等一等」时不发请求（见下）。
+  - **为什么 55 秒对老版本安全**：所有客户端（Mac 各版本、网页、Windows、Pixoo）判断「在线」都是 `now − lastSeen ≤ 75 秒`（收的那一端的钟）。`lastSeen` 是开始写的那一刻；最晚的一次保活 = 55 + 3（定时器容差）= 58 秒后开始写，即使这次写用满 10 秒超时也在 75 秒内到达。网页版 / Windows 在同一个座位上「Mac 在线就让位」也用 75 秒，所以让位规则不变。只有一点不同：以前连着丢两次心跳还在线，现在丢一次以后靠 10 秒后的重试补上。
+  - 自己的 Firebase（不走中转）也按这个节奏写；TA 的 presence 轮询（插电 15 秒 / 电池 30 秒，只在没有 presence 流时）不变。
+  - 退出 / 睡眠时的 `lastSeen: 0` 照旧立刻写。
+- **群的 presence（`presence/<位>`）**：这台 Mac **在用**（上次写之后有键鼠输入）时照旧 45 秒一次（`activeAt` 要保持新鲜，几台设备谁写位置的规则（[group-protocol.md §4b](group-protocol.md)，在用 = 60 秒内有输入）不变）；**没在用**时 90 秒一次（`GroupPresence.idleKeepAliveFactor` = 2）。所有版本判断群里在线都是 120 秒，90 + 5（循环粒度）+ 15（超时）= 110 秒，够。状态变化（勿扰、专注、造型、开关客厅）还是马上写，2 秒内的连续变化由心跳循环（≤ 5 秒）合成一次。写失败：10 秒起翻倍退避（以前固定 10 秒）。
+- **退避（每一个循环）**：消息流、presence 流（配对和群）、发件箱、presence 写都用带抖动的指数退避（第 n 次等 `[d/2, d]`，`d` 从基数翻倍）：网络错误最多 1 分钟，服务器回了错误（429 / 5xx）最多 5 分钟。连着超过 30 秒的连接才把退避清零（和以前一样）。发件箱从 5 秒起退避；消息流重新连上时马上再试一次，不用等满。群消息 4 次重试遇到 429 不再直接放弃。
+- **中转说「等一等」（`RelayGate`，每个服务器一份，配对 / 群 / 小工具共用）**：
+  - 429 带 `Retry-After` → 等这么久（1 秒 … 1 小时）；429 不带 → 30 秒；
+  - Cloudflare 的额度页面（429 / 503，页面里有错误码 `1027` 或 "daily limit"）→ 至少 10 分钟，没有 `Retry-After` 时 30 分钟，最多 1 小时（额度到 UTC 0 点才恢复；1 小时试一次只花一个请求）；
+  - 503 带 `Retry-After`（Durable Object 超额时 Worker 的回答）→ 等这么久（≥ 5 秒，≤ 1 小时）；503 不带、500、502… 只走各循环自己的退避。
+  - 等的这段时间里，发往这个服务器的请求**不出本机**，直接当失败（`FirebaseError.throttled`）：消息留在发件箱（不算「没发出去」），presence 下一次保活再试，流按退避重连。
+  - 群里 429 不再显示「服务器回了 429」，当作暂时连不上，静静重试。
+- **没有新的设置键、配置键或线上字段**；老版本、网页版、Windows 看到的数据和以前一样，只是更新得没那么勤（presence 不变的时候）。
+
+## 27. 中转用量：网页 / Windows 少写、会退避，中转少记账（v0.26）
+
+和第 26 节（Mac）同一套规则、同样的数字，所有客户端表现一致。**线上格式、路径、字段一个都没变。**
+实测（本地中转 + 真客户端，空闲配对每台设备每小时）：网页 / Windows 366 → 66 次请求、360 → 66 行写入。
+
+- **写请求不再多一个 CORS 预检**：以前每个 PUT / PATCH 都带 `cache: "no-store"`，Chromium 因此跳过预检缓存，每次写之前都先发一个
+  OPTIONS（每台设备每小时 180 个，中转日志里的 204 就是它们）。现在只有读请求 `no-store`；中转的 `Access-Control-Max-Age`
+  600 → 86400（Chromium 最多缓存 2 小时）。
+- **配对 presence**：保活 **55 秒**（以前 20 秒），自己的计时器，上次写之后正好 55 秒；勿扰 / 专注一变马上写（同一时刻的几个变化
+  合成一次，两次写至少隔 0.25 秒）；造型 / 姿势离上一次写满 **30 秒**才写（以前 5 秒），中间的变化合成一次；任何一次写都算保活。
+  写失败 10–20 秒后（下一次座位检查）重试。收的一方的 75 秒在线窗口、网页「Mac 在线就让位」的 75 秒都不变（为什么安全见第 26 节）。
+- **群 presence**：这台设备在用（上次写之后有输入；Windows 用系统空闲时间）45 秒一次，没在用 90 秒一次（120 秒在线窗口）；
+  状态变化照旧马上写。写失败 10 秒起翻倍重试（最多一个保活间隔）。
+- **客厅闲逛**：自己宠物闲逛的位置只在**有别的在线成员开着客厅**时才写（以前客厅开着就约 15 秒写一次）；自己屏幕上照样走，拖动永远写。
+- **中转说「等一等」**（`web/js/core/retry.js` + `web/js/net/firebase.js` 的 `gateFor()`，每个服务器一份，配对 / 群 / 小工具共用）：
+  429 → `Retry-After`，没有就 30 秒；Cloudflare 每日额度（429 / 503，页面里有 `1027` / "daily limit"）→ `Retry-After`，没有就
+  30 分钟，至少 10 分钟；503 带 `Retry-After` → 照办（≥ 5 秒）；都不超过 1 小时。这段时间里请求**不出本机**
+  （`FirebaseError("throttled")`）；关页面时的「下线」那一下照样发。
+- **各循环自己的退避**（消息流、presence 流、轮询、发件箱）：在 `[d/2, d]` 里随机，`d` 从基数翻倍，网络错误最多 1 分钟，
+  服务器回了错误（429 / 5xx）以后最多 5 分钟，也不会早于上面的「等一等」结束（再加 1–5 秒）。发件箱从 5 秒起。
+  网络恢复 / 页面切回前台时 presence 流立刻重连。
+- 眼药水设置的同步读取 10 → 30 分钟一次（页面切回前台时也读）。
+- **中转（只加不改）**：429 带 `Retry-After: 30`；Worker 里 Durable Object 抛错时回 **503 + `Retry-After`**（60 秒；像
+  「超出每日额度」的错误 1800 秒），以前是 500；Node 版内部错误也是 503。同样大小的心跳只写 **1 行**（以前约 3 行：节点 +
+  记账行 `pairs` + 它的 `last_write` 索引）：`last_write` 一个房间最多 1 小时更新一次（只用于 180 天的空闲清理，最多早删 1 小时），
+  `bytes` 只在大小变了时更新。Durable Object 每次被唤醒只查一次闹钟；Worker 版 SSE `keep-alive` 25 → 40 秒（客户端 90 秒没动静
+  才重连）；Node 版每分钟的统计行多了 `writeStatements`。
+- 没有新的 localStorage 键。
+
+## 28. 朋友模式也能用亲密动作，朋友动作优先（v0.26）
+
+规则在 `ContentPolicy`（`Sources/LuluCore/ContentPolicy.swift`）和 `web/js/core/policy.js`，两边由共享向量
+`web/tests/vectors/wire.json`（`policy`、`visits.meeting`、`stickerSearch`）对齐。**线上格式没变**：亲密表情还是普通的
+`kind: "sticker"` 消息（`stickerId` + 兜底 `text`「[表情] 抱抱」），没有新字段、没有新的设置键 / localStorage 键。
+
+- 「有效模式」不变：一个人 / 任意一方是朋友 = 朋友 / 否则情侣。变的是朋友模式能做什么：
+  - `allowsIntimate`：情侣**和朋友**为真（以前只有情侣）；一个人仍然为假（一个人模式的「表情」里没有亲密表情）。
+  - 新 `allowsIntimateAutomatically`（JS `allowsIntimateAutomatically`）：只有情侣为真。所有自动 / 随机的选择用它：见面互动池
+    （文字、爱心、去找 TA、非亲密表情的池子）、把自己的宠物拖到来访宠物身上、亲密语音（`sounds.json` 的 `intimate` 文件，
+    比如「我想你了」）。所以朋友模式的自动选择和 v0.25 完全一样。
+  - 新 `prefersFriendActions`（JS 同名）：只有朋友为真。表情面板的顺序：朋友表情在前、亲密表情在后（库里的顺序不变，
+    `ContentPolicy.orderedStickers` / `visibleIds(catalog, true, true)`）；快捷栏、「常用」、「更多表情」每组、搜索结果里亲密表情
+    都排在后面（`StickerPanel.friendFirst` / `ranked(..., demoted:)`，JS `friendFirst` / `ranked(..., demoted)`）。
+    只是显示顺序：存的快捷栏（`stickerQuickBar`）不会被改写；Mac 在朋友模式下改快捷栏时，存下的就是看到的顺序。
+    发送次数照样算，自己常发的亲密表情照样会排进「常用」前面。情侣模式顺序和以前一模一样。
+  - `Visits.meetingCouple(..., explicitIntimate:)` / JS `meetingCouple({..., explicit})`：消息是**亲密表情**（`stickers.json`
+    `intimate: true`，收消息的一方按自己的表情清单判断）时，朋友模式按情侣的规则挑这条表情自己的池子（抱抱 → 各种抱抱）。
+    同一个角色（两只噜噜 / 两只噜妹）照旧没有两只一起的动画：各自 `happy` + 爱心，再演 reactions.json 里这个角色的 `visitor`
+    小动作（只用当前造型里有的，不换衣服）。打字打「抱抱」「亲亲」不算亲密表情，朋友模式下仍是朋友动作。
+- **群（客厅）不变**：群里不出现、不发亲密表情（`ContentPolicy.groupStickers`，网页 / Windows `group-feature.js`、`lounge.js`）。
+- **老版本（≤ v0.25）在朋友模式下收到新版本发来的亲密表情**：不会出错。老版本的表情清单里有这些表情（它们从 v0.11 / v0.15 就有），
+  气泡照常显示动图；见面时老版本按旧规则把亲密动画过滤掉，池子里没有别的 → 两只一起开心、冒爱心（`bothHappy`），亲亲 / 么么哒
+  还会演来访角色自己的小动作；记录里是正常的表情。老版本自己的面板里仍看不到亲密表情（它只是不能发，收到没问题）。
+  网页版 / Windows 老版本同理（`world/rules.js` 的旧 `meetingCouple` 同样过滤）。比 v0.15 更老的版本不认识 `mwah` / `mwah2` / `anwei`，
+  显示兜底文字「［表情：么么哒］」，和以前收到任何新表情一样。
+- 新版本收到老版本发的东西：老版本在朋友模式下发不出亲密表情，所以没有变化。
+- 测试：`LuluCoreTests`（v0.26 段：策略真值表、显式 / 自动选择、同角色、面板顺序、默认快捷栏、搜索、客厅），
+  `web/tests/friend-intimate.test.mjs`、`misc.test.mjs`、`world.test.mjs` 和共享向量。
+
+## 29. 中转太挤了：说清楚，消息不偷偷晚到（v0.26）
+
+主人的要求：中转真的满了的时候，消息不能先存着、等中转好了再悄悄送到（对方以为是现在发的）。Mac / 网页 / Windows 同一套规则、
+同样的字（`Sources/LuluCore/RelayLink.swift` = `web/js/core/link.js`）。**线上格式、路径、字段一个都没变。**
+
+- **为什么连不上**分三种：`offline` 这台设备真的没网（Mac：URLError「没联网」；网页：`navigator.onLine === false`）→
+  「未连接：网络断开，正在重试」；`busy` 只对噜噜中转：被中转「等一等」（暂停中）、回了 429 / 5xx / 1027，或者网络是通的却连着
+  失败 3 次（真正的 Cloudflare 1027 页没有 CORS 头，网页只看到网络错误）→「噜噜中转现在太挤了，正在等它空出来」；其余
+  `unreachable` →「连不上噜噜中转，正在重试」/ 自己的 Firebase「连不上数据库，正在重试」。不是真没网就不说「网络断开」。
+- 连不上的时候 TA 的小标签（面板天气卡、Windows 托盘第一行）显示「⚠️ 连不上中转」/「⚠️ 连不上数据库」/「⚠️ 网络断开」，
+  不再是旧的「🟢 在线」；客厅「N 人在 · 中转太挤了，等它空出来」。
+- **发消息**（配对的文字 / 表情 / 爱心 / 提醒 / 串门，群里的话）：马上发，不行就 2、4、8 秒后再试（共 4 次，约 14 秒）；中转在
+  暂停中就当场算失败。还不行 →「没发出去 · 重发」（记录里），**不再自己晚些发出去**。上次退出 / 关页面时还没发出去的，下次打开也是
+  「没发出去」，不会自己补发。「重发」= 一条新消息（新的 ts 和 key），旧的那行从记录里拿掉；看起来失败其实到了的（服务器回声），
+  标记自己消失。presence / 心跳照旧在后台退避（用户看不到）。
+- 每次运行第一次失败时，在那条旁边（Mac 还在宠物旁边弹一次）一行说明：噜噜中转 →「噜噜中转现在太挤了，这条没发出去。可以过一会儿
+  点重发；想一直稳定，可以 10 分钟建一个自己的免费数据库 → 怎么建」（帮助页 `#relay-full`；网页新标签页，Windows / Mac 系统浏览器）；
+  没网 →「网络断开了，这条没发出去。连上网后点重发」；自己的 Firebase →「连不上数据库，这条没发出去。过一会儿点重发」。之后只有
+  「没发出去 · 重发」，Mac 另有一句小提示。
+- 本地文件：Mac `outbox.json` 的 `pending` 读进来就变成 `failed`；网页 localStorage `outbox` 多一个 `failedMsgs`（重发要用整条消息）。
+  老版本读到这些文件没影响。

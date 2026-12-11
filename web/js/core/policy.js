@@ -11,9 +11,20 @@ export function effectiveMode(myMode, partnerMode) {
   return "couple";
 }
 
-/** Kisses, hugs and the like (intimate stickers): couple only. */
+/** Kisses, hugs and the like (intimate stickers) may be used at all: couple and (v0.26) friend mode; solo has nobody to hug. */
 export function allowsIntimate(myMode, partnerMode) {
+  const m = effectiveMode(myMode, partnerMode);
+  return m === "couple" || m === "friend";
+}
+
+/** Random / automatic choices (meeting pools, a merge, intimate voice lines) may include intimate content: couple only. */
+export function allowsIntimateAutomatically(myMode, partnerMode) {
   return effectiveMode(myMode, partnerMode) === "couple";
+}
+
+/** v0.26 「朋友动作优先」: friend stickers listed first, intimate clips only for an intimate sticker the user sent. */
+export function prefersFriendActions(myMode, partnerMode) {
+  return effectiveMode(myMode, partnerMode) === "friend";
 }
 
 /** Partner's character: presence → their latest message → the seat's namesake. */

@@ -7,7 +7,7 @@
 
 import { clipUTF16, clipped, MAX_FIELD } from "./wire.js";
 
-export const HEARTBEAT_INTERVAL_S = 20;
+export const HEARTBEAT_INTERVAL_S = 55;   // v0.25.1 keep-alive (was 20 s); ONLINE_THRESHOLD_MS unchanged (upgrade-compat §27)
 export const ONLINE_THRESHOLD_MS = 75_000;
 export const PARTNER_POLL_S = 15;
 export const MODES = ["solo", "couple", "friend"];

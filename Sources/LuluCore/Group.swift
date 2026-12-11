@@ -495,6 +495,8 @@ public struct GroupPresence: Equatable, Sendable {
     /// Online = `now − lastSeen < 120 s` on the receiver's clock (§4).
     public static let onlineMs: Int64 = 120_000
     public static let heartbeatInterval: TimeInterval = 45
+    /// v0.25.1: with no input since the last write, the keep-alive is `heartbeatInterval ×` this (90 s < 120 s).
+    public static let idleKeepAliveFactor: Double = 2
 
     public func isOnline(now: Int64) -> Bool { lastSeen > 0 && now - lastSeen < Self.onlineMs && lastSeen - now < WireLimits.futureSlackMs }
 

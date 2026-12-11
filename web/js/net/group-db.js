@@ -13,7 +13,7 @@
 //   const db = createGroupDb({databaseURL, secret}, {fetch, EventSource});
 //   db.get / put / patch / del / openEventSource / claim(slot, member) / delGroup()
 
-import { createFirebase, FirebaseError } from "./firebase.js";
+import { createFirebase, FirebaseError, gateFor } from "./firebase.js";
 import { SealedEventSource } from "./pair-db.js";
 import {
   deriveGroup, sealMember, sealPresence, sealRoom, sealGroupMessage, sealMetaName, openGroup, isRoomPos, memberFrom,
@@ -154,6 +154,9 @@ export function createGroupDb({ databaseURL, secret }, { fetch, EventSource } = 
   return {
     stats,
     ready: ready.then((r) => r.g.routingId),
+    retryIn: () => gateFor(databaseURL, fetch).blockedFor(),
+    serverTrouble: () => gateFor(databaseURL, fetch).serverTrouble(),   // v0.25.1: the server's back-off (core/retry.js)
+    netFailures: () => gateFor(databaseURL, fetch).netFailures,
     async routingId() { return (await ready).g.routingId; },
     async get(path, opts = {}) {
       const { g, fb } = await ready;

@@ -157,7 +157,8 @@ SCENES = {
         # The card's「看看」is its first button (--demo-remind-reply presses a bubble's buttons); the window opens centred.
         seconds=13, trim=(1.0, 12.8), region="auto:640,520", pet_right=420, fps=12, menubar=True),
     # v0.11 modes (docs/superpowers/specs/2026-10-05-modes-design.md): config extras (mode / character) per instance.
-    # Friends never see intimate clips; two of the same character never get a two-person clip (both play happy + hearts).
+    # Friends see intimate clips only for an intimate sticker they sent (v0.26 「朋友动作优先」); two of the same character
+    # never get a two-person clip (both play happy + hearts).
     "v011_friend_same": dict(
         caption="v0.11 朋友：两只噜噜见面，没有双人片段，各自开心 + 冒爱心 (bothHappy)",
         labels=("你的桌面（噜噜）", "TA 的桌面（也是噜噜）"),
@@ -165,7 +166,7 @@ SCENES = {
                    dict(role="lumei", cfg=dict(mode="friend", character="lulu"), flags=["--outfit", "classic", "--demo-ack", "11"])],
         seconds=22, trim=(2.2, 20), region=(440, 450), fps=12),
     "v011_friend_kiss_refused": dict(
-        caption="v0.11 朋友：噜噜 + 噜妹，--force-couple kiss 被拒绝（亲密片段），回到 bothHappy",
+        caption="v0.26 朋友：噜噜 + 噜妹，自己发的「亲亲」是亲密表情 → 放 kiss（v0.11 时被拒绝，回到 bothHappy）",
         labels=("你的桌面（噜噜）", "TA 的桌面（噜妹）"),
         instances=[dict(role="lulu", cfg=dict(mode="friend", character="lulu"), flags=["--outfit", "classic", "--auto-send", "sticker:kiss@3", "--force-couple", "kiss"]),
                    dict(role="lumei", cfg=dict(mode="friend", character="lumei"), flags=["--outfit", "lace", "--demo-ack", "11", "--force-couple", "kiss"])],

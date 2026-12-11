@@ -126,7 +126,7 @@ final class PairingDraft: ObservableObject {
         switch m {
         case .solo: return "桌面上有一只自己的宠物，不用配对"
         case .couple: return "和对象配对，会串门、亲亲、抱抱"
-        case .friend: return "和朋友配对，串门、传话、互动，没有亲密动作"
+        case .friend: return "和朋友配对，可以选同一个角色；朋友动作优先，亲密动作也能用"
         }
     }
 

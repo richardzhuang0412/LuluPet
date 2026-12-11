@@ -48,6 +48,8 @@ final class LoungeModel: ObservableObject {
         var former: Bool
         /// Mine, and it did not reach the server: 「没发出去 · 重发」.
         var unsent = false
+        /// v0.26: the helper under it (first failed line of the session).
+        var helper: UnsentHelpLine?
     }
     struct Banner: Equatable {
         var text: String
@@ -212,6 +214,16 @@ private struct LoungeBottom: View {
                                 }
                             }
                             .id(line.id)
+                            if let h = line.helper {
+                                (Text(h.text) + (h.link ? Text(UnsentHelp.busyLink).underline().foregroundColor(Color(red: 0.91, green: 0.54, blue: 0.29)) : Text("")))
+                                    .font(.system(size: 11, design: .rounded)).foregroundStyle(LoungeStyle.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(red: 1.0, green: 0.95, blue: 0.9)))
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { if h.link { NSWorkspace.shared.open(UnsentHelp.helpURL) } }
+                                    .help(h.link ? "打开帮助：怎么建自己的数据库" : "")
+                            }
                         }
                         if let s = model.status { Text(s).font(.system(size: 12, design: .rounded)).foregroundStyle(.red) }
                     }

@@ -103,6 +103,10 @@ public final class GroupChannel {
     public var appVersion: String?
     /// Seconds since the last user input on this Mac (HID idle). Decides which of a member's devices writes.
     public var idleSeconds: () -> TimeInterval = { 0 }
+    /// While this Mac is in use (input since the last write) the slot's presence is written every `heartbeatInterval`
+    /// (45 s, as before: `activeAt` must stay fresh for the device-yield rule). v0.25.1: with no input since the last
+    /// write it is a keep-alive every `heartbeatInterval × GroupPresence.idleKeepAliveFactor` (90 s, inside every
+    /// receiver's 120 s online window).
     public var heartbeatInterval: TimeInterval = GroupPresence.heartbeatInterval
 
     public private(set) var state: State = .offline
@@ -118,7 +122,11 @@ public final class GroupChannel {
     /// New messages (deduplicated, timestamp order); `live` false for the backlog of a stream connection and for my own
     /// sends (`mine`).
     public var onMessages: ((_ messages: [GroupMessage], _ live: Bool) -> Void)?
-    public var onSendFailed: ((GroupMessage) -> Void)?
+    /// A message of mine did not go out; trouble nil = the server refused it (4xx).
+    public var onSendFailed: ((GroupMessage, LinkTrouble?) -> Void)?
+    /// v0.26: while `state` is `.offline`: why (no network here / 噜噜中转 too full / other); nil when connected.
+    public private(set) var trouble: LinkTrouble?
+    private var netFailures = 0
 
     /// What I publish in presence (character / outfit / pose / 勿扰 / 专注) and whether my 客厅 is open.
     public private(set) var status = Status()
@@ -142,6 +150,12 @@ public final class GroupChannel {
     private var writeChain: Task<Void, Never>?
     private var lastBeatAt: Date?
     private var beatPending = false
+    /// v0.25.1: `activeAt` carried by the last successful write; a failed write's retry time (backoff + relay hold).
+    private var publishedActiveAt: Int64 = .min
+    private var retryAt: Date?
+    private var beatBackoff = RetryBackoff(base: Presence.retryAfterFailure, cap: RelayThrottle.serverCap)
+    /// Presence writes that went out (tests).
+    public private(set) var presenceWrites = 0
     private var membersRefresh: Task<Void, Never>?
     private var readTask: Task<Void, Never>?
     private var readHigh: Int64 = 0
@@ -269,15 +283,27 @@ public final class GroupChannel {
             if case FirebaseError.http(403) = error { Task { [weak self] in await self?.checkClosed() } }
             setState(.problem(p))
         } else if !(error is CancellationError) {
+            netFailures += 1
+            let t = linkTrouble(error, failures: netFailures)
+            let changed = t != trouble
+            trouble = t
             setState(.offline)
+            if changed, state == .offline { onChange?() }
         }
+    }
+
+    /// v0.26: why the group's server can't be reached (`LinkTrouble`).
+    private func linkTrouble(_ error: Error?, failures: Int) -> LinkTrouble {
+        let held = (try? client.room.url("presence")).map { client.room.gate.remaining($0) > 0 } ?? false
+        return LinkTrouble.from(error, failures: failures, hosted: client.server == .hosted, held: held)
     }
 
     // MARK: Messages stream
 
     private func messageLoop() async {
-        var backoff: TimeInterval = 1
+        var backoff = RetryBackoff(base: 2, cap: RelayThrottle.serverCap)   // first retry after 1–2 s
         while !stopped, !Task.isCancelled {
+            var lastError: Error?
             let since = history.newestTs ?? (config.joinedAt - 24 * 3600 * 1000)
             let began = Date()
             do {
@@ -300,10 +326,12 @@ public final class GroupChannel {
             } catch {
                 if stopped || Task.isCancelled { return }
                 noteError(error)
+                lastError = error
             }
-            if Date().timeIntervalSince(began) > 30 { backoff = 1 }
-            try? await Task.sleep(nanoseconds: UInt64((stateIsProblem ? 60 : backoff) * 1e9))
-            backoff = min(30, backoff * 2)
+            if Date().timeIntervalSince(began) > 30 { backoff.reset() }
+            // v0.25.1: jittered exponential backoff (1 min network / 5 min server cap), never inside the relay's hold.
+            let wait = client.room.gate.retryDelay(after: lastError, url: try? client.room.url("presence"), backoff: &backoff)
+            try? await Task.sleep(nanoseconds: UInt64((stateIsProblem ? max(60, wait) : wait) * 1e9))
         }
     }
 
@@ -314,6 +342,8 @@ public final class GroupChannel {
     /// One event of the messages stream (public for tests, as `handlePresence`).
     public func handleMessages(_ ev: SSEEvent) {
         lastStream = Date()
+        netFailures = 0
+        trouble = nil
         if state != .connected, !isHalted { setState(.connected) }
         guard let (msgs, backlog) = client.messages(from: ev), !msgs.isEmpty else { return }
         // My own message coming back from the server: it went out (also one that looked failed after a timeout).
@@ -343,8 +373,9 @@ public final class GroupChannel {
     // MARK: Presence stream
 
     private func presenceLoop() async {
-        var backoff: TimeInterval = 1
+        var backoff = RetryBackoff(base: 2, cap: RelayThrottle.serverCap)   // first retry after 1–2 s
         while !stopped, !Task.isCancelled {
+            var lastError: Error?
             let began = Date()
             do {
                 let stream = client.presenceStream()
@@ -366,10 +397,12 @@ public final class GroupChannel {
             } catch {
                 if stopped || Task.isCancelled { return }
                 noteError(error)
+                lastError = error
             }
-            if Date().timeIntervalSince(began) > 30 { backoff = 1 }
-            try? await Task.sleep(nanoseconds: UInt64((stateIsProblem ? 60 : backoff) * 1e9))
-            backoff = min(30, backoff * 2)
+            if Date().timeIntervalSince(began) > 30 { backoff.reset() }
+            // v0.25.1: jittered exponential backoff (1 min network / 5 min server cap), never inside the relay's hold.
+            let wait = client.room.gate.retryDelay(after: lastError, url: try? client.room.url("presence"), backoff: &backoff)
+            try? await Task.sleep(nanoseconds: UInt64((stateIsProblem ? max(60, wait) : wait) * 1e9))
         }
     }
 
@@ -436,6 +469,7 @@ public final class GroupChannel {
     private func heartbeatLoop() async {
         while !stopped, !Task.isCancelled {
             await beat(force: false)
+            // Wake at the in-use pace (no request unless `beat` finds a write due: input since the last one, or the idle keep-alive).
             let wait = lastBeatAt.map { max(1, heartbeatInterval - Date().timeIntervalSince($0)) } ?? 5
             try? await Task.sleep(nanoseconds: UInt64(min(wait, 5) * 1e9))
         }
@@ -450,18 +484,26 @@ public final class GroupChannel {
     /// One heartbeat when due (45 s since the last, or `force`), only from the active device.
     private func beat(force: Bool, takeOver: Bool = false) async {
         guard !stopped, !isHalted else { return }
-        let due = force || beatPending || lastBeatAt.map { Date().timeIntervalSince($0) >= heartbeatInterval } ?? true
+        let due = force || beatPending || retryAt.map { Date() >= $0 }
+            ?? lastBeatAt.map { Date().timeIntervalSince($0) >= currentInterval() } ?? true
         guard due else { return }
         // Not before the presence snapshot: another of my devices may hold the slot.
         guard takeOver || (presenceLoaded && isActiveDevice) else { beatPending = false; return }
         beatPending = false
         lastBeatAt = Date()
+        let inner = innerPresence()
         do {
-            try await client.heartbeat(slot: mySlot, lastSeen: nowMs(), device: device, inner: innerPresence())
+            try await client.heartbeat(slot: mySlot, lastSeen: nowMs(), device: device, inner: inner)
             beatThisSession = true
+            presenceWrites += 1
+            publishedActiveAt = (inner["activeAt"] as? Int64) ?? publishedActiveAt
+            retryAt = nil
+            beatBackoff.reset()
             if case .problem = state { setState(.connected) }
         } catch {
-            lastBeatAt = Date().addingTimeInterval(-heartbeatInterval + 10)   // retry in ~10 s
+            // v0.25.1: retry after 10 s, then backing off (jitter, ≤ 5 min), never inside the relay's hold (was: every 10 s).
+            let wait = client.room.gate.retryDelay(after: error, url: try? client.room.url("presence"), backoff: &beatBackoff)
+            retryAt = Date().addingTimeInterval(wait)
             // Refused: the relay and the Firebase rules refuse presence for a slot without a member — maybe my record
             // or the whole group is gone (「删除我们的群数据」): reading members tells, before it looks like a rules problem.
             if case FirebaseError.http(let c) = error, c == 401 || c == 403 { scheduleMembersRefresh() }
@@ -478,7 +520,15 @@ public final class GroupChannel {
 
     public func heartbeatNow() {
         beatPending = true
-        enqueue { [weak self] in await self?.beat(force: true) }
+        // v0.25.1: a burst of changes is one write — right after a write, the heartbeat loop (≤ 5 s) carries it.
+        if let last = lastBeatAt, Date().timeIntervalSince(last) < 2 { return }
+        // Not `force`: when the heartbeat loop got there first (it saw `beatPending`), this one has nothing left to write.
+        enqueue { [weak self] in await self?.beat(force: false) }
+    }
+
+    /// The write interval now: `heartbeatInterval` while there was input since the last write, else the idle keep-alive.
+    private func currentInterval() -> TimeInterval {
+        myActiveAt() > publishedActiveAt + 500 ? heartbeatInterval : heartbeatInterval * GroupPresence.idleKeepAliveFactor
     }
 
     /// Writes run one after the other (a room sample never overtakes the heartbeat that must come first).
@@ -531,6 +581,7 @@ public final class GroupChannel {
         enqueue { [weak self] in
             guard let self else { return }
             defer { self.sending.remove(m.id) }
+            var trouble: LinkTrouble?
             for attempt in 0..<4 {
                 do {
                     if self.sendFault { throw URLError(.notConnectedToInternet) }
@@ -539,13 +590,16 @@ public final class GroupChannel {
                     return
                 } catch {
                     self.noteError(error)
-                    if case FirebaseError.http(let c) = error, c < 500 { break }
+                    if case FirebaseError.http(let c) = error, c < 500, c != 429 { trouble = nil; break }   // refused; 429: busy
+                    trouble = self.linkTrouble(error, failures: attempt + 1)
+                    // v0.26: the relay holds us (too full): no more tries now, 「没发出去 · 重发」 at once.
+                    if case FirebaseError.throttled = error { break }
                     if attempt < 3 { try? await Task.sleep(nanoseconds: UInt64(Double(1 << attempt) * self.sendRetryBase * 1e9)) }
                 }
             }
-            NSLog("[lulu] group: a %@ message could not be sent", m.kind.raw)
+            NSLog("[lulu] group: a %@ message could not be sent (%@)", m.kind.raw, trouble?.rawValue ?? "refused")
             self.sending.remove(m.id)
-            self.onSendFailed?(m)
+            self.onSendFailed?(m, trouble)
         }
         return m
     }

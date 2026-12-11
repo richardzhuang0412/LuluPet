@@ -136,7 +136,9 @@ check((try? FirebaseClient.url(databaseURL: "not a url", pairCode: "ABC", path: 
 
 // MARK: FirebaseClient over stubbed URLSession
 final class StubProtocol: URLProtocol {
-    struct Reply { var status: Int; var body: String; var contentType = "application/json" }
+    struct Reply { var status: Int; var body: String; var contentType = "application/json"; var headers: [String: String] = [:]
+        /// A stream that stays open after its body (like a live SSE connection) instead of ending at once.
+        var keepOpen = false }
     nonisolated(unsafe) static var replies: [String: Reply] = [:]      // key: "METHOD path"
     nonisolated(unsafe) static var requests: [(method: String, url: URL, body: Data?, accept: String?)] = []
     /// `If-Match` of each request in `requests` (groups P1: conditional slot claims), nil when absent.
@@ -165,10 +167,10 @@ final class StubProtocol: URLProtocol {
         let wildcard = Self.replies["\(method) \((url.path as NSString).deletingLastPathComponent)/*"]
         let reply = sseReply ?? Self.replies["\(method) \(url.path)"] ?? wildcard ?? Reply(status: 404, body: "null")
         Self.lock.unlock()
-        let resp = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": reply.contentType])!
+        let resp = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers.merging(["Content-Type": reply.contentType]) { a, _ in a })!
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        if !reply.keepOpen { client?.urlProtocolDidFinishLoading(self) }
     }
     override func stopLoading() {}
 }
@@ -592,7 +594,7 @@ try? await Task.sleep(nanoseconds: 1_500_000_000)   // stub stream ends at once 
 await MainActor.run {
     check(got.map(\.id) == ["-A", "-B"], "channel delivers partner messages once, drops own echo: \(got.map(\.id))")
     check(gotLive == [false, true], "channel flags backlog vs live messages: \(gotLive)")
-    check(states.first == .connecting && states.contains(.connected) && states.contains(.offline), "channel states \(states)")
+    check(states.first == .connecting && states.contains(.connected) && states.contains { if case .offline = $0 { return true }; return false }, "channel states \(states)")
     check(online == [true], "channel partner online reported once")
     check(channel.outbox.isEmpty, "channel outbox flushed")
     let posted = StubProtocol.requests.filter { $0.method == "PUT" && $0.url.path.contains("/messages/") }.compactMap { $0.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["text"] as? String }
@@ -1645,9 +1647,9 @@ do {
     check(qc.check(now: 60, blocked: false) == .wait(60), "quiet not yet")
     check(qc.check(now: 120, blocked: true) == .wait(IdleRules.retry), "quiet waits while a visit / bubble is on")
     check(qc.check(now: 125, blocked: false) == .doze && qc.activity(now: 130), "quiet after 2 min; activity wakes")
-    check(PowerProfile.current(onBattery: true) == PowerProfile(heartbeat: 30, presencePoll: 30, hoverInterval: 0.25, fullscreenPoll: 8), "battery timings")
-    check(PowerProfile.current(onBattery: false) == PowerProfile(heartbeat: 20, presencePoll: 15, hoverInterval: 0.1, fullscreenPoll: 3), "AC timings")
-    check(Presence.thresholdMs > Int64(PowerProfile.battery.heartbeat * 1000) * 2, "presence threshold outlasts two battery heartbeats")
+    check(PowerProfile.current(onBattery: true) == PowerProfile(heartbeat: 55, presencePoll: 30, hoverInterval: 0.25, fullscreenPoll: 8), "battery timings (v0.25.1: 55 s keep-alive)")
+    check(PowerProfile.current(onBattery: false) == PowerProfile(heartbeat: 55, presencePoll: 15, hoverInterval: 0.1, fullscreenPoll: 3), "AC timings (v0.25.1: 55 s keep-alive)")
+    check(Presence.thresholdMs > Int64((PowerProfile.battery.heartbeat + Presence.tolerance(for: PowerProfile.battery.heartbeat)) * 1000) + 15_000, "presence threshold outlasts one late keep-alive by ≥ 15 s (v0.25.1)")
     check(abs(PowerProfile.tolerance(for: 0.1) - 0.01) < 1e-9 && PowerProfile.tolerance(for: 30) == 1, "timer tolerance 10 %, ≤ 1 s")
 }
 
@@ -1752,10 +1754,10 @@ do {
 
 // MARK: v0.8.1 energy: coalesced presence schedule, stream watchdog, fullscreen fallback
 do {
-    check(Presence.pollInterval == 15 && Presence.heartbeatInterval == 20 && Presence.thresholdMs == 75_000, "v0.8.1 AC presence timings")
-    check(PowerProfile.battery.heartbeat == 30 && PowerProfile.battery.presencePoll == 30, "battery presence timings")
+    check(Presence.pollInterval == 15 && Presence.heartbeatInterval == 55 && Presence.thresholdMs == 75_000, "v0.8.1 AC presence timings (v0.25.1: 55 s keep-alive)")
+    check(PowerProfile.battery.heartbeat == 55 && PowerProfile.battery.presencePoll == 30, "battery presence timings")
     check(Presence.tolerance(for: 15) == 1.5 && Presence.tolerance(for: 90) == 3 && Presence.tolerance(for: -1) == 0, "presence tolerance 10 %, ≤ 3 s")
-    check(Int64((PowerProfile.battery.heartbeat + Presence.tolerance(for: 30)) * 2 * 1000) < Presence.thresholdMs, "two late battery heartbeats stay online")
+    check(Int64((PowerProfile.battery.heartbeat + Presence.tolerance(for: 55) + Presence.retryAfterFailure) * 1000) < Presence.thresholdMs, "a late keep-alive whose first try failed (retried 10 s later) stays online (v0.25.1)")
 
     // Simulates the loop: returns (wake times, heartbeat times, poll times) up to `until`.
     func run(_ hb: TimeInterval, _ poll: TimeInterval, until: TimeInterval, late: TimeInterval = 0) -> ([TimeInterval], [TimeInterval], [TimeInterval]) {
@@ -2398,22 +2400,27 @@ do {
     check(couple.filterCouplePool(["kiss", "dance", "nope", "none"], catalog: cat) == ["kiss", "dance", "none"], "v0.11: couple pool keeps known + none")
 
     let friendDiff = ContentPolicy(myMode: .friend, partnerMode: .friend, me: .lulu, partner: .lumei)
-    check(friendDiff.mode == .friend && !friendDiff.allowsIntimate && friendDiff.allowsCoupleClips, "v0.11: friend / different characters basics")
-    check(!friendDiff.allowsCouple(kiss) && friendDiff.allowsCouple(dance) && !friendDiff.allowsSticker(intimate: true) && friendDiff.allowsSticker(intimate: false), "v0.11: friend blocks intimate only")
-    check(friendDiff.filterCouplePool(["kiss", "dance", "none"], catalog: cat) == ["dance", "none"], "v0.11: friend pool filtered")
+    check(friendDiff.mode == .friend && friendDiff.allowsIntimate && !friendDiff.allowsIntimateAutomatically && friendDiff.prefersFriendActions
+          && friendDiff.allowsCoupleClips, "v0.26: friend / different characters basics (intimate allowed, not automatically)")
+    check(!friendDiff.allowsCouple(kiss) && friendDiff.allowsCouple(kiss, explicit: true) && friendDiff.allowsCouple(dance)
+          && friendDiff.allowsSticker(intimate: true) && friendDiff.allowsSticker(intimate: false), "v0.26: friend: intimate stickers ok, intimate clips only when explicit")
+    check(friendDiff.filterCouplePool(["kiss", "dance", "none"], catalog: cat) == ["dance", "none"]
+          && friendDiff.filterCouplePool(["kiss", "dance", "none"], catalog: cat, explicit: true) == ["kiss", "dance", "none"], "v0.26: friend pool filtered unless explicit")
+    check(couple.allowsIntimateAutomatically && !couple.prefersFriendActions, "v0.26: couple: intimate automatically, no friend-first")
 
     let friendSame = ContentPolicy(myMode: .friend, partnerMode: .friend, me: .lulu, partner: .lulu)
-    check(!friendSame.allowsCoupleClips && !friendSame.allowsCouple(dance) && !friendSame.allowsCouple(kiss) && friendSame.filterCouplePool(["kiss", "dance", "none"], catalog: cat) == ["none"], "v0.11: friend same character: no couple clips")
+    check(!friendSame.allowsCoupleClips && !friendSame.allowsCouple(dance) && !friendSame.allowsCouple(kiss) && !friendSame.allowsCouple(kiss, explicit: true)
+          && friendSame.filterCouplePool(["kiss", "dance", "none"], catalog: cat, explicit: true) == ["none"], "v0.11 / v0.26: friend same character: no couple clips, even explicit")
 
     let coupleSame = ContentPolicy(myMode: .couple, partnerMode: .couple, me: .lulu, partner: .lulu)
     check(coupleSame.allowsIntimate && !coupleSame.allowsCoupleClips, "v0.11: same character never gets two-person clips")
 
     let mixed = ContentPolicy(myMode: .couple, partnerMode: .friend, me: .lulu, partner: .lumei)
-    check(mixed.mode == .friend && !mixed.allowsIntimate, "v0.11: either side friend → friend (stricter)")
+    check(mixed.mode == .friend && mixed.allowsIntimate && !mixed.allowsIntimateAutomatically && mixed.prefersFriendActions, "v0.11 / v0.26: either side friend → friend (friend first)")
     check(ContentPolicy(myMode: .friend, partnerMode: nil, me: .lulu, partner: .lumei).mode == .friend && ContentPolicy(myMode: .couple, partnerMode: nil, me: .lulu, partner: .lumei).mode == .couple, "v0.11: unknown partner mode follows mine")
 
     let solo = ContentPolicy(myMode: .solo, partnerMode: nil, me: .lumei, partner: nil)
-    check(solo.mode == .solo && solo.partner == nil && !solo.allowsIntimate && !solo.allowsCoupleClips && !solo.allowsCouple(dance) && solo.filterCouplePool(["dance", "none"], catalog: cat) == ["none"], "v0.11: solo: nothing two-person")
+    check(solo.mode == .solo && solo.partner == nil && !solo.allowsIntimate && !solo.allowsIntimateAutomatically && !solo.prefersFriendActions && !solo.allowsCoupleClips && !solo.allowsCouple(dance) && solo.filterCouplePool(["dance", "none"], catalog: cat) == ["none"], "v0.11: solo: nothing two-person")
     check(!ContentPolicy(myMode: .couple, partnerMode: .couple, me: .lulu, partner: nil).allowsCoupleClips, "v0.11: paired but partner unknown: no couple clips")
 
     // sounds
@@ -2432,8 +2439,8 @@ do {
     var mrng = SystemRandomNumberGenerator()
     let coupleP = ContentPolicy.couple
     let friendP = friendDiff
-    func pick(_ pool: [String], _ p: ContentPolicy, preferred: Visits.CoupleMove = .hug, last: String? = nil) -> String? {
-        Visits.meetingCouple(pool: pool, preferred: preferred, catalog: cat, policy: p, last: last, using: &mrng)
+    func pick(_ pool: [String], _ p: ContentPolicy, preferred: Visits.CoupleMove = .hug, last: String? = nil, explicit: Bool = false) -> String? {
+        Visits.meetingCouple(pool: pool, preferred: preferred, catalog: cat, policy: p, last: last, explicitIntimate: explicit, using: &mrng)
     }
     check((0..<30).allSatisfy { _ in pick(["kiss"], coupleP) == "kiss" }, "v0.11 visits: couple keeps intimate clips")
     check((0..<30).allSatisfy { _ in pick(["kiss", "dance", "lone"], coupleP) != nil }, "v0.11 visits: couple: any pool clip")
@@ -2445,6 +2452,13 @@ do {
     check((0..<10).allSatisfy { _ in pick(["kiss", "dance"], friendSame) == nil && pick(["kiss"], coupleSame) == nil }, "v0.11 visits: same character → never a couple clip")
     check(pick(["dance"], solo) == nil, "v0.11 visits: solo → no couple clip")
     check(pick(["dance"], mixed) == "dance" && pick(["kiss"], mixed) == nil, "v0.11 visits: one-sided friend filters intimate")
+    // v0.26 「朋友动作优先」: an intimate sticker the user sent unlocks the intimate clips in friend mode; nothing else does
+    check((0..<30).allSatisfy { _ in pick(["kiss"], friendP, explicit: true) == "kiss" && pick(["kiss"], mixed, explicit: true) == "kiss" },
+          "v0.26 visits: friend + explicit intimate sticker → its intimate clip")
+    check(pick([], friendP, preferred: .kiss, explicit: true) == "kiss", "v0.26 visits: friend + explicit → built-in kiss rule too")
+    check((0..<30).allSatisfy { _ in pick(["kiss", "dance"], friendP) == "dance" }, "v0.26 visits: friend automatic choice stays friendly")
+    check((0..<10).allSatisfy { _ in pick(["kiss"], friendSame, explicit: true) == nil }, "v0.26 visits: two of the same character + explicit → no couple clip (each pet its own happy + hearts)")
+    check(pick(["kiss"], solo, explicit: true) == nil, "v0.26 visits: solo + explicit → nothing")
     check((0..<20).allSatisfy { _ in
         pick(["dance", "lone"], friendP, last: "dance") == "lone"
     }, "v0.11 visits: filtered pool still avoids repeating the last clip")
@@ -2490,7 +2504,14 @@ do {
                 }
             }
         }
-        check(!leaked, "v0.11 visits: shipped pools under friend policy never yield an intimate clip (\(played) non-intimate picks)")
+        check(!leaked, "v0.11 visits: shipped pools under friend policy never yield an intimate clip by themselves (\(played) non-intimate picks)")
+        // v0.26: an explicit 抱抱 / 亲亲 sticker in friend mode (噜噜 + 噜妹) plays one of its own intimate clips
+        for key in ["hug", "kiss", "mwah"] {
+            let pool = reactions.reaction(kind: .sticker, stickerId: key)?.couples ?? []
+            let picks = (0..<20).compactMap { _ in Visits.meetingCouple(pool: pool, preferred: .hug, catalog: real, policy: friendP, last: nil,
+                                                                        explicitIntimate: true, using: &rr) }
+            check(picks.count == 20 && picks.allSatisfy { pool.contains($0) && intimateNames.contains($0) }, "v0.26 visits: friend + explicit \(key) sticker → its intimate pool (\(Set(picks).sorted()))")
+        }
         let realStickers = StickerCatalog(root: res.appendingPathComponent("Stickers"))
         check(realStickers.stickers.filter(\.intimate).map(\.id).sorted() == ["hug", "holdhands", "kiss", "nuzzle", "sleeptogether", "wink", "mwah", "mwah2", "anwei"].sorted(), "v0.11 / v0.15: shipped stickers: intimate set")
     }
@@ -3479,9 +3500,38 @@ do {
     check(intimate == ["hug", "kiss", "nuzzle", "holdhands", "sleeptogether", "wink", "mwah", "mwah2", "anwei"], "v0.15: intimate stickers \(intimate.sorted())")
     let friend = ContentPolicy(myMode: .friend, partnerMode: .friend, me: .lulu, partner: .lumei)
     let couple = ContentPolicy(myMode: .couple, partnerMode: .couple, me: .lulu, partner: .lumei)
-    let friendIDs = built.stickers.filter { friend.allowsSticker(intimate: $0.intimate) }.map(\.id)
-    check(friendIDs.count == 69 && !friendIDs.contains("mwah") && !friendIDs.contains("mwah2") && !friendIDs.contains("anwei"), "v0.15: friend mode hides the 3 new intimate stickers (\(friendIDs.count) left)")
+    let solo = ContentPolicy(myMode: .solo, partnerMode: nil, me: .lulu, partner: nil)
+    // `friendIDs` (historical name): the ids a mode that hides intimate stickers shows — solo since v0.26
+    let friendIDs = built.stickers.filter { solo.allowsSticker(intimate: $0.intimate) }.map(\.id)
+    check(friendIDs.count == 69 && !friendIDs.contains("mwah") && !friendIDs.contains("mwah2") && !friendIDs.contains("anwei"), "v0.26: solo hides the 9 intimate stickers (\(friendIDs.count) left)")
     check(built.stickers.filter { couple.allowsSticker(intimate: $0.intimate) }.count == 78, "v0.15: couple mode shows all 78")
+    // v0.26 「朋友动作优先」: friend mode shows all 78, the 69 friend ones first (library order), the 9 intimate ones after
+    let friendOrder = friend.orderedStickers(built.stickers).map(\.id)
+    let friendDemoted = friend.demotedStickers(built.stickers)
+    check(friendOrder.count == 78 && Array(friendOrder.prefix(69)) == friendIDs && Set(friendOrder.suffix(9)) == intimate
+          && Array(friendOrder.suffix(9)) == ids.filter(intimate.contains), "v0.26: friend panel order: friend stickers first, intimate after (\(friendOrder.suffix(9)))")
+    check(friendDemoted == intimate && couple.demotedStickers(built.stickers).isEmpty && solo.demotedStickers(built.stickers).isEmpty, "v0.26: only friend mode demotes")
+    check(couple.orderedStickers(built.stickers).map(\.id) == ids, "v0.26: couple panel order = library order (unchanged)")
+    check(ContentPolicy.groupStickers(built.stickers).count == 69 && ContentPolicy.groupStickers(built.stickers).allSatisfy { !$0.intimate },
+          "v0.26: the group room (客厅) still lists no intimate sticker")
+    check(StickerPanel.friendFirst(["a", "hug", "b", "kiss"], demoted: ["hug", "kiss"]) == ["a", "b", "hug", "kiss"]
+          && StickerPanel.friendFirst(["hug", "a"], demoted: []) == ["hug", "a"], "v0.26: friendFirst is a stable partition")
+    let friendRanked = StickerPanel.ranked(counts: [:], recent: [:], visible: friendOrder, demoted: friendDemoted)
+    check(Array(friendRanked.prefix(16)) == Array(StickerPanel.defaultFavorites.filter { !intimate.contains($0) }.prefix(16))
+          && Array(friendRanked.suffix(9)).allSatisfy(intimate.contains), "v0.26: friend 常用 for a new user: friend stickers first, intimate last")
+    check(StickerPanel.frequent(quickBar: [], counts: [:], recent: [:], visible: friendOrder, demoted: friendDemoted).allSatisfy { !intimate.contains($0) },
+          "v0.26: friend 常用 seeding has no intimate sticker")
+    check(StickerPanel.ranked(counts: ["hug": 3], recent: [:], visible: friendOrder, demoted: friendDemoted).first == "hug",
+          "v0.26: a sticker the friend really sends often still rises in 常用 (their own choice)")
+    let defaultBar = StickerPanel.seedQuickBar(favorites: nil, counts: [:], recent: [:], library: ids)
+    let friendBar = StickerPanel.shownBar(stored: defaultBar, visible: friendOrder, counts: [:], recent: [:], demoted: friendDemoted)
+    check(defaultBar == ["missyou", "hug", "kiss", "nuzzle", "flower", "night", "morning", "run"]
+          && friendBar == ["missyou", "flower", "night", "morning", "run", "hug", "kiss", "nuzzle"], "v0.26: friend default quick bar: friend stickers first (\(friendBar))")
+    check(StickerPanel.shownBar(stored: defaultBar, visible: ids, counts: [:], recent: [:]) == defaultBar, "v0.26: couple quick bar unchanged")
+    check(StickerPanel.grouped(friend.orderedStickers(built.stickers)).first { $0.group == .love }.map { g in
+        let i = g.stickers.map(\.intimate)
+        return i.firstIndex(of: true).map { first in !i[first...].contains(false) } ?? true
+    } == true, "v0.26: 更多表情 (friend): inside a group the intimate stickers come last")
 
     // grouping covers the library once, in group order
     let groups = StickerPanel.grouped(built.stickers)
@@ -3491,7 +3541,7 @@ do {
     // 常用 ordering
     let vis = ids
     check(StickerPanel.favorites(pinned: nil, recent: [:], visible: vis) == StickerPanel.defaultFavorites, "常用: default = the original 24, old order")
-    check(StickerPanel.favorites(pinned: nil, recent: [:], visible: friendIDs) == StickerPanel.defaultFavorites.filter { !intimate.contains($0) }, "常用: friend filter hides intimate")
+    check(StickerPanel.favorites(pinned: nil, recent: [:], visible: friendIDs) == StickerPanel.defaultFavorites.filter { !intimate.contains($0) }, "常用: solo filter hides intimate")
     let pinned = ["hug", "xiaosi", "chigua", "gone", "xiaosi"]
     check(StickerPanel.favorites(pinned: pinned, recent: [:], visible: vis) == ["hug", "xiaosi", "chigua"], "常用: pinned order, unknown + duplicates dropped")
     check(StickerPanel.favorites(pinned: pinned, recent: ["chigua": 30, "hug": 10], visible: vis) == ["chigua", "hug", "xiaosi"], "常用: recent first (newest first), unused keep pinned order")
@@ -3502,7 +3552,7 @@ do {
     check(StickerPanel.toggled("hug", pinned: nil) == StickerPanel.defaultFavorites.filter { $0 != "hug" }, "常用: first edit starts from the default 24")
     check(StickerPanel.toggled("a", pinned: ["b"]) == ["b", "a"] && StickerPanel.toggled("a", pinned: ["a", "b"]) == ["b"], "常用: toggle adds at the end / removes")
     let hidden = StickerPanel.toggled("xiaosi", pinned: ["mwah"])
-    check(hidden == ["mwah", "xiaosi"] && StickerPanel.favorites(pinned: hidden, recent: [:], visible: friendIDs) == ["xiaosi"], "常用: friend mode hides a pinned intimate sticker but keeps the pin")
+    check(hidden == ["mwah", "xiaosi"] && StickerPanel.favorites(pinned: hidden, recent: [:], visible: friendIDs) == ["xiaosi"], "常用: solo hides a pinned intimate sticker but keeps the pin")
     check(StickerPanel.recorded("a", at: 7, in: ["a": 1, "b": 2]) == ["a": 7, "b": 2], "recent: stamp")
     let big = Dictionary(uniqueKeysWithValues: (0..<300).map { ("s\($0)", Int64($0)) })
     let trimmed = StickerPanel.recorded("new", at: 1000, in: big)
@@ -3544,7 +3594,7 @@ do {
     check(Array(rk.prefix(4)) == ["chigua", "xiaosi", "hug", "mwah"], "ranking: count desc, ties by recency (xiaosi newer than hug)")
     check(rk.count == 78 && Set(rk).count == 78, "ranking covers every visible sticker once")
     check(StickerPanel.ranked(counts: [:], recent: [:], visible: vis).prefix(24).elementsEqual(StickerPanel.defaultFavorites), "ranking: no history = default original order")
-    check(StickerPanel.ranked(counts: ["hug": 2], recent: [:], visible: friendIDs).first == StickerPanel.defaultFavorites[0] && !StickerPanel.ranked(counts: ["hug": 2], recent: [:], visible: friendIDs).contains("hug"), "ranking: friend filter drops intimate even when most-sent")
+    check(StickerPanel.ranked(counts: ["hug": 2], recent: [:], visible: friendIDs).first == StickerPanel.defaultFavorites[0] && !StickerPanel.ranked(counts: ["hug": 2], recent: [:], visible: friendIDs).contains("hug"), "ranking: solo filter drops intimate even when most-sent")
     let freq0 = StickerPanel.frequent(quickBar: [], counts: [:], recent: [:], visible: vis)
     check(freq0.count == 16 && freq0.elementsEqual(StickerPanel.defaultFavorites.prefix(16)), "常用: new user = first 16 of the default order")
     let freq1 = StickerPanel.frequent(quickBar: ["chigua", "missyou"], counts: fxCounts, recent: rankRecent, visible: vis)
@@ -3555,7 +3605,7 @@ do {
     check(StickerPanel.quickBar(stored: ids, visible: vis).count == 8, "quick bar: capped at 8")
     check(StickerPanel.quickBar(stored: ["a", "b", "a", "gone", "c"], visible: ["a", "b", "c"]) == ["a", "b", "c"], "quick bar: order kept, duplicates and unknown ids dropped")
     let barWithIntimate = ["missyou", "hug", "kiss", "flower", "night"]
-    check(StickerPanel.quickBar(stored: barWithIntimate, visible: friendIDs) == ["missyou", "flower", "night"] && barWithIntimate.count == 5, "quick bar: friend mode hides intimate stickers, stored list untouched")
+    check(StickerPanel.quickBar(stored: barWithIntimate, visible: friendIDs) == ["missyou", "flower", "night"] && barWithIntimate.count == 5, "quick bar: solo hides intimate stickers, stored list untouched")
     check(StickerPanel.equipped("x", in: ["a", "b"], visible: ["a", "b", "x"]).list == ["a", "b", "x"], "quick bar: equip appends")
     let full8 = ["a", "b", "c", "d", "e", "f", "g", "h"]
     let eq = StickerPanel.equipped("x", in: full8, visible: full8 + ["x"])
@@ -3765,21 +3815,35 @@ do {
         return [a, b]
     }
     check(FileManager.default.fileExists(atPath: dir.appendingPathComponent("outbox.json").path), "A: outbox persisted on disk")
-    // relaunch, server fine: both go out exactly once, in order
+    // v0.26 relaunch, server fine: what was still waiting is NOT sent by itself (TA would get it late) — it shows as
+    // 「没发出去 · 重发」; 重发 sends it again as a new message and the old line leaves the record.
     StubProtocol.replies = ["PUT /pairs/PAIR/messages/*": .init(status: 200, body: "{}")]
     StubProtocol.requests = []
     await MainActor.run {
         let ch = PairChannel(config: cfg, store: st, client: fb, history: hist)
-        check(ch.outbox.map(\.id) == sent.map(\.id), "A: outbox reloaded after relaunch")
-        ch.start()   // starts flushing (stream / presence stubs 404 → offline; harmless)
+        check(ch.outbox.isEmpty && ch.failedIds == sent.map(\.id), "v0.26: pending messages of a previous run come back as failed, not queued: \(ch.failedIds)")
+        ch.start()   // stream / presence stubs 404 → offline; harmless
         relaunched = ch
     }
     try? await Task.sleep(nanoseconds: 800_000_000)
-    await MainActor.run { relaunched?.stop() }
+    let putsAfterRelaunch = StubProtocol.requests.filter { $0.method == "PUT" && $0.url.path.contains("/messages/") }.count
+    check(putsAfterRelaunch == 0, "v0.26: a relaunch never delivers old pending messages by itself: \(putsAfterRelaunch)")
+    nonisolated(unsafe) var unsentTicks = 0
+    let again: Message? = await MainActor.run {
+        relaunched?.onUnsentChanged = { unsentTicks += 1 }
+        return relaunched?.resend(sent[0].id)
+    }
+    try? await Task.sleep(nanoseconds: 500_000_000)
+    await MainActor.run {
+        check(again != nil && again?.id != sent[0].id && again?.text == "one" && again?.trip == Message.tripLocal, "v0.26: 重发 = a new message (new key)")
+        check(relaunched?.failedIds == [sent[1].id] && unsentTicks >= 1, "v0.26: 重发 clears that failed mark only")
+        check(relaunched?.resend("-nope") == nil, "v0.26: 重发 of an unknown id does nothing")
+        relaunched?.stop()
+    }
     let puts = StubProtocol.requests.filter { $0.method == "PUT" && $0.url.path.contains("/messages/") }.map { $0.url.lastPathComponent }
-    check(puts == sent.map { $0.id + ".json" }, "A: relaunch delivers both once, in order: \(puts)")
-    check(hist.all().filter { $0.from == .lulu }.count == 2, "A: history holds each sent message once")
-    check(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("outbox.json").path), "A: outbox file removed once delivered")
+    check(puts == [(again?.id ?? "?") + ".json"], "v0.26: only the resent copy went out: \(puts)")
+    check(!hist.contains(id: sent[0].id) && hist.contains(id: again?.id ?? "?") && hist.contains(id: sent[1].id), "v0.26: the old line leaves the record, the new one is in it")
+    check(OutboxStore(directory: dir).load(pairCode: "PAIR", role: .lulu).failed == [sent[1].id], "v0.26: the remaining failed id persisted")
     // a different pair code never resends it
     do {
         let dir2 = tmp.appendingPathComponent("outbox-other")
@@ -3796,7 +3860,7 @@ do {
         Task { @MainActor in
             let ch = PairChannel(config: cfg, store: st, client: fb, history: h3)
             nonisolated(unsafe) var notified = 0
-            ch.onSendFailed = { _ in notified += 1 }
+            ch.onSendFailed = { _, _ in notified += 1 }
             var badMsg = Message.text("bad", from: .lulu, ts: 200)
             badMsg.id = PushKey.generate(at: 200)
             StubProtocol.replies = [
@@ -3891,7 +3955,7 @@ do {
         "GET /pairs/PAIR/read/lulu.json": .init(status: 200, body: "{\"ts\":\(base),\"device\":\"web-1\",\"at\":\(base)}"),
         "PUT /pairs/PAIR/read/lulu.json": .init(status: 200, body: "{}"),
         "PUT /pairs/PAIR/presence/lulu.json": .init(status: 200, body: "{}"),
-        "GET /pairs/PAIR/messages.json": .init(status: 200, body: "event: keep-alive\ndata: null\n\n", contentType: "text/event-stream"),
+        "GET /pairs/PAIR/messages.json": .init(status: 200, body: "event: keep-alive\ndata: null\n\n", contentType: "text/event-stream", keepOpen: true),   // no reconnects (each re-reads the shared cursor)
     ]
     StubProtocol.requests = []
     nonisolated(unsafe) var rch: PairChannel?
@@ -4199,10 +4263,20 @@ do {
     check(fartMsg.kind == .sticker && fartMsg.stickerId == "fart" && fartMsg.text == "[表情] 放个屁" && fartMsg.stickerFallbackLabel == "放个屁",
           "放个屁: an ordinary sticker message; a client without it shows ［表情：放个屁］")
     let friend = ContentPolicy(myMode: .friend, partnerMode: .friend, me: .lulu, partner: .lumei)
-    let friendPool = pool.filter { e in built.stickers.first { $0.id == e.id }.map { friend.allowsSticker(intimate: $0.intimate) } ?? false }
+    let soloP = ContentPolicy(myMode: .solo, partnerMode: nil, me: .lulu, partner: nil)
+    let soloPool = pool.filter { e in built.stickers.first { $0.id == e.id }.map { soloP.allowsSticker(intimate: $0.intimate) } ?? false }
     let intimate = Set(built.stickers.filter(\.intimate).map(\.id))
-    check(["bb", "qq", "亲", "抱", "么么", "爱意", "tt"].allSatisfy { q in StickerSearch.filter(query: q, stickers: friendPool).allSatisfy { !intimate.contains($0) } },
-          "搜表情: friend mode never shows intimate stickers")
+    check(["bb", "qq", "亲", "抱", "么么", "爱意", "tt"].allSatisfy { q in StickerSearch.filter(query: q, stickers: soloPool).allSatisfy { !intimate.contains($0) } },
+          "搜表情: solo never shows intimate stickers")
+    // v0.26 friend mode: intimate stickers are found (still pickable), after equally good friend matches
+    let byEntry = Dictionary(pool.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let friendSearchPool = StickerPanel.ranked(counts: [:], recent: [:], visible: friend.orderedStickers(built.stickers).map(\.id),
+                                               demoted: friend.demotedStickers(built.stickers)).compactMap { byEntry[$0] }
+    check(StickerSearch.filter(query: "抱抱", stickers: friendSearchPool).first == "hug" && StickerSearch.filter(query: "亲亲", stickers: friendSearchPool).first == "kiss",
+          "搜表情 (friend): 抱抱 / 亲亲 found, exact name first")
+    let bbHits = StickerSearch.filter(query: "bb", stickers: friendSearchPool)
+    check(bbHits.contains("hug") && bbHits.firstIndex(of: "hug")! > bbHits.firstIndex(where: { !intimate.contains($0) })!,
+          "搜表情 (friend): bb → friend matches before 抱抱 (\(bbHits))")
     let decoded = try? JSONDecoder().decode([Sticker].self, from: Data(#"[{"id":"a","label":"长大","file":"a.gif","pinyin":"zhang da","keywords":["成长"]}]"#.utf8))
     check(decoded?.first.map { StickerSearch.entry(for: $0) } == StickerSearch.Entry(id: "a", label: "长大", pinyin: "zhang da", initials: "zd", keywords: ["成长"]),
           "搜表情: stickers.json pinyin override + keywords decode")
@@ -4329,6 +4403,8 @@ await runHostedSyncTests()   // 噜噜中转 in LuluSync (HostedSyncTests.swift)
 await runSelfHostedWireRegression()   // own-Firebase wire output unchanged (SelfHostedWire.swift)
 await runHostedWireRegression()   // hosted pair: what is sealed where, unchanged (HostedWire.swift)
 await runGroupSyncTests()   // 噜噜客厅 in LuluSync (GroupSyncTests.swift)
+await runRelayLoadTests()   // v0.25.1 relay load: write policy, backoff, throttle hold (RelayLoadTests.swift)
+await runRelayLinkTests()   // v0.26 relay busy wording, quick send tries, 「没发出去 · 重发」 (RelayLinkTests.swift)
 try? FileManager.default.removeItem(at: tmp)
 // UserDefaults suites leave their plist behind even after removePersistentDomain; delete test ones.
 let prefsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")

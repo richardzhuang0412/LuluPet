@@ -8,6 +8,7 @@ import { groupOnline, groupAway, LOGGED_KINDS, GATHER_MS, isRoomPos, GROUP_SLOTS
 import { dndActive, focusActive } from "../../core/presence.js";
 import { moodEmoji } from "../../core/dnd.js";
 import { emoteEmoji } from "./clips.js";
+import { createHelperSlot } from "../../core/link.js";
 
 const LOG_KEPT = 80;
 const PING_TIMEOUT_MS = 30_000;
@@ -47,6 +48,7 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
   const ports = new Set();
   const views = new Map();        // view id → {collapsed, seen}
   const log = [];
+  const helpSlot = createHelperSlot();   // v0.26: which unsent line carries the one-per-session helper
   const gathers = new Map();      // gather id → {id, from, nick, until, replies: {slot: answer}}
   let online = new Set();
   let wanderTimer = null, tickTimer = null;
@@ -55,10 +57,11 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
 
   const me = () => channel.slot;
   let userMove = false;   // the sample comes from a drag here: it takes my slot over from my other device
+  let localOnly = false;  // v0.25.1: an idle walk nobody else sees stays on this screen (see scheduleWander)
   const writer = new RoomWriter({
     clock, sched, random,
     send: (pos) => {
-      channel.writeRoom(pos, { takeOver: userMove || pos.action === "drag" });
+      if (!localOnly) channel.writeRoom(pos, { takeOver: userMove || pos.action === "drag" });
       broadcast({ type: "room", slot: me(), pos });
     },
   });
@@ -93,10 +96,12 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
     const now = clock();
     return {
       state: channel.state, reason: channel.reason, writing: channel.writing, canWrite: channel.canWrite,
+      trouble: channel.trouble ?? null, hosted: channel.isHosted ?? true,   // v0.26: why we can't reach the server
       name: channel.meta?.name?.name ?? null,
       me: { ...channel.me() },
       members: memberList(now),
-      log: log.slice(-LOG_KEPT),
+      // v0.26: the first line of mine that did not go out this session carries the helper (once, shared with the pair)
+      log: log.slice(-LOG_KEPT).map((l) => (l.failed && helpSlot.forId(l.id) ? { ...l, help: helpSlot.forId(l.id) } : l)),
       gather: activeGather(now),
       now,
     };
@@ -146,9 +151,18 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
     wanderTimer = sched.setTimeout(() => {
       wanderTimer = null;
       if (!roomOpen) return;
-      if (channel.writing && !dragging && !comingSlots(activeGather()).includes(me())) writer.walkTo(x);   // stays in the 集合
+      if (channel.writing && !dragging && !comingSlots(activeGather()).includes(me())) {   // stays in the 集合
+        // v0.25.1: written only while another online member has the 客厅 open (Mac: RoomWander.publishes); alone, my
+        // pet still wanders here, and the next walk after someone opens their room goes out again.
+        localOnly = !watched();
+        try { writer.walkTo(x); } finally { localOnly = false; }
+      }
       scheduleWander();
     }, wait);
+  }
+  /** Another online member has the 客厅 open (sees my pet move). */
+  function watched() {
+    return channel.onlineSlots().some((s) => s !== me() && channel.presence[s]?.roomOpen === true);
   }
   function cancelWander() { if (wanderTimer !== null) { sched.clearTimeout(wanderTimer); wanderTimer = null; } }
   let dragging = false;
@@ -224,13 +238,14 @@ export function createLoungeController({ channel, clock = () => Date.now(), sche
   };
   for (const m of channel.outbox ?? []) ownLine(m, true);
   on("sent", ({ msg }) => { ownLine(msg, false); pushState(); });
-  on("sendFailed", ({ msg }) => {
+  on("sendFailed", ({ msg, trouble }) => {
+    if (trouble !== undefined) helpSlot.note(msg.id, trouble, channel.isHosted ?? true);
     const l = log.find((x) => x.id === msg.id);
     if (l) l.failed = true; else ownLine(msg, true);
     pushState();
   });
-  on("sendOk", ({ id }) => { const l = log.find((x) => x.id === id); if (l?.failed) { delete l.failed; pushState(); } });
-  on("unsent", ({ id }) => { const i = log.findIndex((x) => x.id === id); sources.delete(id); if (i >= 0) { log.splice(i, 1); pushState(); } });
+  on("sendOk", ({ id }) => { helpSlot.drop(id); const l = log.find((x) => x.id === id); if (l?.failed) { delete l.failed; pushState(); } });
+  on("unsent", ({ id }) => { helpSlot.drop(id); const i = log.findIndex((x) => x.id === id); sources.delete(id); if (i >= 0) { log.splice(i, 1); pushState(); } });
 
   /** A 集合 or a reply into `gathers` (each member's latest answer by ts, whatever order they arrive in). */
   function noteGather(msg) {

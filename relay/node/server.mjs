@@ -105,7 +105,8 @@ export async function startRelay({
       await sendResponse(res, await relay.fetch(request, { ip }), req);
     } catch (e) {
       log(`error: ${e?.message ?? e}`);
-      if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json" });
+      // v0.25.1: 503 + Retry-After (like the Worker), so clients back off instead of retrying at once
+      if (!res.headersSent) res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "30", "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "ETag, Retry-After" });
       res.end('{"error":"internal"}');
     }
   });

@@ -13,8 +13,20 @@ import * as activity from "./activity.js";
 import { prefs, SIZES, VOLUMES } from "./prefs.js";
 import { KINDS, FIT_LABELS, DEFAULT_COLOR } from "./backdrop.js";
 import { initPush, pushSection } from "./push-section.js";
+import { helpButton } from "./help.js";
 
 const MODE = { couple: "情侣", friend: "朋友", solo: "一个人" };
+
+/** The 「让它一直在线」 hint: a browser tip, so none in the Windows client (its own app, always running). */
+export function keepAliveNote(desktop = null) {
+  return desktop?.isDesktop ? null : "让它一直在线：Chrome 设置 → 性能 → 「始终保持这些网站处于活动状态」→ 添加这个网站。";
+}
+
+/** The version line at the bottom of 设置: 「网页版 v0.25.0」, or 「Windows 版 v0.25.0」 in the Windows client. */
+export function versionLine(webVersion, desktop = null) {
+  if (desktop?.isDesktop) return desktop.version ? `Windows 版 v${desktop.version}` : "Windows 版";
+  return webVersion ? `网页版 v${webVersion}` : "网页版";
+}
 
 /** A row of options, one selected (segmented control). */
 export function segmented(label, options, value, onPick) {
@@ -22,7 +34,7 @@ export function segmented(label, options, value, onPick) {
     h("button.seg", { type: "button", role: "radio", "aria-checked": String(o.value === value), onclick: () => onPick(o.value) }, o.label)));
 }
 
-export function createSettingsTab({ config, me, seatInfo, editConnection, leaveRelay = () => {}, setCharacter = () => {}, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, onPrefs, downloadAll, intimate,
+export function createSettingsTab({ config, me, seatInfo, editConnection, leaveRelay = () => {}, setCharacter = () => {}, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, onPrefs, downloadAll, intimate, friendFirst = () => false,
   backdrop, layout, canChooseLayout, setLayout, canChooseBackdrop = () => false, modeSection = () => null, minimal = false, groupSection = () => null }) {
   const el = h("div.settings");
   let visible = false;
@@ -75,6 +87,7 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
     return section("我",
       row("角色", `我是${nameOf(s.character)}`),
       row("模式", MODE[s.mode] ?? "情侣"),
+      s.mode === "friend" ? note("朋友模式：可以选同一个角色；朋友动作优先，亲密动作也能用。") : null,
       row("城市", s.place?.name ?? "还没设置"),
       note("角色、模式和城市跟着家里的 Mac 走（Mac 上 🍊 → 设置 → 通用）。"));
   }
@@ -136,16 +149,17 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
 
   function stickers() {
     const bar = quickBar();
-    const visible = stickerRules.visibleIds(stickerList(), intimate());
+    const visible = stickerRules.visibleIds(stickerList(), intimate(), friendFirst());   // v0.26 friend: intimate ones last
+    const demoted = stickerRules.demotedIds(stickerList(), friendFirst());
     const on = new Set(bar.stored());
     const byId = new Map(stickerList().map((s) => [s.id, s]));
     const flip = (s) => { toast(bar.toggle(s, visible)); render(); };
-    const slots = bar.shown(visible).map((id) => byId.get(id)).filter(Boolean);
+    const slots = bar.shown(visible, demoted).map((id) => byId.get(id)).filter(Boolean);
     return section("表情",
       note("快捷栏放 8 个最爱。点下面的表情放进 / 拿下。"),
       h("div.sticker-grid.bar-edit", slots.map((s) => h("button.sticker.on-bar", { type: "button", title: `从快捷栏拿下「${s.label}」`, onclick: () => flip(s) }, thumbEl(s, 40), h("span.sticker-label", s.label)))),
       h("button.link", { type: "button", "aria-expanded": String(showAllStickers), onclick: () => { showAllStickers = !showAllStickers; render(); } }, showAllStickers ? "收起全部表情" : "全部表情…"),
-      showAllStickers ? h("div.sticker-grid", stickerList().filter((s) => visible.includes(s.id)).map((s) =>
+      showAllStickers ? h("div.sticker-grid", visible.map((id) => byId.get(id)).filter(Boolean).map((s) =>
         h("button.sticker", { type: "button", class: on.has(s.id) ? "on-bar" : null, title: on.has(s.id) ? "从快捷栏拿下" : "放进快捷栏", onclick: () => flip(s) }, thumbEl(s, 40), h("span.sticker-label", s.label)))) : null);
   }
 
@@ -167,7 +181,7 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
       note(nLine),
       n === "default" ? h("div.set-actions", h("button.pill-btn", { type: "button", onclick: async () => { await notify.requestPermission(); render(); } }, "允许通知")) : null,
       iLine, h("div.set-actions", iBtn),
-      note("让它一直在线：Chrome 设置 → 性能 → 「始终保持这些网站处于活动状态」→ 添加这个网站。"));
+      keepAliveNote(globalThis.window?.luluDesktop) ? note(keepAliveNote(globalThis.window?.luluDesktop)) : null);
   }
 
   function offline() {
@@ -187,7 +201,8 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
       h("div.set-actions",
         h("button.pill-btn", { type: "button", onclick: () => openTodos("todo") }, n ? `待设置（${n}）` : "待设置"),
         h("button.pill-btn", { type: "button", onclick: () => openTodos("set") }, "已设置"),
-        h("button.pill-btn", { type: "button", onclick: openChangelog }, "更新日志")),
+        h("button.pill-btn", { type: "button", onclick: openChangelog }, "更新日志"),
+        helpButton("帮助 / 常见问题")),
       h("div.set-version", version()));
   }
 

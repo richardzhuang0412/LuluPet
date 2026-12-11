@@ -429,7 +429,7 @@ private struct SettingsView: View {
         switch draft.mode {
         case .solo: return "你的桌面上住着\(petName)"
         case .couple: return "你的桌面上住着\(petName)，\(draft.character.other.displayName)是TA；两个人要选不同的角色"
-        case .friend: return "你的桌面上住着\(petName)；朋友可以和你选同一个，也可以选另一个"
+        case .friend: return "你的桌面上住着\(petName)；朋友可以和你选同一个，也可以选另一个。朋友动作优先，亲密动作也能用"
         }
     }
 
