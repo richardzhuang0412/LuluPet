@@ -235,10 +235,10 @@
               大多数电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-x64.exe">LuluPet-Windows-Setup-x64.exe</a><br>
               骁龙（Snapdragon）等 ARM 电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-arm64.exe">LuluPet-Windows-Setup-arm64.exe</a><br>
               不知道是哪种：「设置 → 系统 → 系统信息」里「系统类型」写 x64 就选第一个，写 ARM 就选第二个。双击安装，被拦的话见 <a href="#windows-blocked">下面</a>。</td></tr>
-            <tr><th>🐧 Linux</th><td>Ubuntu / Debian 等用 .deb，别的发行版用 .AppImage（不用安装）。<br>
-              一般的电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.deb">LuluPet-Linux-x64.deb</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.AppImage">.AppImage</a><br>
-              ARM 电脑（树莓派 5 等）：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.deb">LuluPet-Linux-arm64.deb</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.AppImage">.AppImage</a><br>
-              不知道是哪种：终端里 <code>uname -m</code> 显示 x86_64 选第一个，aarch64 选第二个。.deb 用 <code>sudo apt install ./LuluPet-Linux-x64.deb</code> 安装，再从应用列表打开「噜噜桌宠」；菜单在顶栏右上角的 🍊。</td></tr>
+            <tr><th>🐧 Linux</th><td>Ubuntu / Debian 等用 .deb，Fedora / openSUSE 等用 .rpm，别的发行版用 .AppImage（不用安装）。<br>
+              一般的电脑：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.deb">LuluPet-Linux-x64.deb</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.rpm">.rpm</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.AppImage">.AppImage</a><br>
+              ARM 电脑（树莓派 5 等）：<a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.deb">LuluPet-Linux-arm64.deb</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.rpm">.rpm</a> · <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.AppImage">.AppImage</a><br>
+              不知道是哪种：终端里 <code>uname -m</code> 显示 x86_64 选第一个，aarch64 选第二个。.deb 用 <code>sudo apt install ./LuluPet-Linux-x64.deb</code>、.rpm 用 <code>sudo dnf install ./LuluPet-Linux-x64.rpm</code> 安装，再从应用列表打开「噜噜桌宠」；菜单在托盘的 🍊（GNOME 在顶栏右上角，KDE 在右下角）。</td></tr>
             <tr><th>🤖 安卓（实验版）</th><td>Android 8 及以上。在手机浏览器里下载 <a href="https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Android.apk">LuluPet-Android.apk</a>，点开安装；手机问「安装未知应用」时点「设置」→ 允许，返回继续装。<br>
               打开后按提示允许通知、打开「显示在其他应用上层」（悬浮窗），噜噜就能浮在别的 App 上面。<br>
               <span class="muted small">实验版：还没在真机上大量测试，国产手机可能会被清后台，见 <a href="#android-online">安卓：保持在线</a>。</span></td></tr>
@@ -297,7 +297,7 @@
           <ul>
             <li><b>Mac</b>：点菜单栏 🍊 → <b>检查更新…</b>（有新版本时宠物也会冒出「有新版本 · 更新」），点一下自动下载、替换、重启。App 要放在「应用程序」文件夹里才能一键更新。</li>
             <li><b>Windows</b>：托盘 🍊 菜单里出现「⬆️ 更新到 vX（一键）」时点它，确认后会自动下载、检查签名、装好并重新打开（v0.29 起）。更老的版本菜单里是「⬆️ 有新版本 · 去下载」：下载新的安装包（链接见<a href="#install">怎么下载安装</a>），直接双击覆盖安装。</li>
-            <li><b>Linux</b>：AppImage 版托盘 🍊 菜单里出现「⬆️ 更新到 vX（一键）」时点它即可（v0.29 起）；.deb 版出现「⬆️ 有新版本 · 去下载」时，下载新的 .deb 再 <code>sudo apt install</code> 一次。</li>
+            <li><b>Linux</b>：AppImage 版托盘 🍊 菜单里出现「⬆️ 更新到 vX（一键）」时点它即可（v0.29 起）；.deb / .rpm 版出现「⬆️ 有新版本 · 去下载」时，下载新的包再 <code>sudo apt install</code> / <code>sudo dnf install</code> 一次。</li>
             <li><b>安卓（实验版）</b>：App 的 设置 →「📱 Android」里出现「有新版本 · 去下载」（也会弹一次通知）时点一下，下载新的 APK 点开覆盖安装。</li>
             <li><b>网页版 / iPhone</b>：不用下载，看到「网页版有更新 · 刷新」点一下就好。</li>
           </ul>
@@ -311,7 +311,7 @@
           <ul>
             <li><b>Mac</b>：🍊 → <b>退出</b>，再把「应用程序」里的 LuluPet 拖进废纸篓。</li>
             <li><b>Windows</b>：「设置 → 应用 → 已安装的应用」→ 找到「噜噜桌宠」→ 卸载。它会问要不要连数据一起删：选「否」的话，以后重装还能接着用。</li>
-            <li><b>Linux</b>：<code>sudo apt remove lulupet</code>（AppImage 直接删掉文件）。配对、聊天记录和设置留在 <code>~/.config/lulupet</code>，以后重装还能接着用，不要了可以删掉这个文件夹。</li>
+            <li><b>Linux</b>：<code>sudo apt remove lulupet</code> / <code>sudo dnf remove lulupet</code>（AppImage 直接删掉文件）。配对、聊天记录和设置留在 <code>~/.config/lulupet</code>，以后重装还能接着用，不要了可以删掉这个文件夹。</li>
             <li><b>安卓</b>：先点「噜噜在线中」通知上的「退出」，再长按 App 图标 → 卸载（会清掉手机上的配对和聊天记录）。</li>
             <li><b>网页版</b>：设置 → 连接 → 改连接设置… → <b>清除本机设置</b>，或者在浏览器里删掉这个网站的数据。装成 App 的，像普通 App 一样删掉。</li>
             <li><b>iPhone</b>：长按主屏幕上的噜噜图标 → 删除。</li>

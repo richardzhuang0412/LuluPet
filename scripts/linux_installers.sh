@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Linux 安装包（噜噜桌宠 .deb + AppImage，x64 + arm64）/ Linux packages.
+# Linux 安装包（噜噜桌宠 .deb + .rpm + AppImage，x64 + arm64）/ Linux packages.
 #
-#   scripts/linux_installers.sh build              stage + build the four packages into dist/linux/, scan, write the manifest
+#   scripts/linux_installers.sh build              stage + build the six packages into dist/linux/, scan, write the manifest
 #   scripts/linux_installers.sh scan [NEEDLES]     privacy scan of the unpacked apps (NEEDLES: file with extra fixed
 #                                                  strings, one per line, e.g. the real Firebase host / pair code)
 #   scripts/linux_installers.sh verify X.Y.Z       exit 0 and print the package paths if dist/linux/ holds packages
@@ -9,8 +9,9 @@
 #
 # Same Electron app as Windows (windows/main.js etc., Linux branches in windows/linux.js), same electron-builder pin
 # (windows/packaging/package-lock.json, --ignore-scripts) and config file (windows/packaging/electron-builder.yml,
-# `linux` / `deb` / `appImage` sections). Builds on macOS: electron-builder downloads Electron, fpm and the AppImage
-# tools (checksummed) into ~/Library/Caches/electron and ~/Library/Caches/electron-builder.
+# `linux` / `deb` / `rpm` / `appImage` sections; rpm-after-remove.tpl). Builds on macOS: electron-builder downloads Electron, fpm and the AppImage
+# tools (checksummed) into ~/Library/Caches/electron and ~/Library/Caches/electron-builder. The .rpm needs rpmbuild
+# (fpm calls it; macOS: `brew install rpm`).
 # Shares windows/packaging/build and dist with scripts/windows_installers.sh: run one build at a time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,7 +21,7 @@ STAGE="$PKG/build/stage"
 OUT="$ROOT/dist/linux"
 MANIFEST="$OUT/manifest.txt"
 ARCHES=(x64 arm64)
-KINDS=(deb AppImage)
+KINDS=(deb rpm AppImage)
 
 die() { printf '✗ %s\n' "$*" >&2; exit 1; }
 ok()  { printf '  ✓ %s\n' "$*"; }
@@ -29,10 +30,11 @@ copy_tree() { local src="$1" dst="$2"; shift 2; mkdir -p "$dst"; tar -C "$src" "
 sha() { if command -v shasum >/dev/null; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
 # electron-builder's unpacked dir per arch
 unpacked() { [[ "$1" == x64 ]] && echo "$PKG/dist-linux/linux-unpacked" || echo "$PKG/dist-linux/linux-$1-unpacked"; }
-# electron-builder names the files the distro way (deb: amd64 / arm64, AppImage: x86_64 / arm64); we ship x64 / arm64 like Windows
+# electron-builder names the files the distro way (deb: amd64 / arm64, rpm: x86_64 / aarch64, AppImage: x86_64 / arm64);
+# we ship x64 / arm64 like Windows
 built_file() {
   local a="$1" k="$2" n
-  case "$a/$k" in x64/deb) n=amd64 ;; x64/AppImage) n=x86_64 ;; *) n="$a" ;; esac
+  case "$a/$k" in x64/deb) n=amd64 ;; x64/rpm | x64/AppImage) n=x86_64 ;; arm64/rpm) n=aarch64 ;; *) n="$a" ;; esac
   echo "$PKG/dist-linux/LuluPet-Linux-$n.$k"
 }
 
@@ -99,13 +101,14 @@ build() {
   local ver; ver="$(tr -d '[:space:]' < VERSION)"
   [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION looks wrong: $ver"
   printf '==> 噜噜桌宠 Linux 安装包 v%s\n' "$ver"
+  command -v rpmbuild >/dev/null || die "no rpmbuild (the .rpm needs it): brew install rpm"
   (cd "$PKG" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null) || die "npm ci in windows/packaging failed"
   stage "$ver"
   rm -rf "$PKG/dist-linux" "$OUT"
   mkdir -p "$OUT"
   local a k f
   for a in "${ARCHES[@]}"; do
-    (cd "$PKG" && nice -n 10 npx --no-install electron-builder --linux deb AppImage "--$a" --publish never -c.directories.output=dist-linux -c.productName=LuluPet -c.toolsets.appimage=1.0.3) \
+    (cd "$PKG" && nice -n 10 npx --no-install electron-builder --linux deb rpm AppImage "--$a" --publish never -c.directories.output=dist-linux -c.productName=LuluPet -c.toolsets.appimage=1.0.3) \
       > "$PKG/build/electron-builder-linux-$a.log" 2>&1 || { tail -40 "$PKG/build/electron-builder-linux-$a.log" >&2; die "electron-builder (linux $a) failed"; }
     for k in "${KINDS[@]}"; do
       f="LuluPet-Linux-$a.$k"

@@ -125,6 +125,132 @@ test("idle: GNOME's Mutter IdleMonitor first, powerMonitor when it isn't there (
   t = 4500; p(); assert.equal(runs, 2, "asks again after the cache");
 });
 
+// A stand-in for the compositor's end of the Wayland socket: records what the client writes, lets the test push events.
+function fakeWayland() {
+  const handlers = {};
+  const sock = { written: [], destroyed: false, on: (ev, fn) => { handlers[ev] = fn; return sock; }, write: (b) => { sock.written.push(Buffer.from(b)); }, destroy: () => { sock.destroyed = true; } };
+  const parse = () => {
+    const all = Buffer.concat(sock.written), out = [];
+    for (let o = 0; o < all.length;) { const size = all.readUInt32LE(o + 4) >>> 16; out.push({ id: all.readUInt32LE(o), op: all.readUInt32LE(o + 4) & 0xffff, body: all.subarray(o + 8, o + size) }); o += size; }
+    return out;
+  };
+  return { sock, parse, push: (...msgs) => handlers.data(Buffer.concat(msgs)), emit: (ev, arg) => handlers[ev] && handlers[ev](arg) };
+}
+
+test("Wayland wire format: header (id, size<<16 | opcode), uint32 args, strings with length, NUL and padding", () => {
+  const m = L.wlMessage(2, 0, [7, "wl_seat", 1, 4]);
+  assert.equal(m.readUInt32LE(0), 2);
+  assert.equal(m.readUInt32LE(4), (m.length << 16) | 0);
+  assert.equal(m.length, 8 + 4 + (4 + 8) + 4 + 4, "'wl_seat' + NUL = 8 bytes, already aligned");
+  assert.equal(m.readUInt32LE(12), 8);
+  assert.equal(m.toString("utf8", 16, 23), "wl_seat");
+  const odd = L.wlMessage(1, 0, ["ab"]);
+  assert.equal(odd.length, 8 + 4 + 4, "'ab' + NUL padded to 4");
+  assert.deepEqual(L.wlString(odd.subarray(8), 0), { value: "ab", next: 8 });
+  assert.equal(L.waylandSocketPath({ WAYLAND_DISPLAY: "wayland-1", XDG_RUNTIME_DIR: "/run/user/1000" }), "/run/user/1000/wayland-1");
+  assert.equal(L.waylandSocketPath({ XDG_RUNTIME_DIR: "/run/user/1000" }), "/run/user/1000/wayland-0");
+  assert.equal(L.waylandSocketPath({ WAYLAND_DISPLAY: "/tmp/w" }), "/tmp/w");
+  assert.equal(L.waylandSocketPath({ WAYLAND_DISPLAY: "wayland-1" }), null);
+});
+
+test("idle on KDE (no Mutter): ext-idle-notify-v1 over the Wayland socket — idled counts from N s before, resumed resets", () => {
+  const w = fakeWayland();
+  let t = 100_000, opened = null;
+  const mon = L.createWaylandIdleMonitor({ connect: (file) => { opened = file; return w.sock; }, env: { WAYLAND_DISPLAY: "wayland-1", XDG_RUNTIME_DIR: "/run/user/1000" }, timeoutMs: 10_000, now: () => t });
+  assert.equal(opened, "/run/user/1000/wayland-1");
+  assert.deepEqual(w.parse().map((m) => [m.id, m.op, m.body.readUInt32LE(0)]), [[1, 1, 2], [1, 0, 3]], "get_registry(2), sync(3)");
+  assert.equal(mon.seconds(), null, "not ready yet");
+  w.push(L.wlMessage(2, 0, [1, "wl_compositor", 6]), L.wlMessage(2, 0, [9, "wl_seat", 9]), L.wlMessage(2, 0, [12, "ext_idle_notifier_v1", 2]),
+    L.wlMessage(3, 0, [77]));   // wl_callback.done
+  const req = w.parse().slice(2);
+  assert.deepEqual([req[0].id, req[0].op, req[0].body.readUInt32LE(0), L.wlString(req[0].body, 4).value], [2, 0, 9, "wl_seat"]);
+  assert.deepEqual([req[1].id, req[1].op, req[1].body.readUInt32LE(0), L.wlString(req[1].body, 4).value], [2, 0, 12, "ext_idle_notifier_v1"]);
+  assert.equal(req[1].body.readUInt32LE(req[1].body.length - 4), 5, "notifier = object 5");
+  assert.deepEqual([req[2].id, req[2].op, req[2].body.readUInt32LE(0), req[2].body.readUInt32LE(4), req[2].body.readUInt32LE(8)], [5, 2, 6, 10_000, 4],
+    "v2: get_input_idle_notification(6, 10 s, seat 4)");
+  assert.equal(mon.state(), "ready");
+  assert.equal(mon.seconds(), 0);
+  w.push(L.wlMessage(6, 0)); t += 50_000;   // idled, 50 s later
+  assert.equal(mon.seconds(), 60, "10 s before idled + 50 s");
+  w.push(L.wlMessage(6, 1));                // resumed
+  assert.equal(mon.seconds(), 0);
+  const idled = L.wlMessage(6, 0);          // a message split over two reads
+  w.push(idled.subarray(0, 5)); assert.equal(mon.seconds(), 0);
+  w.push(idled.subarray(5)); assert.equal(mon.seconds(), 10);
+  w.emit("close"); assert.equal(mon.seconds(), null, "socket gone → unknown");
+});
+
+test("idle via Wayland: v1 notifier → get_idle_notification; no notifier / protocol error / no socket → null", () => {
+  const w = fakeWayland();
+  const v1 = L.createWaylandIdleMonitor({ connect: () => w.sock, env: { XDG_RUNTIME_DIR: "/r" } });
+  w.push(L.wlMessage(2, 0, [3, "ext_idle_notifier_v1", 1]), L.wlMessage(2, 0, [4, "wl_seat", 5]), L.wlMessage(3, 0, [1]));
+  assert.equal(w.parse().at(-1).op, 1, "v1: get_idle_notification");
+  assert.equal(v1.seconds(), 0);
+  const w2 = fakeWayland();
+  const none = L.createWaylandIdleMonitor({ connect: () => w2.sock, env: { XDG_RUNTIME_DIR: "/r" } });
+  w2.push(L.wlMessage(2, 0, [4, "wl_seat", 5]), L.wlMessage(3, 0, [1]));
+  assert.equal(none.state(), "failed"); assert.equal(none.seconds(), null); assert.ok(w2.sock.destroyed);
+  const w3 = fakeWayland();
+  const err = L.createWaylandIdleMonitor({ connect: () => w3.sock, env: { XDG_RUNTIME_DIR: "/r" } });
+  w3.push(L.wlMessage(1, 0, [5, 1, "invalid object"]));
+  assert.equal(err.seconds(), null);
+  assert.equal(L.createWaylandIdleMonitor({ connect: () => { throw new Error("ENOENT"); }, env: { XDG_RUNTIME_DIR: "/r" } }).seconds(), null);
+  assert.equal(L.createWaylandIdleMonitor({ connect: () => w.sock, env: {} }).seconds(), null, "no XDG_RUNTIME_DIR");
+});
+
+test("idle probe order: Mutter, then the Wayland monitor (connected on first use), then powerMonitor", async () => {
+  let made = 0, secs = null;
+  const probe = L.createIdleProbe({ execFile: (_c, _a, _o, cb) => cb(new Error("ServiceUnknown")), fallback: () => 7, wayland: () => { made++; return { seconds: () => secs }; } });
+  assert.equal(await probe(), 7, "monitor not ready yet → powerMonitor");
+  secs = 33;
+  assert.equal(await probe(), 33);
+  assert.equal(made, 1, "one Wayland connection");
+  assert.equal(await L.createIdleProbe({ execFile: (_c, _a, _o, cb) => cb(new Error("x")), fallback: () => 5, wayland: () => null })(), 5);
+  let asked = 0;
+  const gnome = L.createIdleProbe({ execFile: (_c, _a, _o, cb) => cb(null, "(uint64 4000,)"), fallback: () => 0, wayland: () => { asked++; return null; } });
+  assert.equal(await gnome(), 4);
+  assert.equal(asked, 0, "GNOME never opens a Wayland connection");
+});
+
+test("taskbar: XID from the native handle; after each show the window is marked skip-taskbar by an EWMH message (python3)", () => {
+  const h4 = Buffer.alloc(4); h4.writeUInt32LE(0x1600003);
+  const h8 = Buffer.alloc(8); h8.writeBigUInt64LE(0x2a00005n);
+  assert.equal(L.x11WindowId(h4), "0x1600003");
+  assert.equal(L.x11WindowId(h8), "0x2a00005");
+  assert.equal(L.x11WindowId(Buffer.alloc(8)), null);
+  assert.equal(L.x11WindowId(null), null);
+  const on = {}, timers = [], runs = [];
+  let visible = true;
+  const win = { on: (ev, fn) => { on[ev] = fn; }, isDestroyed: () => false, isVisible: () => visible, getNativeWindowHandle: () => h4 };
+  L.keepOffTaskbar(win, { execFile: (cmd, args, _o, cb) => { runs.push([cmd, ...args]); if (cb) cb(null); }, setTimer: (fn, ms) => timers.push({ fn, ms }) });
+  assert.deepEqual(timers.map((x) => x.ms), [200, 1500], "after the window manager has taken the window");
+  timers.forEach((x) => x.fn());
+  assert.equal(runs.length, 2);
+  assert.deepEqual([runs[0][0], runs[0][1], runs[0][3]], ["python3", "-c", "0x1600003"]);
+  assert.match(runs[0][2], /_NET_WM_STATE_SKIP_TASKBAR/);
+  assert.match(runs[0][2], /XSendEvent/);
+  assert.ok(on.show && on["always-on-top-changed"], "again after show / always-on-top changes");
+  visible = false; on.show(); timers.slice(2).forEach((x) => x.fn());
+  assert.equal(runs.length, 2, "hidden window: nothing to do");
+  assert.doesNotThrow(() => L.keepOffTaskbar({ on() {}, isDestroyed: () => false, isVisible: () => true, getNativeWindowHandle: () => h4 }, { execFile: null, setTimer: (fn) => fn() }));
+});
+
+test("relaunch / update launcher: bash closes inherited fds first (else the old AppImage mount stays busy); no bash → plain", () => {
+  const [cmd, args] = L.detachedCommand("/home/a/L.AppImage", ["--ozone-platform=x11"], { exists: (f) => f === "/bin/bash" });
+  assert.equal(cmd, "/bin/bash");
+  assert.equal(args[0], "-c");
+  assert.ok(args[1].includes("/proc/$$/fd/*"));
+  assert.ok(args[1].endsWith('exec "$@"'));
+  assert.deepEqual(args.slice(2), ["lulupet", "/home/a/L.AppImage", "--ozone-platform=x11"]);
+  assert.deepEqual(L.detachedCommand("/x", ["a"], { exists: () => false }), ["/x", ["a"]]);
+  const U = require(join(WIN, "update-check.js"));
+  const [c2, a2] = U.linuxRelaunchCommand({ pid: 42, appImage: "/home/a b/L.AppImage", args: ["--profile=x"], bash: "/bin/bash" });
+  assert.equal(c2, "/bin/bash");
+  assert.ok(a2[1].startsWith(L.CLOSE_FDS_SH));
+  assert.deepEqual(a2.slice(2), ["sh", "42", "/home/a b/L.AppImage", "--profile=x"]);
+  assert.equal(U.linuxRelaunchCommand({ pid: 1, appImage: "/a" })[0], "/bin/sh");
+});
+
 test("fullscreen (X11 / XWayland via xprop): active window's _NET_WM_STATE; no xprop / no window → false", async () => {
   assert.equal(L.parseActiveWindow("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x2a00004\n"), "0x2a00004");
   assert.equal(L.parseActiveWindow("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x0\n"), null);
@@ -237,10 +363,20 @@ test("packaging: both installer scripts ship every module main.js / preload.js r
   }
 });
 
-test("packaging: electron-builder Linux targets (AppImage + deb), names = linux.js DESKTOP_ID, x64/arm64 asset names", () => {
+test("packaging: electron-builder Linux targets (AppImage + deb + rpm), names = linux.js DESKTOP_ID, x64/arm64 asset names", () => {
   const yml = readFileSync(join(WIN, "packaging", "electron-builder.yml"), "utf8");
   const linuxBlock = /\nlinux:\n((?:  .*\n|\s*\n)+)/.exec(yml)?.[1] ?? "";
-  assert.match(linuxBlock, /target: \[AppImage, deb\]/);
+  assert.match(linuxBlock, /target: \[AppImage, deb, rpm\]/);
+  assert.match(yml, /\nrpm:\n  packageName: lulupet\b[^\n]*\n  afterRemove: rpm-after-remove\.tpl\b[^\n]*\n  artifactName: LuluPet-Linux-\$\{arch\}\.rpm\n/);
+  // rpm runs the old %postun after the new %post on an upgrade: the script must leave /usr/bin/lulupet alone then
+  const postun = readFileSync(join(WIN, "packaging", "rpm-after-remove.tpl"), "utf8");
+  const guard = postun.indexOf('if [ "$1" -ge 1 ]');
+  assert.ok(guard > 0 && guard < postun.indexOf("update-alternatives --remove"), "upgrade guard before any removal");
+  assert.match(postun, /update-alternatives --remove '\$\{executable\}' '\/opt\/\$\{sanitizedProductName\}\/\$\{executable\}'/);
+  assert.match(postun, /find '\/opt\/\$\{sanitizedProductName\}' -depth -type d -empty -delete/, "uninstall removes the empty folders rpm doesn't own");
+  assert.ok(guard < postun.indexOf("find '/opt/"), "never on an upgrade");
+  assert.deepEqual([...postun.matchAll(/\$\{([a-zA-Z]+)\}/g)].map((m) => m[1]).filter((k) => !["executable", "sanitizedProductName"].includes(k)), [],
+    "only macros electron-builder defines (others throw at build time)");
   assert.match(linuxBlock, /executableArgs: \["--ozone-platform=x11"\]/);
   assert.match(linuxBlock, new RegExp(`executableName: ${L.DESKTOP_ID}\\b`));
   assert.match(linuxBlock, new RegExp(`StartupWMClass: ${L.DESKTOP_ID}\\b`));
@@ -249,6 +385,8 @@ test("packaging: electron-builder Linux targets (AppImage + deb), names = linux.
   assert.match(sh, /"desktopName": "lulupet\.desktop"/);
   assert.match(sh, /-c\.productName=LuluPet/);
   assert.match(sh, /ARCHES=\(x64 arm64\)/);
+  assert.match(sh, /KINDS=\(deb rpm AppImage\)/);
+  assert.match(sh, /arm64\/rpm\) n=aarch64/, "electron-builder names the rpm the distro way");
   const rel = readFileSync(join(ROOT, "scripts", "release.sh"), "utf8");
   assert.match(rel, /linux_installers\.sh verify/);
 });

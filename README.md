@@ -23,7 +23,7 @@
 | 🍎 **Mac**（Apple 芯片 M1 及以后，macOS 14+） | [LuluPet.zip](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet.zip)（约 190 MB） | 解压，**拖进「应用程序」再打开**；第一次会被系统拦一下，按 [Mac 安装](#mac-安装3-步) 放行一次 |
 | 🪟 **Windows 10 / 11**（大多数电脑） | [LuluPet-Windows-Setup-x64.exe](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-x64.exe) | 双击安装；出现「Windows 已保护你的电脑」时点「更多信息」→「仍要运行」。见 [Windows 安装](#windows-安装) |
 | 🪟 **Windows ARM 电脑**（骁龙 Snapdragon 等） | [LuluPet-Windows-Setup-arm64.exe](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Windows-Setup-arm64.exe) | 同上 |
-| 🐧 **Linux**（Ubuntu / Debian 等，x64） | [LuluPet-Linux-x64.deb](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.deb) 或 [.AppImage](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.AppImage)；ARM 电脑用 [-arm64.deb](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.deb) / [.AppImage](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.AppImage) | `sudo apt install ./LuluPet-Linux-x64.deb`，再从应用列表打开「噜噜桌宠」。见 [Linux 安装](#linux-安装) |
+| 🐧 **Linux**（Ubuntu / Debian、Fedora / openSUSE 等，x64） | [LuluPet-Linux-x64.deb](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.deb)、[.rpm](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.rpm) 或 [.AppImage](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-x64.AppImage)；ARM 电脑用 [-arm64.deb](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.deb) / [.rpm](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.rpm) / [.AppImage](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Linux-arm64.AppImage) | `sudo apt install ./LuluPet-Linux-x64.deb`（Fedora：`sudo dnf install ./LuluPet-Linux-x64.rpm`），再从应用列表打开「噜噜桌宠」。见 [Linux 安装](#linux-安装) |
 | 🤖 **安卓（实验版）**（Android 8 及以上） | [LuluPet-Android.apk](https://github.com/richardzhuang0412/LuluConnect/releases/latest/download/LuluPet-Android.apk)（在手机上点开下载） | 点开安装，允许「安装未知应用」；噜噜可以浮在别的 App 上面。还没在真机上大量测试，国产手机可能会被清后台，见 [安卓：保持在线](#安卓保持在线)。见 [安卓安装（实验版）](#安卓安装实验版) |
 | 🌐 **公司电脑 / 装不了软件** | 不用下载 | 用 Chrome / Edge 打开 [app.richzlulupet.com](https://app.richzlulupet.com)（有安静的极简模式） |
 | 📱 **iPhone** | 不用下载 | Safari 打开 [app.richzlulupet.com](https://app.richzlulupet.com) → 分享 →「添加到主屏幕」，见 [iPhone 上](#iphone-上) |
@@ -53,6 +53,12 @@ Mac、Windows、Linux、安卓、网页版可以混着用，同一个配对码�
 <!-- recent-changes:start -->
 ## 最近更新
 
+**v0.30.1（2026-12-12）**
+
+- Linux 新增 .rpm 安装包，Fedora / openSUSE 等用 dnf 就能装
+- 修好 KDE 桌面上的几个问题：宠物不再多占一个任务栏图标；「在电脑前」的时间能正确统计；AppImage 重新打开或一键更新后不再留下多余的后台进程
+- 修好 .rpm 升级后找不到启动命令、卸载后留下空文件夹的问题
+
 **v0.30.0（2026-12-12）**
 
 - 新增「👗 造型衣橱」：每套造型都有预览图（电脑上鼠标移上去会动），点一下换上；能固定、能设置「不想自动换到它」；新加的造型标着「新」
@@ -66,11 +72,6 @@ Mac、Windows、Linux、安卓、网页版可以混着用，同一个配对码�
 - 新增安卓版（实验版）：噜噜可以浮在手机屏幕上，开机自动启动，会提示把它加进电池白名单；还没在大量真机上测过，国产手机可能会被清后台，欢迎反馈
 - 新增「💬 意见反馈」：遇到问题、想要的功能、想夸夸，都可以直接在 App 里发给作者（Mac 在 🍊 菜单，其他平台在 设置 → 更多）
 - 噜噜中转更省更稳；开始统计不认人的每日总数（多少台设备在用、用的哪个版本），用来决定先优化哪里，不记内容、不记 IP
-
-**v0.28.1（2026-12-11）**
-
-- Mac 新增「自定义提醒」（感谢社区朋友的贡献）：设置 → 小工具 → ⏰ 自定义提醒，可以自己建提醒事项，按间隔或每天几个固定时间（比如 10:00、12:00、16:00）提醒；到点宠物冒气泡，点「完成了」或「等会儿」（10 分钟后再提醒）
-- Mac 睡着或没开时漏掉的提醒，回来后补一次；超过 2 小时的就不补了，免得早上弹出昨天的提醒
 
 完整的更新日志见 [CHANGELOG.md](CHANGELOG.md)。
 <!-- recent-changes:end -->
@@ -315,18 +316,19 @@ App 没有程序坞图标，只在右上角菜单栏有个 🍊（设置里可�
 
 ## Linux 安装
 
-> 和 Windows 版是同一个程序（透明桌宠、托盘 🍊、通知、开机自启、群和客厅都有）。在 Ubuntu 26.04（GNOME，Wayland）的虚拟机里测过；
+> 和 Windows 版是同一个程序（透明桌宠、托盘 🍊、通知、开机自启、群和客厅都有）。在 Ubuntu 26.04（GNOME，Wayland）和 Fedora 45（KDE Plasma，Wayland）的虚拟机里测过；
 > 别的发行版 / 桌面应该也能用，遇到问题欢迎提 issue。
 
 1. **下载**：一般的电脑（Intel / AMD）用 `x64`，ARM 电脑（树莓派 5、骁龙笔记本、Apple 芯片 Mac 上的虚拟机）用 `arm64`；
    不知道是哪种，在终端里运行 `uname -m`：`x86_64` 选 x64，`aarch64` 选 arm64。
-2. **安装**（二选一）：
-   - **.deb**（Ubuntu / Debian / Linux Mint 等，推荐）：`sudo apt install ./LuluPet-Linux-x64.deb`，装好后在应用列表里打开「噜噜桌宠」。
-   - **.AppImage**（别的发行版，不用安装）：`chmod +x LuluPet-Linux-x64.AppImage`，再双击或在终端里运行它。
-3. **第一次打开**：和 Windows 一样，选「一个人用 / 只加群（不用配对）」或「和 TA 配对」。菜单在顶栏右上角的 🍊 托盘图标里（右键宠物也有）。
+2. **安装**（三选一）：
+   - **.deb**（Ubuntu / Debian / Linux Mint 等）：`sudo apt install ./LuluPet-Linux-x64.deb`，装好后在应用列表里打开「噜噜桌宠」。
+   - **.rpm**（Fedora / openSUSE 等）：`sudo dnf install ./LuluPet-Linux-x64.rpm`，装好后在应用列表里打开「噜噜桌宠」。
+   - **.AppImage**（别的发行版，不用安装）：`chmod +x LuluPet-Linux-x64.AppImage`，再双击或在终端里运行它（KDE 会先问一句「要启动此文件吗」）。
+3. **第一次打开**：和 Windows 一样，选「一个人用 / 只加群（不用配对）」或「和 TA 配对」。菜单在托盘的 🍊 图标里（GNOME 在顶栏右上角，KDE 在右下角；右键宠物也有）。
 
-**更新**：AppImage 版托盘 🍊 菜单里出现「⬆️ 更新到 vX（一键）」时点它即可（v0.29 起，检查签名后原地换成新文件并重新打开）；.deb 版出现「⬆️ 有新版本 · 去下载」时，下载新的包再 `sudo apt install` 一次。配对、聊天记录和设置都保留。
-**卸载**：`sudo apt remove lulupet`（AppImage 直接删掉文件）。数据在 `~/.config/lulupet`，不要了可以一起删。
+**更新**：AppImage 版托盘 🍊 菜单里出现「⬆️ 更新到 vX（一键）」时点它即可（v0.29 起，检查签名后原地换成新文件并重新打开）；.deb / .rpm 版出现「⬆️ 有新版本 · 去下载」时，下载新的包再 `sudo apt install` / `sudo dnf install` 一次。配对、聊天记录和设置都保留。
+**卸载**：`sudo apt remove lulupet` / `sudo dnf remove lulupet`（AppImage 直接删掉文件）。数据在 `~/.config/lulupet`，不要了可以一起删。
 更多（Wayland、托盘、开机自启）见 [linux/README.md](linux/README.md)。
 
 ## 安卓安装（实验版）
@@ -705,4 +707,4 @@ scripts/update_signing_key.sh verify F F.sig   # 用 UpdateKey.swift 里的公�
 - 测试用临时密钥：`LULUPET_SIGNING_KEY_FILE=/tmp/k LULUPET_UPDATE_KEY_SWIFT=/tmp/K.swift scripts/update_signing_key.sh init`
   不会碰真实密钥或仓库文件。
 
-<!-- docs-synced: v0.30.0 -->
+<!-- docs-synced: v0.30.1 -->

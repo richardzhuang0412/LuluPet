@@ -22,6 +22,7 @@
 const crypto = require("crypto");
 const path = require("path");
 const UPDATE_KEY = require("./update-key");
+const { CLOSE_FDS_SH } = require("./linux");
 
 const REPO = "richardzhuang0412/LuluConnect";
 const LATEST_API = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -200,10 +201,14 @@ function windowsInstallerArgs(installDir) {
   return ["/S", "--updated", "--force-run", `/D=${installDir}`];
 }
 
-/** Linux：等旧进程退出再打开新的 AppImage（单实例锁要先放掉）。sh -c SCRIPT sh PID APPIMAGE ARGS… */
-function linuxRelaunchCommand({ pid, appImage, args = [] }) {
+/**
+ * Linux：等旧进程退出再打开新的 AppImage（单实例锁要先放掉）。sh -c SCRIPT sh PID APPIMAGE ARGS…
+ * 有 bash 时先关掉继承来的文件描述符（linux.js CLOSE_FDS_SH：不然旧 AppImage 的挂载卸不掉，旧运行时一直挂在后台）。
+ */
+function linuxRelaunchCommand({ pid, appImage, args = [], bash = null }) {
   const script = 'p=$1; shift; i=0; while kill -0 "$p" 2>/dev/null && [ $i -lt 200 ]; do sleep 0.3; i=$((i+1)); done; exec "$@"';
-  return ["/bin/sh", ["-c", script, "sh", String(pid), appImage, ...args]];
+  return bash ? [bash, ["-c", CLOSE_FDS_SH + script, "sh", String(pid), appImage, ...args]]
+    : ["/bin/sh", ["-c", script, "sh", String(pid), appImage, ...args]];
 }
 
 /** 重新打开时带的参数：--profile 之类保留，所有 --update-* 测试参数去掉（测试源不能活过这次）。 */
@@ -456,7 +461,8 @@ function createUpdater(deps) {
       try { fs.unlinkSync(tmp); } catch {}
       throw new UpdateError(`没法替换 ${path.basename(target.file)}（${(e && e.code) || e}）`, "fs");
     }
-    const [cmd, args] = linuxRelaunchCommand({ pid: deps.pid, appImage: target.file, args: relaunchArgs(deps.argv || []) });
+    const bash = typeof fs.existsSync === "function" && fs.existsSync("/bin/bash") ? "/bin/bash" : null;
+    const [cmd, args] = linuxRelaunchCommand({ pid: deps.pid, appImage: target.file, args: relaunchArgs(deps.argv || []), bash });
     const child = deps.spawn(cmd, args, { detached: true, stdio: "ignore" });
     child.unref && child.unref();
     log.log(`[update] 已换成新的 AppImage（${target.file}），退出后重新打开`);

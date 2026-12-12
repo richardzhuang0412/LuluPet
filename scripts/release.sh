@@ -11,7 +11,7 @@
 # (scripts/windows_installers.sh build; checked with `verify`), LuluPet-Windows-Setup-x64.exe / -arm64.exe are attached
 # to the release too, after a privacy scan of the unpacked apps with the same secrets as the public tree. Otherwise
 # the release is Mac-only and says why. Nothing is built for Windows here.
-# Linux: the same for dist/linux/ (scripts/linux_installers.sh build): LuluPet-Linux-{x64,arm64}.{deb,AppImage}.
+# Linux: the same for dist/linux/ (scripts/linux_installers.sh build): LuluPet-Linux-{x64,arm64}.{deb,rpm,AppImage}.
 # Android (实验版): the same for dist/android/ (scripts/android_build.sh build): LuluPet-Android.apk.
 #
 # Signing: dist/LuluPet.zip is signed (Ed25519) by scripts/update_signing_key.sh and uploaded as LuluPet.zip.sig; the app
@@ -353,7 +353,8 @@ for e in json.load(open("assets/changelog.json", encoding="utf-8")):
                   "双击安装；第一次会出现「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」"
                   "（[说明](https://github.com/richardzhuang0412/LuluConnect/blob/main/windows/README.md#安装windows-10--11)）。")
         if os.environ.get("LIN", "0") != "0":
-            print("\nLinux（Ubuntu / Debian 等，x64 或 arm64）：下载 `LuluPet-Linux-x64.deb` 用 `sudo apt install ./LuluPet-Linux-x64.deb` 安装，"
+            print("\nLinux（x64 或 arm64）：Ubuntu / Debian 等下载 `LuluPet-Linux-x64.deb` 用 `sudo apt install ./LuluPet-Linux-x64.deb` 安装，"
+                  "Fedora / openSUSE 等下载 `LuluPet-Linux-x64.rpm` 用 `sudo dnf install ./LuluPet-Linux-x64.rpm` 安装，"
                   "或者用 `.AppImage`（加执行权限后双击）；ARM 电脑选 `-arm64`"
                   "（[说明](https://github.com/richardzhuang0412/LuluConnect/blob/main/linux/README.md)）。")
         if os.environ.get("AND", "0") != "0":

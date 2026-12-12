@@ -38,7 +38,8 @@ const isFullscreenNow = IS_LINUX ? linux.createX11FullscreenProbe({ execFile }) 
 if (IS_LINUX) {
   const ozone = linux.ozonePlatform({ argv: process.argv, env: process.env });
   if (ozone) {
-    const [cmd, ...args] = linux.relaunchCommand({ argv: process.argv, execPath: process.execPath, env: process.env, ozone });
+    const [exe, ...rest] = linux.relaunchCommand({ argv: process.argv, execPath: process.execPath, env: process.env, ozone });
+    const [cmd, args] = linux.detachedCommand(exe, rest);   // 不把 app.asar 等文件描述符带给新进程（AppImage 挂载会卸不掉）
     require("child_process").spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
     process.exit(0);
   }
@@ -593,6 +594,8 @@ function createMainWindow() {
   // 默认允许接收事件，待渲染进程加载完成后立即启用逐像素透明穿透
   win.setIgnoreMouseEvents(false);
   if (IS_LINUX) {
+    // skipTaskbar 在 XWayland 上没起作用，KDE 的任务栏 / GNOME 的程序坞里一直有一个桌宠：显示后自己发 EWMH 消息（linux.js 第 6 条）
+    linux.keepOffTaskbar(win, { execFile, log: (m) => { if (cli.debug) console.log(m); } });
     win.webContents.on("input-event", (_e, input) => {
       const t = input && input.type;
       if (t === "mouseLeave") pointerInside = false;
@@ -1281,8 +1284,15 @@ ipcMain.on("desktop:windowControl", (_event, action) => {
 });
 
 const systemIdle = () => { try { return powerMonitor.getSystemIdleTime(); } catch { return 0; } };
-// Linux：XWayland 下 powerMonitor 只看得到 X11 窗口里的输入，先问 GNOME 的 Mutter（linux.js createIdleProbe）
-const idleSeconds = IS_LINUX ? linux.createIdleProbe({ execFile, fallback: systemIdle }) : systemIdle;
+// Linux：XWayland 下 powerMonitor 算不出空闲，先问 GNOME 的 Mutter，不是 GNOME（KDE 等）问合成器的 ext-idle-notify（linux.js）
+const idleSeconds = IS_LINUX
+  ? linux.createIdleProbe({
+    execFile, fallback: systemIdle,
+    wayland: () => (linux.isWaylandSession(process.env) ? linux.createWaylandIdleMonitor({
+      connect: (file) => require("net").createConnection({ path: file }), env: process.env, log: (m) => console.log(m),
+    }) : null),
+  })
+  : systemIdle;
 ipcMain.handle("desktop:getSystemIdleSeconds", () => idleSeconds());
 
 // 噜噜客厅：「开黑集合」来的时候问一次前面是不是全屏程序（fullscreen.js）；是的话客厅不弹，只在托盘上记新消息
