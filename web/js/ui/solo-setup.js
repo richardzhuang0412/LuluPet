@@ -7,6 +7,7 @@
 import { h, setChildren } from "./dom.js";
 import { store } from "./store.js";
 import { outfitIds, outfitLabel, outfitOf } from "./assets.js";
+import { lookPicker } from "./wardrobe.js";
 import { saveSolo } from "./deps.js";
 import { peekInvite, joinInvite, freshProfile, profileFields } from "./lounge/group-feature.js";
 import { GroupFullError } from "../net/group-channel.js";
@@ -21,13 +22,18 @@ export function createSoloSetup({ onSave }) {
   let busy = false;
 
   // ---- 角色 + 造型 ----
-  const outfitSelect = h("select.lg-to", { "aria-label": "造型", onchange: (e) => { outfit = e.target.value; } });
+  const outfitSelect = h("select.lg-to", { "aria-label": "造型", onchange: (e) => { outfit = e.target.value; lookPick.update(); } });
+  // 节日限定 outfits are left out here (they come by themselves in their season), and so are 试玩 ones (v0.28)
+  const choosable = () => outfitIds(character).filter((o) => !o.season && !o.trial);
+  // v0.30: 「看看样子」 — the same choice as pictures (loaded only when opened)
+  const lookPick = lookPicker({ character: () => character, ids: () => choosable().map((o) => o.id), value: () => outfit,
+    onPick: (id) => { outfit = id; outfitSelect.value = id; } });
   function fillOutfits() {
-    // 节日限定 outfits are left out here (they come by themselves in their season), and so are 试玩 ones (v0.28)
-    const ids = outfitIds(character).filter((o) => !o.season && !o.trial);
+    const ids = choosable();
     setChildren(outfitSelect, ids.map((o) => h("option", { value: o.id }, outfitLabel(character, o.id) || o.id)));
     if (!ids.some((o) => o.id === outfit)) outfit = outfitOf(character);
     outfitSelect.value = outfit;
+    lookPick.update();
   }
   const chars = h("span.segmented", { role: "radiogroup", "aria-label": "角色" }, ["lulu", "lumei"].map((c) =>
     h("button.seg", { type: "button", role: "radio", "aria-checked": String(character === c), onclick: (e) => {
@@ -110,7 +116,7 @@ export function createSoloSetup({ onSave }) {
     h("h2", "一个人用（不用配对）"),
     h("div.muted", "桌面上住一只你自己的宠物。传话、串门要配对才有；以后想配对，设置 → 连接 里随时能加。"),
     h("div.field", h("span.field-label", "角色"), h("div", chars)),
-    h("div.field", h("span.field-label", "造型"), h("div", outfitSelect)),
+    h("div.field", h("span.field-label", "造型"), h("div.wd-select-row", outfitSelect, lookPick.button), lookPick.grid),
     h("div.row-end", startBtn),
     h("div.solo-join",
       h("div.field-label", "有群邀请？粘贴进来直接加入"),

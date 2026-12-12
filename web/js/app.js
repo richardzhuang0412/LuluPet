@@ -17,12 +17,15 @@ import { createSoloSetup } from "./ui/solo-setup.js";
 import { helpButton } from "./ui/help.js";
 import { createPip, pipSupported } from "./ui/pip.js";
 import { connectionLine, connChildren, partnerBadge, partnerNote, linkFor } from "./ui/status.js";
-import { watchInput, idlePermission, startIdle, onActiveChange } from "./ui/activity.js";
+import { watchInput, idlePermission, startIdle, onActiveChange, isActive, lastActiveAt } from "./ui/activity.js";
 import { createReminders } from "./ui/reminders.js";
 import { createEyedrops } from "./ui/eyedrops.js";
+import { createCustomReminders } from "./ui/custom-reminders.js";
+import { createCustomRemindersSync } from "./net/custom-reminders-sync.js";
 import { createPomodoro } from "./ui/pomodoro.js";
 import { createDnd } from "./ui/dnd.js";
 import { createOutfits } from "./ui/outfits.js";
+import { openWardrobe, refreshWardrobe } from "./ui/wardrobe.js";
 import { createHistoryTab } from "./ui/history-tab.js";
 import { createHelperSlot } from "./ui/unsent.js";
 import { createToolsTab } from "./ui/tools-tab.js";
@@ -39,6 +42,7 @@ import { prefetch, prefetchList } from "./ui/prefetch.js";
 import { migrateV1 } from "./ui/migrate.js";
 import * as notify from "./ui/notify.js";
 import { watchVersion } from "./ui/version.js";
+import { setClientVersion } from "./net/relay-socket.js";
 import { minimalPrefs, finePointer, switchMode, setFavicon } from "./ui/minimal/mode.js";
 import { useMinimal, shouldOffer, titleText } from "./ui/minimal/logic.js";
 import { modeSection } from "./ui/minimal/settings-section.js";
@@ -73,7 +77,7 @@ async function main() {
   watchInput(document);
   notify.registerSW();
   watchVersion({
-    onVersion: (v) => { version = v; },
+    onVersion: (v) => { version = v; setClientVersion(v); },   // §38: the socket says web-<version>
     onUpdate: () => {
       setChildren(view.update, "网页版有更新 · ", h("button.link", { type: "button", onclick: () => location.reload() }, "刷新"));
       view.update.hidden = false;
@@ -224,8 +228,8 @@ async function run(config) {
   const { createChannel, createStore } = await loadNet();
   const channel = can.channel ? createChannel({ config, store: createStore(), deviceId: deviceId(),
     defaultOutfits: { lulu: outfitOf("lulu"), lumei: outfitOf("lumei") } }) : new SoloChannel({ config });
-  // 噜噜中转: device activity only matters for push, which the relay does not send yet (DESIGN §1.4, §2.4) → not written.
-  if (can.channel && DEV !== "fake" && DEV !== "pip" && config.server !== "hosted") import("./net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);   // which device I'm using → push routing
+  // 噜噜中转 (v0.30): written only while my seat has a push subscription (net/devices.js createPushGate).
+  if (can.channel && DEV !== "fake" && DEV !== "pip") import("./net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);   // which device I'm using → push routing
   const log =(line) => console.log("[lulu]", line);
 
   let started = false;   // set once every piece below exists (controllers may call back while being built)
@@ -252,6 +256,15 @@ async function run(config) {
       refreshUi();
     },
     hide: () => { world.closeBubble("eyedrops"); notify.closeFor("eyedrops"); refreshUi(); },
+    onChange: () => refreshUi(),
+  });
+
+  // ⏰ 自定义提醒 (upgrade-compat §39): synced with my other devices in a pair; only the device in use shows one.
+  const custom = createCustomReminders({
+    sync: can.toolsSync ? createCustomRemindersSync({ config }) : null,   // solo: this browser only
+    deviceId: deviceId(), scheduler, store, tz: TZ, log, inUse: isActive, activeAt: lastActiveAt,
+    show: (rem, occ) => showCustomReminder(rem, occ),
+    hide: (id) => { world?.closeBubble("custom-" + id); notify.closeFor("own-custom:" + id); refreshUi(); },
     onChange: () => refreshUi(),
   });
 
@@ -310,7 +323,7 @@ async function run(config) {
   const history = can.history ? createHistoryTab({ config, me, partnerName: taName,
     unsent: unsentIds, onResend: (id) => resendUnsent(id), helperFor: (id) => unsentSlot.forId(id) })
     : { el: h("div"), add() {}, open() {}, refresh() {}, remove() {} };
-  const tools = createToolsTab({ pomodoro, reminders, eyedrops, onSettingsChange: () => refreshUi() });
+  const tools = createToolsTab({ pomodoro, reminders, eyedrops, custom, onSettingsChange: () => refreshUi() });
   // ---- 群 / 客厅 (separate from the pair: own config, channel, lock and record) ----
   const desktopBridge = window.luluDesktop?.isDesktop ? window.luluDesktop : null;
   const group = createGroupFeature({
@@ -328,6 +341,7 @@ async function run(config) {
   const settings = createSettingsTab({
     config, me, groupSection: (rerender) => group.settingsSection(rerender),
     seatInfo: () => ({ character: myCharacter(), mode: myMode(), place: state.mine?.place }),
+    outfitLabel: () => outfits.label(), openWardrobe: () => wardrobe(),
     editConnection: () => openSheet({ icon: "🔗", title: "连接", body: createSetup({ current: config, heading: solo ? "和 TA 配对" : null, onSave: () => location.reload() }).el }),
     // 噜噜中转 data deleted: like the Mac (back to the welcome window), this tab leaves the pair. The channel stops
     // first (no heartbeat, no sign-off on unload), else it would write its presence into the emptied room again.
@@ -554,6 +568,9 @@ async function run(config) {
 
   // The Windows / Linux tray's 「💬 意见反馈…」: the panel at 设置 with the feedback sheet over it.
   window.__luluOpenFeedback = () => { showPanel("settings"); openFeedback({ version: () => version }); };
+  // v0.30 👗 造型衣橱: 🍊 menu, 设置 →「我」, and the Windows / Linux tray's 「👗 造型衣橱…」 (the panel at 设置 under it).
+  const wardrobe = () => { if (petMode) showPanel("settings"); openWardrobe({ outfits }); };
+  window.__luluOpenWardrobe = () => { showPanel("settings"); openWardrobe({ outfits }); };
   window.__luluAct = act;   // the Windows tray's 去找 TA / 偷看 TA call this before any menu has ever been opened
   /** 偷看: one fresh GET of TA's presence, then a 9 s cloud (the world says 「还看不到 TA」 / 「TA 正在你这儿呢」 itself). */
   async function peek() {
@@ -629,6 +646,15 @@ async function run(config) {
     ownHandlers[kind] = { done, later };
   }
   const ownHandlers = {};
+
+  function showCustomReminder(rem, occ) {
+    if (!world) return;
+    world.bubble({ header: "⏰ 自定义提醒", line: rem.title, tag: "custom-" + rem.id, replace: true, urgent: true, sound: "remind",
+      buttons: [{ title: "完成了", primary: true }, { title: "等会儿" }] })
+      .then((i) => { if (i === 0) custom.done(rem.id); else if (i === 1) custom.snooze(rem.id); });
+    notify.notify("own-remind", { title: `⏰ ${rem.title}`, body: "「等会儿」10 分钟后再提醒", remind: "custom:" + rem.id, comply: "完成了", slot: String(occ) });
+    refreshUi();
+  }
 
   function pomodoroEvent(e) {
     if (!world) return;
@@ -733,6 +759,7 @@ async function run(config) {
     renderTitle();
     tools.render();
     settings.render();
+    refreshWardrobe();
     yieldNote.hidden = !(state.yielding && state.connected && (dnd.isOn() || pomodoro.focusing()));
   }
 
@@ -790,9 +817,10 @@ async function run(config) {
           { note: `今天喝了 ${reminders.cups()} 杯` },
         ] },
         { separator: true },
+        { label: "造型衣橱 👗…", hint: outfits.label(), onClick: () => wardrobe() },
         { label: "换个造型", disabled: outfits.yielding(), title: yieldHint, onClick: () => outfits.change() },
         { label: "换回上一个", disabled: !outfits.canGoBack(), onClick: () => outfits.back() },
-        { label: "选择造型", disabled: outfits.yielding(), hint: outfits.label(), submenu: v2.outfits.outfitMenu(outfits.list(), outfits.current(), (id) => outfits.choose(id)) },
+        { label: "选择造型", disabled: outfits.yielding(), submenu: v2.outfits.outfitMenu(outfits.list(), outfits.current(), (id) => outfits.choose(id)) },
         { label: "固定这套造型", checked: outfits.isPinned(), disabled: outfits.yielding(), onClick: () => outfits.togglePin() },
         yieldHint ? { note: yieldHint } : null,
         { separator: true },
@@ -950,6 +978,13 @@ async function run(config) {
       else if (action === "later" || action === "close") eyedrops.later();
       return;
     }
+    if (data.kind === "own-remind" && typeof data.remind === "string" && data.remind.startsWith("custom:")) {
+      const id = data.remind.slice(7);
+      world.closeBubble("custom-" + id);
+      if (action === "done" || action === "close") custom.done(id);
+      else if (action === "later") custom.snooze(id);
+      return;
+    }
     if (data.kind === "own-remind" && (data.remind === "water" || data.remind === "stand")) {
       const hnd = ownHandlers[data.remind];
       world.closeBubble("own-" + data.remind);
@@ -996,7 +1031,7 @@ async function run(config) {
   setTimeout(() => { if (navigator.serviceWorker?.controller) prefetch(prefetchList(looks()), { background: true }); }, 8000);
 
   if (DEV) {
-    window.__lulu = { world, compose, pip, away, reminders, channel, eyedrops, pomodoro, dnd, outfits, history, selectTab, orangeMenu, hideFor, state, closeMenu, menu: () => menuRefresh,
+    window.__lulu = { world, compose, pip, away, reminders, channel, eyedrops, custom, pomodoro, dnd, outfits, history, selectTab, orangeMenu, hideFor, state, closeMenu, menu: () => menuRefresh,
       backdrop, petMode, showPanel };
     if (DEV === "pip") {
       document.head.append(h("link", { rel: "stylesheet", href: "css/pip.css" }));

@@ -16,6 +16,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onSetupTodos: (() -> Void)?
     var onCheckUpdate: (() -> Void)?   // v0.14 检查更新…
     var onFeedback: (() -> Void)?      // v0.29 意见反馈…
+    var onWardrobe: (() -> Void)?      // v0.30 选择造型 → 打开造型衣橱…
     var onUpdateTapped: (() -> Void)?  // v0.14 「有新版本 vX」
     var onPingUpgrade: (() -> Void)?   // v0.15.5 「TA 还在用 vX」 line → 叫 TA 升级
     /// v0.12: 「天气小组件」 toggled (the new state).
@@ -560,6 +561,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         outfitBackItem.isEnabled = canGoBack
         let m = chooseOutfitItem.submenu ?? NSMenu()
         m.removeAllItems()
+        // v0.30: the 造型衣橱 (pictures of every outfit) first; the quick list by name stays below it.
+        let wardrobe = NSMenuItem(title: Wardrobe.openMenuTitle, action: #selector(openWardrobe), keyEquivalent: "")
+        wardrobe.target = self
+        wardrobe.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
+        m.addItem(wardrobe)
+        m.addItem(.separator())
         func row(_ c: OutfitChoice) -> NSMenuItem {
             let item = NSMenuItem(title: c.title, action: #selector(chooseOutfit(_:)), keyEquivalent: "")
             item.target = self
@@ -586,7 +593,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// For logs: "换回上一个 [enabled]; 选择造型: 经典 ✓, 小熊, …; 试玩造型: 青蛙帽星星裤, …".
     var outfitMenuDescription: String {
         let describe = { (items: [NSMenuItem]) in
-            items.filter { !$0.isSeparatorItem && $0.submenu == nil }
+            items.filter { !$0.isSeparatorItem && $0.submenu == nil && $0.representedObject is String }
                 .map { $0.title + ($0.state == .on ? " ✓" : "") + ($0.isEnabled ? "" : " (disabled)") }.joined(separator: ", ")
         }
         let items = chooseOutfitItem.submenu?.items ?? []
@@ -662,6 +669,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func openWhatsNew() { onWhatsNew?() }
     @objc private func checkUpdate() { onCheckUpdate?() }
     @objc private func openFeedback() { onFeedback?() }
+    @objc private func openWardrobe() { onWardrobe?() }
     @objc private func updateTapped() { onUpdateTapped?() }
 
     /// v0.14: 「有新版本 vX」 (clicking it starts the update); nil = hidden.

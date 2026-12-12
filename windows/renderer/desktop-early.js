@@ -722,6 +722,9 @@
     } else if (payload.type === "openPanel" && payload.sheet === "feedback" && typeof window.__luluOpenFeedback === "function") {
       // 托盘「💬 意见反馈…」：面板开在设置页，上面盖着意见反馈（web/js/ui/feedback.js）
       window.__luluOpenFeedback();
+    } else if (payload.type === "openPanel" && payload.sheet === "wardrobe" && typeof window.__luluOpenWardrobe === "function") {
+      // 托盘「👗 造型衣橱…」（v0.30）：面板开在设置页，上面盖着造型衣橱（web/js/ui/wardrobe.js）
+      window.__luluOpenWardrobe();
     } else if (payload.type === "openPanel") {
       // 模拟双击宠物打开面板，并切换到指定标签页
       document.querySelector('.lw-actor[data-kind="me"] .lw-sprite')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));

@@ -32,7 +32,7 @@
 import { SqlStore } from "./sqlstore.js";
 import { DEFAULT_LIMITS, GROUP_LIMITS, Buckets } from "./limits.js";
 import {
-  HOSTED_ID, PAIR_CODE, SEAT_SECTIONS, SIZE, RuleError, checkPath, validateMessage, validateNode, byteLength,
+  HOSTED_ID, PAIR_CODE, SEAT_SECTIONS, SIZE, RuleError, checkPath, validateMessage, validateNode, pruneToolsDays, byteLength,
 } from "./rules.js";
 import { GROUP_NODE_SECTIONS, checkGroupPath, validateGroupMessage, validateGroupNode, checkGroupWrite } from "./group-rules.js";
 
@@ -42,6 +42,9 @@ export { SqlStore, DEFAULT_LIMITS, GROUP_LIMITS, HOSTED_ID, PAIR_CODE };
 export const PRESENCE_PERSIST_MS = 600_000;
 /** v0.27: a socket's state, with the presence it holds, stays below this many characters (attachment limit 16 KB). */
 export const MAX_HELD_STATE = 12_000;
+
+/** v0.30 (§40): GET → {publicKey} of the relay's Web Push (VAPID) key, or 404 when it sends no pushes. */
+export const PUSH_KEY_PATH = "/_relay/push/key";
 
 /** Store key prefix of groups. */
 export const GROUP_KEY_PREFIX = "g:";
@@ -190,7 +193,8 @@ export class Relay {
    * @param {() => number} [o.now]
    * @param {(rid: string) => Iterable<object>} [o.externalSinks]  stream sinks the adapter keeps itself (the
    *        Durable Object's hibernating WebSockets): {segs, q, send(event, data), close()}
-   * @param {(ev: object) => void} [o.onWrite]   after a committed write: {rid, segs, kind, value} (push hook, P2)
+   * @param {(ev: object) => void} [o.onWrite]   after a committed write: {rid, segs, kind, value, fresh?} (v0.30: the
+   *        push hook, core/push.js; `fresh` = the message keys this write created, on message writes)
    * @param {boolean} [o.reject]           answer every pair request with 401 (tests, like fake_firebase --reject)
    * @param {(rid: string) => Iterable<object>} [o.sockets]  v0.27: the room's client sockets (core/socket.js handles
    *        {state, save(), send(text), close(code, reason)}) when the adapter keeps them itself (Durable Object
@@ -214,6 +218,7 @@ export class Relay {
     this.onWrite = onWrite ?? (() => {});
     this.reject = reject;
     this.statsSink = statsSink;
+    this.pushPublicKey = null;   // v0.30: set by core/push.js PushSender
     this.stats = { requests: 0, status: {}, streamsOpened: 0, messagesWritten: 0, bytesIn: 0, socketsOpened: 0, frames: 0, presenceHeld: 0 };
   }
 
@@ -346,6 +351,8 @@ export class Relay {
     if (url.pathname === "/" || url.pathname === "/_relay/health") {
       return json(200, { ok: true, service: "lulupet-relay", mode: this.mode });
     }
+    // v0.30 (§40): the VAPID public key pages subscribe with (core/push.js attaches it); 404 = this relay sends no pushes
+    if (url.pathname === PUSH_KEY_PATH) return this.pushPublicKey ? json(200, { publicKey: this.pushPublicKey }) : err(404, "Not found");
     const parsed = this.parsePath(url.pathname);
     if (!parsed) return err(404, "Not found");
     const { rid, segs } = parsed;
@@ -515,8 +522,10 @@ export class Relay {
         const added = writes.filter(([, v]) => v !== null).length;
         if (added && !this.buckets.take(`m:${rid}`, lim.messagesPerMin, lim.messageBurst)) throw new RuleError(429, "Too many messages");
         for (const [, v] of writes) if (v !== null) sp.validateMessage(v, now);
-        const fresh = writes.filter(([k, v]) => v !== null && this.store.message(rid, k) === null).length;
+        const freshKeys = new Set(writes.filter(([k, v]) => v !== null && this.store.message(rid, k) === null).map(([k]) => k));
+        const fresh = freshKeys.size;
         if (fresh && this.store.messageCount(rid) + fresh > lim.maxMessages) throw new RuleError(413, "Pair storage full (messages)");
+        for (const c of changes) c.fresh = freshKeys;   // v0.30 (§40): only a message new to the room is pushed (a retried PUT is not)
         for (const [k, v] of writes) delta += this.store.setMessage(rid, k, v);
         this.stats.messagesWritten += added;
       } else {
@@ -538,6 +547,8 @@ export class Relay {
           next = setIn(old, info.rest, v);
           changes.push({ segs, kind: "put", value: v });
         }
+        // §42: old eye-drop days go before the size check, so an old client that never prunes keeps working.
+        if (!sp.group && info.section === "tools") next = pruneToolsDays(next, now);
         sp.validateNode(info.section, info.seat, next);
         if (sp.group) checkGroupWrite({ node, section: info.section, seat: info.seat, old, next });
         if (info.section === "presence") {

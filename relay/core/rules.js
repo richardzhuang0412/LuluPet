@@ -29,7 +29,7 @@ export const SIZE = Object.freeze({
   read: 1024,
   devices: 8192,
   push: 24_576,
-  tools: 65_536,
+  tools: 262_144,          // §42 (was 64 KB): 90 days of eye-drop check-ins (≤ 8 a day) + 20 自定义提醒 fit with room
   body: 65_536,           // any request body (PATCH of many message deletions is the biggest legit one)
   compatBody: 1_048_576,  // compat mode also accepts a whole-list PUT of `messages` (Firebase does)
 });
@@ -141,6 +141,50 @@ function devicesRule(v) {
   return null;
 }
 
+/**
+ * v0.30 (§40): the push services browsers use. The hosted relay POSTs to a stored endpoint on every pushed message,
+ * so it only stores endpoints of these hosts (anything else would let a client make the relay call any URL).
+ *   Chrome / Edge on Android / Opera / Samsung → fcm.googleapis.com · Safari (macOS, iOS 16.4+ home-screen apps) →
+ *   web.push.apple.com · Firefox → updates.push.services.mozilla.com · Edge on Windows → *.notify.windows.com
+ */
+export const PUSH_HOSTS = [
+  /^fcm\.googleapis\.com$/,
+  /^([a-z0-9-]+\.)?push\.apple\.com$/,
+  /^([a-z0-9-]+\.)*push\.services\.mozilla\.com$/,
+  /^[a-z0-9-]+\.notify\.windows\.com$/,
+];
+export function isPushEndpoint(endpoint) {
+  if (typeof endpoint !== "string" || endpoint.length > 1024 || !endpoint.startsWith("https://")) return false;
+  try {
+    const u = new URL(endpoint);
+    return u.protocol === "https:" && !u.username && !u.password && !u.port && PUSH_HOSTS.some((re) => re.test(u.hostname));
+  } catch {
+    return false;
+  }
+}
+const SUB_FIELDS = new Set(["endpoint", "keys", "device", "phone", "tz", "at", "key", "prefs", "vis"]);
+const PREF_BOOLS = ["messages", "reminders", "eyedrops", "onlyWhenAway"];
+
+/** Hosted: a subscription record exactly as web/js/net/push.js writes it, nothing else (no `ua`). */
+function hostedSubRule(s) {
+  for (const k of Object.keys(s)) if (!SUB_FIELDS.has(k)) return k === "ua" ? "ua is not sent to the hosted relay" : `unknown subscription field ${k}`;
+  if (!isPushEndpoint(s.endpoint)) return "endpoint is not a known push service";
+  const k = s.keys;
+  if (!isObj(k) || Object.keys(k).length !== 2 || typeof k.p256dh !== "string" || !/^B[A-Za-z0-9_-]{86}$/.test(k.p256dh)
+    || typeof k.auth !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(k.auth)) return "bad subscription keys";
+  if (!optStr(s, "device", 64) || !optStr(s, "tz", 64) || !optStr(s, "key", 16) || !optNum(s, "at")) return "bad subscription field";
+  if ("phone" in s && typeof s.phone !== "boolean") return "bad phone";
+  if ("prefs" in s) {
+    const p = s.prefs;
+    if (!isObj(p)) return "bad prefs";
+    for (const f of Object.keys(p)) {
+      if (PREF_BOOLS.includes(f) ? typeof p[f] !== "boolean" : !(f === "dnd" && (p.dnd === "silent" || p.dnd === "skip"))) return "bad prefs";
+    }
+  }
+  if ("vis" in s && !(isObj(s.vis) && Object.keys(s.vis).every((f) => (f === "hidden" && typeof s.vis.hidden === "boolean") || (f === "at" && typeof s.vis.at === "number")))) return "bad vis";
+  return null;
+}
+
 function pushRule(v, mode) {
   if (!isObj(v)) return "not an object";
   const ids = Object.keys(v);
@@ -149,7 +193,10 @@ function pushRule(v, mode) {
     const s = v[id];
     if (!isObj(s)) return "subscription not an object";
     if (typeof s.endpoint !== "string" || !s.endpoint.startsWith("https://") || s.endpoint.length > 1024) return "bad endpoint";
-    if (mode === "hosted" && "ua" in s) return "ua is not sent to the hosted relay";
+    if (mode === "hosted") {
+      const why = hostedSubRule(s);
+      if (why) return why;
+    }
   }
   return null;
 }
@@ -165,6 +212,31 @@ function sealedTree(v, depth = 0) {
     if (why) return why;
   }
   return null;
+}
+
+/**
+ * §42: eye-drop check-ins `tools/{seat}/eyedrops/days/<yyyy-MM-dd>` older than this many days are dropped by the relay
+ * whenever the node is written. The day key is a plaintext path segment (only the leaves below it are sealed), so the
+ * relay can do it without opening anything. Clients prune at 30 days themselves (v0.30); this is the safety net for
+ * older clients, which never delete a day. No client reads a day older than 14 days.
+ */
+export const TOOLS_DAYS_KEEP = 90;
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The `tools/{seat}` node with day records older than TOOLS_DAYS_KEEP (UTC) dropped; the same object when none are. */
+export function pruneToolsDays(v, now) {
+  const days = isObj(v) && isObj(v.eyedrops) ? v.eyedrops.days : null;
+  if (!isObj(days)) return v;
+  const cutoff = new Date(now - TOOLS_DAYS_KEEP * DAY_MS).toISOString().slice(0, 10);
+  const old = Object.keys(days).filter((k) => DAY_KEY.test(k) && k < cutoff);
+  if (old.length === 0) return v;
+  const kept = { ...days };
+  for (const k of old) delete kept[k];
+  const eyedrops = { ...v.eyedrops };
+  if (Object.keys(kept).length) eyedrops.days = kept; else delete eyedrops.days;
+  const out = { ...v };
+  if (Object.keys(eyedrops).length) out.eyedrops = eyedrops; else delete out.eyedrops;
+  return Object.keys(out).length ? out : null;
 }
 
 function toolsRule(v, mode) {

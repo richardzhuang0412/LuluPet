@@ -82,6 +82,9 @@ final class EyeDropsController: NSObject {
     // Deadlines (Unix seconds).
     private var planWake: TimeInterval?
     private var nextSettingsFetch: TimeInterval = 0
+    /// §42: next daily prune of the remote `days` (0 = at the next step); a 413 forces one at most once an hour.
+    private var nextPrune: TimeInterval = 0
+    private var lastForcedPrune: TimeInterval = 0
     private var nextPendingRetry: TimeInterval?
     private var pendingFailures = 0
     /// `step` is running (it awaits the network); a second request just asks for another pass.
@@ -186,6 +189,7 @@ final class EyeDropsController: NSObject {
     private func stepBody(reason: String) async {
         updateSyncTarget()
         if let sync {
+            if nextPrune <= wall { await pruneRemote(sync) }   // before writing: a node full of old days refuses writes (413)
             if !pending.isEmpty, (nextPendingRetry ?? 0) <= wall { await flushPending(sync) }
             if nextSettingsFetch <= wall { await fetchSettings(sync) }
         }
@@ -410,6 +414,7 @@ final class EyeDropsController: NSObject {
         sync = ToolsSync(client: FirebaseClient.forConfig(cfg, defaults: store.defaults), seat: cfg.role)   // hosted: sealed leaves
         syncState = .unknown
         nextSettingsFetch = 0
+        nextPrune = 0
         if rebuilding {   // another pair / seat: the local mirror is rebuilt from that remote (settings: newer `at` wins)
             data.days = [:]
             store.eyedrops = data
@@ -434,13 +439,14 @@ final class EyeDropsController: NSObject {
     }
 
     private func flushPending(_ sync: ToolsSync) async {
-        var failed = false
+        var failed = false, full = false
+        func note(_ error: Error) { failed = true; if case FirebaseError.http(413) = error { full = true } }
         if pending.settings == true, let local = data.settings {
             do {
                 let remote = try await sync.getSettings()
                 if let remote, remote.at > local.at { adopt(remote) } else { try await sync.putSettings(local) }
                 pending.settings = nil
-            } catch { failed = true }
+            } catch { note(error) }
         } else {
             pending.settings = nil
         }
@@ -448,15 +454,22 @@ final class EyeDropsController: NSObject {
             do {
                 try await sync.putDone(day: leaf.day, slot: leaf.slot, device: leaf.device ?? env.deviceId, done: leaf.done ?? nowMs)
                 pending.done.removeAll { $0 == leaf }
-            } catch { failed = true }
+            } catch { note(error) }
         }
         for leaf in pending.undo {
             do {
                 try await sync.deleteDone(day: leaf.day, slot: leaf.slot)
                 pending.undo.removeAll { $0 == leaf }
-            } catch { failed = true }
+            } catch { note(error) }
         }
         store.eyedropsPending = pending
+        // §42: 413 = the node is full of old days (an older client never pruned). Prune now (at most once an hour); the
+        // writes stay pending and go with the normal back-off below — no retry loop.
+        if full, wall - lastForcedPrune >= 3600 {
+            lastForcedPrune = wall
+            NSLog("[lulu] eyedrops: server says the tools node is full (413), pruning old days")
+            await pruneRemote(sync)
+        }
         noteSync(ok: !failed)
         if failed {
             pendingFailures += 1
@@ -466,6 +479,21 @@ final class EyeDropsController: NSObject {
             if pendingFailures > 0 { NSLog("[lulu] eyedrops: pending writes synced after %ld failed attempt(s)", pendingFailures) }
             pendingFailures = 0
             nextPendingRetry = nil
+        }
+    }
+
+    /// §42: deletes remote `days` older than `EyeDrops.remoteKeepDays` (one shallow GET, then a PATCH of nulls), once a
+    /// day by whichever of my devices runs it first (idempotent). The local mirror keeps its own 14 days.
+    private func pruneRemote(_ sync: ToolsSync) async {
+        do {
+            let old = EyeDrops.staleDays(try await sync.listDays(), now: nowMs, tz: tz)
+            if !old.isEmpty {
+                try await sync.deleteDays(old)
+                NSLog("[lulu] eyedrops: pruned %ld old day(s) on the server (%@ … %@)", old.count, old.first!, old.last!)
+            }
+            nextPrune = wall + TimeInterval(EyeDrops.pruneEveryMs / 1000)
+        } catch {
+            nextPrune = wall + 3600   // offline / refused: try again in an hour (rides on the 10-min settings step)
         }
     }
 

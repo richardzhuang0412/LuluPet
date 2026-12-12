@@ -11,6 +11,8 @@
 //   await ts.getDay("2026-10-12")          → {"0800": {done, device}, …} as stored ({} = nothing)
 //   await ts.putDone("2026-10-12", "08:00" | "0800", {done?, device?})  → PUT …/days/{day}/{HHmm} = {done, device}
 //   await ts.deleteDone("2026-10-12", "0800")                           → DELETE that leaf
+//   await ts.listDays()                    → ["2026-10-12", …] (GET …/days?shallow=true, §42)
+//   await ts.deleteDays(["2026-09-01", …]) → PATCH …/days {day: null, …} (old days, §42)
 // Every call rejects with a FirebaseError (or a TypeError for a bad day / slot); the caller queues the write in
 // `eyedropsPending` and retries. Default timeout 5 s (ToolsSync); pass {timeoutMs: 3000} for the read before a nag.
 
@@ -75,6 +77,20 @@ export function createToolsSync({ config, deviceId, fetch, timeoutMs = TOOLS_TIM
     /** Undo: only for a leaf this device wrote (the caller checks `device`). */
     async deleteDone(d, slot, opts) {
       await fb.del(`${base}/days/${day(d)}/${leaf(slot)}`, t(opts));
+    },
+
+    /** §42: the day keys stored (GET …/days?shallow=true: keys only, no check-ins downloaded). */
+    async listDays(opts) {
+      const v = await fb.get(`${base}/days`, { ...t(opts), query: "shallow=true" });
+      return isObj(v) ? Object.keys(v) : [];
+    },
+
+    /** §42: removes whole days (PATCH …/days {day: null, …}; 100 per request). */
+    async deleteDays(days, opts) {
+      const keys = (days ?? []).map(day);
+      for (let i = 0; i < keys.length; i += 100) {
+        await fb.patch(`${base}/days`, Object.fromEntries(keys.slice(i, i + 100).map((k) => [k, null])), t(opts));
+      }
     },
   };
 }

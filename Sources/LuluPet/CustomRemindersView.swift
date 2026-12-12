@@ -18,8 +18,11 @@ struct CustomRemindersView: View {
                                      })
             } else {
                 Text("自定义提醒").font(.headline)
-                Text("到点桌宠会冒气泡提醒你，只在这台 Mac 上。桌宠藏起来、全屏或 Mac 睡着时先不打扰，回来后补一次；错过超过 2 小时的就不补了。")
+                Text(model.customRemindersSynced
+                     ? "到点桌宠会冒气泡提醒你。和你在网页版 / Windows / 手机上的自定义提醒同步。同一次提醒只在你正在用的那台设备上出现，在哪台点了「完成了」「等会儿」，别的设备也跟着收起。桌宠藏起来、全屏或 Mac 睡着时先不打扰，回来后补一次；错过超过 2 小时的就不补了。"
+                     : "到点桌宠会冒气泡提醒你。一个人模式：只在这台 Mac 上。桌宠藏起来、全屏或 Mac 睡着时先不打扰，回来后补一次；错过超过 2 小时的就不补了。")
                     .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if model.customReminders.isEmpty {
                     Text("还没有自定义提醒").foregroundStyle(.secondary)
                 } else {
@@ -57,6 +60,7 @@ struct CustomRemindersView: View {
         }
         .padding(20)
         .frame(width: 380)
+        .onAppear { model.refreshCustomReminders() }
     }
 
     private func summary(_ reminder: CustomReminder) -> String {
@@ -72,7 +76,7 @@ struct CustomRemindersView: View {
         var reminders = model.customReminders
         let now = Date()
         if let index = reminders.firstIndex(where: { $0.id == id }) {
-            reminders[index] = reminders[index].edited(title: title, schedule: schedule, enabled: enabled, at: now)
+            reminders[index] = reminders[index].edited(title: title, schedule: schedule, enabled: enabled, at: now)   // stamped by the controller
         } else {
             reminders.append(CustomReminder(id: id, title: title, schedule: schedule, anchor: enabled ? now : nil))
         }
@@ -143,7 +147,7 @@ private struct CustomReminderEditor: View {
         .pickerStyle(.segmented)
         if mode == .interval {
             TextField("间隔分钟数", text: $interval, prompt: Text("例如：45"))
-            Text("输入 1 到 \(CustomReminder.Schedule.intervalRange.upperBound) 分钟。")
+            Text("每隔 N 分钟（从开启或修改时算起），输入 1 到 \(CustomReminder.Schedule.intervalRange.upperBound) 分钟。")
                 .font(.footnote).foregroundStyle(.secondary)
         } else {
             TextField("每天的提醒时间", text: $dailyTimes, prompt: Text("10:00, 12:00, 16:00"))

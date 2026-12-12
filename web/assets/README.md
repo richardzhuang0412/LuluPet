@@ -19,6 +19,8 @@ node --test web/tests/assets.test.mjs           # 检查清单、文件 hash、�
 - `manifest.json`：见下面的格式。
 - `sprites/<store id>-h240.<hash>.webp`：每个片段一张精灵表，帧高 240 px、最多 8 列，只存不重复的帧（全帧率，不抽帧）。
 - `stickers/<id>.<hash>.webp`：表情动图（最长边 200 px）；`stickers/thumbs.<hash>.webp`：全部表情第一帧，72 px 一格。
+- `outfits/<角色>-thumbs.<hash>.webp`（v0.30 造型衣橱）：每套造型待机第一帧一格，120×160，8 列；裁剪框是待机所有帧的并集（底对齐），
+  所以鼠标停留时用 idle 精灵表播放也是同一个取景。只在打开造型衣橱 /「看看样子」时请求，不算首屏；每张 ≤ 256 KB。
 - 文件名带内容 hash，可以永久缓存（`sw.js` 对 `assets/sprites/`、`assets/stickers/` 用 cache-first）。
 - 没有声音文件：网页版不放噜噜 / 噜妹的语音（办公室场景），W5 用 Web Audio 合成中性提示音；`sounds` 恒为 `{}`。
 
@@ -40,6 +42,7 @@ v1 的字段全部保留、形状不变（读 v1 的代码照常能跑）；v2 �
 | `toolClips` | 新：`{water, stand, focus, breakTime, eyedrops}` → `{lulu: [片段名], lumei: [片段名]}`，来自 `ToolClips.swift`；同样按当前造型的 `named` 查，查不到跳过。空池：focus = 安静静止帧，eyedrops = 先播 `happy`（spec §2.5，Mac 加了 `.eyedrops` 池后重跑即可） |
 | `sounds` | 新，恒为 `{}`（网页不用声音文件） |
 | `stickers` / `stickerGroups` / `thumbs` / `defaultFavorites` | 同 v1；`stickers[]` 新增搜表情用的 `pinyin`（名字的拼音，音节用空格隔开、只含 a–z 0–9，如 `"bao bao"`；构建时用 macOS 的 CFStringTransform 算，和 Mac 的 `StickerSearch.pinyin(of:)` 一样，`assets/stickers.json` 里的 `pinyin` 可以覆盖读错的多音字）、`initials`（首字母，如 `"bb"`）、`keywords`（额外搜索词，可为空数组） |
+| `outfitThumbs` | v0.30 新：`{lulu, lumei}` → `{file, w, h, cols, count}`（造型小图集）。每套造型多了 `thumb`（第几格）和 `thumbCrop`（`[x, y, w, h]`，原始帧坐标里这格对应的区域，可以超出帧），以及 outfits.json 里有的 `since`（加这套的版本，比如 `"0.28"`；衣橱的「新」） |
 | `changelog` | 新：`Resources/changelog.json` 原样（`[{version, date, items}]`，新的在前） |
 | `totalBytes` | 新：清单引用的全部文件（不含 manifest 本身）字节数之和，给「下载全部素材」显示总大小 |
 

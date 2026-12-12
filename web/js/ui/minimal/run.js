@@ -75,7 +75,7 @@ export async function runMinimal(config, { version }) {
   const channel = createChannel({ config, store: createStore(), deviceId: deviceId(),
     defaultOutfits: { lulu: outfitOf("lulu"), lumei: outfitOf("lumei") } });
   // which device I'm using → push routing (same hook as the full app in app.js)
-  if (DEV !== "fake" && DEV !== "pip" && config.server !== "hosted") import("../../net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);
+  if (DEV !== "fake" && DEV !== "pip") import("../../net/devices.js").then((m) => m.startDeviceActivity({ config, deviceId: deviceId() })).catch(console.error);
   const log = (line) => console.log("[lulu]", line);
 
   // ---- chime (my own reminders only) ----

@@ -298,7 +298,7 @@ actor RoomSocket {
 
     private func open(timeout: TimeInterval) async -> Bool {
         let d = RoomSocketDelegate()
-        let t = pool.session.webSocketTask(with: url)
+        let t = pool.session.webSocketTask(with: RelayClientTag.request(url))   // §38: X-LuluPet-Client
         t.delegate = d
         t.maximumMessageSize = 1 << 20
         t.resume()

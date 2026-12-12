@@ -3783,7 +3783,9 @@
      "clipSounds": {
       "lulu_comein_01": "lulu_comein",
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 0,
+     "thumbCrop": [-28, -10, 266, 354]
     },
     "bear": {
      "label": "小熊",
@@ -3815,7 +3817,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 1,
+     "thumbCrop": [-30, -11, 284, 379]
     },
     "panda": {
      "label": "熊猫",
@@ -3847,7 +3851,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 2,
+     "thumbCrop": [-26, -11, 280, 373]
     },
     "bee": {
      "label": "小蜜蜂",
@@ -3876,7 +3882,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 3,
+     "thumbCrop": [-26, -10, 278, 370]
     },
     "cherry": {
      "label": "樱桃奶油帽",
@@ -3917,7 +3925,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 4,
+     "thumbCrop": [-9, -28, 269, 359]
     },
     "xingshi": {
      "label": "醒狮新年",
@@ -3949,7 +3959,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 5,
+     "thumbCrop": [-18, -8, 239, 319]
     },
     "pajama": {
      "label": "印花睡衣",
@@ -3981,7 +3993,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 6,
+     "thumbCrop": [-24, -9, 266, 355]
     },
     "caishen": {
      "label": "八方来财",
@@ -4013,7 +4027,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 7,
+     "thumbCrop": [-36, -8, 278, 370]
     },
     "xmastree": {
      "label": "圣诞树",
@@ -4042,7 +4058,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 8,
+     "thumbCrop": [-25, -10, 263, 351]
     },
     "dog": {
      "label": "小狗帽",
@@ -4072,7 +4090,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 9,
+     "thumbCrop": [-28, -9, 268, 358]
     },
     "yellowhat": {
      "label": "小黄帽",
@@ -4101,7 +4121,9 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "thumb": 10,
+     "thumbCrop": [-14, -10, 266, 355]
     },
     "frogcap": {
      "label": "青蛙帽星星裤",
@@ -4131,7 +4153,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 11,
+     "thumbCrop": [-9, -66, 309, 412]
     },
     "leafhood": {
      "label": "小叶子连体衣",
@@ -4162,7 +4187,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 12,
+     "thumbCrop": [-11, -65, 316, 422]
     },
     "bearwings": {
      "label": "小熊翅膀帽",
@@ -4192,7 +4220,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 13,
+     "thumbCrop": [7, -27, 279, 372]
     },
     "robe": {
      "label": "古装黑袍",
@@ -4222,7 +4253,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 14,
+     "thumbCrop": [-10, -5, 262, 350]
     },
     "knitset": {
      "label": "情侣毛线帽",
@@ -4247,7 +4281,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 15,
+     "thumbCrop": [-16, -10, 266, 355]
     },
     "redcoat": {
      "label": "红棉袄",
@@ -4277,7 +4314,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 16,
+     "thumbCrop": [-6, 25, 240, 320]
     },
     "nightcap": {
      "label": "条纹睡帽",
@@ -4303,7 +4343,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 17,
+     "thumbCrop": [-10, -45, 296, 395]
     },
     "dino": {
      "label": "小恐龙连体衣",
@@ -4333,7 +4376,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 18,
+     "thumbCrop": [-9, -54, 297, 396]
     },
     "hula": {
      "label": "夏威夷草裙",
@@ -4363,7 +4409,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 19,
+     "thumbCrop": [-9, -64, 309, 412]
     },
     "crayfish": {
      "label": "小龙虾",
@@ -4393,7 +4442,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 20,
+     "thumbCrop": [-11, -118, 341, 455]
     },
     "fairy": {
      "label": "魔法仙女",
@@ -4418,7 +4470,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 21,
+     "thumbCrop": [-13, -82, 346, 462]
     },
     "ninja": {
      "label": "小忍者",
@@ -4448,7 +4503,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 22,
+     "thumbCrop": [-13, -78, 308, 411]
     },
     "bunnyhat": {
      "label": "兔耳帽",
@@ -4478,7 +4536,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 23,
+     "thumbCrop": [-11, -50, 288, 384]
     },
     "snowscarf": {
      "label": "雪地条纹围巾",
@@ -4508,7 +4569,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 24,
+     "thumbCrop": [-10, -11, 284, 378]
     },
     "watermelon": {
      "label": "西瓜头套",
@@ -4538,7 +4602,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 25,
+     "thumbCrop": [1, -108, 356, 475]
     },
     "crocbox": {
      "label": "鳄鱼纸箱",
@@ -4568,7 +4635,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 26,
+     "thumbCrop": [-10, -17, 267, 356]
     },
     "army": {
      "label": "军装",
@@ -4598,7 +4668,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 27,
+     "thumbCrop": [-9, -20, 269, 359]
     },
     "santa": {
      "label": "圣诞老人",
@@ -4628,7 +4701,10 @@
      },
      "clipSounds": {
       "lulu_fart_01": "fart"
-     }
+     },
+     "since": "0.28",
+     "thumb": 28,
+     "thumbCrop": [20, 25, 278, 370]
     }
    },
    "weather": {
@@ -4783,7 +4859,9 @@
       "tool_W06": "3a35392f55edba2b-h240",
       "lumei_stomp_3s": "c8138594dbc044c3-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "thumb": 0,
+     "thumbCrop": [-14, -9, 254, 339]
     },
     "xiaoxiang": {
      "label": "小香风",
@@ -4810,7 +4888,9 @@
       "costume_lumei_xiaoxiang_fidget_01": "c993865bc75d5ebc-h240",
       "costume_lumei_xiaoxiang_fidget_02": "24637004aada62ec-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "thumb": 1,
+     "thumbCrop": [-30, -9, 256, 341]
     },
     "maid": {
      "label": "女仆",
@@ -4845,7 +4925,9 @@
       "lumei_stretch_01": "6cc092c99314b76c-h240",
       "lumei_idle_03": "5ecf0623e3259a8c-h240-054d22"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "thumb": 2,
+     "thumbCrop": [-20, -10, 261, 348]
     },
     "bluedress": {
      "label": "蓝睡帽小裙",
@@ -4886,7 +4968,9 @@
       "costume_lumei_bluedress_stay_02": "0b550004aa83d025-h240",
       "costume_lumei_bluedress_stay_03": "a31b32f6a69c75bb-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "thumb": 3,
+     "thumbCrop": [-10, -9, 250, 334]
     },
     "lion": {
      "label": "小狮子蝴蝶结",
@@ -4916,7 +5000,9 @@
       "costume_lumei_lion_fidget_02": "46846bef00c340c3-h240",
       "costume_lumei_lion_fidget_03": "ab3d9b728d961191-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "thumb": 4,
+     "thumbCrop": [-20, -10, 284, 378]
     },
     "bonnet": {
      "label": "蓝色花边帽",
@@ -4946,7 +5032,9 @@
       "costume_lumei_bonnet_fidget_02": "e8bc445f510feebd-h240",
       "costume_lumei_bonnet_fidget_03": "da78c63b183dd921-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "thumb": 5,
+     "thumbCrop": [-32, -9, 260, 346]
     },
     "angel": {
      "label": "小天使",
@@ -4971,7 +5059,9 @@
       "costume_lumei_angel_fidget_01": "38fb80967aa803e5-h240",
       "costume_lumei_angel_idle_01": "528bde08d6c5abc3-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "thumb": 6,
+     "thumbCrop": [-9, -81, 306, 408]
     },
     "pinkbow": {
      "label": "粉蝴蝶结毛线帽",
@@ -4991,7 +5081,9 @@
      "named": {
       "costume_lumei_pinkbow_idle_01": "edc59e687f30b8a2-h240-fce5d8"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "thumb": 7,
+     "thumbCrop": [-27, -9, 250, 334]
     },
     "pinkhood": {
      "label": "粉兜帽",
@@ -5007,7 +5099,9 @@
      "stay": [],
      "extras": [],
      "named": {},
-     "clipSounds": {}
+     "clipSounds": {},
+     "thumb": 8,
+     "thumbCrop": [-13, -9, 264, 352]
     },
     "strawberry": {
      "label": "草莓蛋糕裙",
@@ -5036,7 +5130,10 @@
       "costume_lumei_strawberry_fidget_02": "b4b2f7c1b28ee760-h240",
       "costume_lumei_strawberry_idle_01": "b0695c800d4857b5-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "since": "0.28",
+     "thumb": 9,
+     "thumbCrop": [-12, 10, 248, 331]
     },
     "lilac": {
      "label": "香芋紫背带裙",
@@ -5065,7 +5162,10 @@
       "lumei_dance_02": "b2c30041f6aa05ae-h240",
       "lumei_clap_01": "0ddffe2b55f227b6-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "since": "0.28",
+     "thumb": 10,
+     "thumbCrop": [-10, -2, 250, 334]
     },
     "dotdress": {
      "label": "波点红蝴蝶结裙",
@@ -5090,7 +5190,10 @@
       "costume_lumei_dotdress_fidget_01": "9e9cc85ecdae1580-h240",
       "costume_lumei_dotdress_idle_01": "6eca94ed0792fed3-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "since": "0.28",
+     "thumb": 11,
+     "thumbCrop": [-34, -10, 258, 344]
     },
     "pinkbear": {
      "label": "粉熊连体衣",
@@ -5115,7 +5218,10 @@
       "lumei_dance_03": "f3a279863d48b1f6-h240",
       "costume_lumei_pinkbear_idle_01": "7f1e81b685ee0b8a-h240-06a653"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "since": "0.28",
+     "thumb": 12,
+     "thumbCrop": [-22, -8, 248, 331]
     },
     "knitset": {
      "label": "情侣毛线帽",
@@ -5135,7 +5241,10 @@
      "named": {
       "costume_lumei_knitset_idle_01": "43681e4d0d0fc8ad-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "since": "0.28",
+     "thumb": 13,
+     "thumbCrop": [-20, -10, 255, 340]
     },
     "tutu": {
      "label": "粉蝴蝶结纱裙",
@@ -5155,7 +5264,10 @@
      "named": {
       "costume_lumei_tutu_idle_01": "aa360afa447c5fbb-h240"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "since": "0.28",
+     "thumb": 14,
+     "thumbCrop": [-10, 27, 252, 336]
     },
     "sunhat": {
      "label": "遮阳帽白裙",
@@ -5175,7 +5287,10 @@
      "named": {
       "costume_lumei_sunhat_idle_01": "22075f35603aa79d-h240-06a653"
      },
-     "clipSounds": {}
+     "clipSounds": {},
+     "since": "0.28",
+     "thumb": 15,
+     "thumbCrop": [-37, -11, 248, 331]
     }
    },
    "weather": {
@@ -7387,6 +7502,22 @@
   "cols": 10,
   "count": 78
  },
+ "outfitThumbs": {
+  "lulu": {
+   "file": "outfits/lulu-thumbs.25cc3775b0.webp",
+   "w": 120,
+   "h": 160,
+   "cols": 8,
+   "count": 29
+  },
+  "lumei": {
+   "file": "outfits/lumei-thumbs.fba34898c3.webp",
+   "w": 120,
+   "h": 160,
+   "cols": 8,
+   "count": 16
+  }
+ },
  "defaultFavorites": [
   "missyou",
   "hug",
@@ -7414,6 +7545,33 @@
   "wink"
  ],
  "changelog": [
+  {
+   "version": "0.29.0",
+   "date": "2026-12-11",
+   "items": [
+    "Windows 可以一键更新了：托盘里点「更新到新版本」，自动下载、核对签名、装好后自动重新打开，配对和记录都保留（从这一版开始；还在用旧版的需要手动装一次 0.29）。Linux 的 AppImage 也能一键更新",
+    "新增安卓版（实验版）：噜噜可以浮在手机屏幕上，开机自动启动，会提示把它加进电池白名单；还没在大量真机上测过，国产手机可能会被清后台，欢迎反馈",
+    "新增「💬 意见反馈」：遇到问题、想要的功能、想夸夸，都可以直接在 App 里发给作者（Mac 在 🍊 菜单，其他平台在 设置 → 更多）",
+    "噜噜中转更省更稳；开始统计不认人的每日总数（多少台设备在用、用的哪个版本），用来决定先优化哪里，不记内容、不记 IP"
+   ]
+  },
+  {
+   "version": "0.28.1",
+   "date": "2026-12-11",
+   "items": [
+    "Mac 新增「自定义提醒」（感谢社区朋友的贡献）：设置 → 小工具 → ⏰ 自定义提醒，可以自己建提醒事项，按间隔或每天几个固定时间（比如 10:00、12:00、16:00）提醒；到点宠物冒气泡，点「完成了」或「等会儿」（10 分钟后再提醒）",
+    "Mac 睡着或没开时漏掉的提醒，回来后补一次；超过 2 小时的就不补了，免得早上弹出昨天的提醒"
+   ]
+  },
+  {
+   "version": "0.28.0",
+   "date": "2026-12-10",
+   "items": [
+    "新增 25 套造型：噜妹有草莓蛋糕裙、香芋紫背带裙、波点红蝴蝶结裙、粉熊连体衣等，噜噜有青蛙帽星星裤、小叶子连体衣、古装黑袍、小恐龙、夏威夷草裙、小龙虾、圣诞老人（12 月限定）等。现在噜噜 29 套、噜妹 16 套",
+    "新增 Linux 版：Ubuntu / Debian 等可以装 .deb，或者直接运行 AppImage；和 Mac、Windows、网页版互通",
+    "新造型和原来的一样会自动轮换，也可以在「选择造型」里直接挑；TA 还没更新时，看到的是默认造型"
+   ]
+  },
   {
    "version": "0.27.1",
    "date": "2026-12-10",
@@ -7884,5 +8042,5 @@
    ]
   }
  ],
- "totalBytes": 70507318
+ "totalBytes": 70729388
 }

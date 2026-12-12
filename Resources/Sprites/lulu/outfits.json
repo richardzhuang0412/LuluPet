@@ -35,58 +35,76 @@
   "label": "小黄帽"
  },
  "frogcap": {
-  "label": "青蛙帽星星裤"
+  "label": "青蛙帽星星裤",
+  "since": "0.28"
  },
  "leafhood": {
-  "label": "小叶子连体衣"
+  "label": "小叶子连体衣",
+  "since": "0.28"
  },
  "bearwings": {
-  "label": "小熊翅膀帽"
+  "label": "小熊翅膀帽",
+  "since": "0.28"
  },
  "robe": {
-  "label": "古装黑袍"
+  "label": "古装黑袍",
+  "since": "0.28"
  },
  "knitset": {
-  "label": "情侣毛线帽"
+  "label": "情侣毛线帽",
+  "since": "0.28"
  },
  "redcoat": {
-  "label": "红棉袄"
+  "label": "红棉袄",
+  "since": "0.28"
  },
  "nightcap": {
-  "label": "条纹睡帽"
+  "label": "条纹睡帽",
+  "since": "0.28"
  },
  "dino": {
-  "label": "小恐龙连体衣"
+  "label": "小恐龙连体衣",
+  "since": "0.28"
  },
  "hula": {
-  "label": "夏威夷草裙"
+  "label": "夏威夷草裙",
+  "since": "0.28"
  },
  "crayfish": {
-  "label": "小龙虾"
+  "label": "小龙虾",
+  "since": "0.28"
  },
  "fairy": {
-  "label": "魔法仙女"
+  "label": "魔法仙女",
+  "since": "0.28"
  },
  "ninja": {
-  "label": "小忍者"
+  "label": "小忍者",
+  "since": "0.28"
  },
  "bunnyhat": {
-  "label": "兔耳帽"
+  "label": "兔耳帽",
+  "since": "0.28"
  },
  "snowscarf": {
-  "label": "雪地条纹围巾"
+  "label": "雪地条纹围巾",
+  "since": "0.28"
  },
  "watermelon": {
-  "label": "西瓜头套"
+  "label": "西瓜头套",
+  "since": "0.28"
  },
  "crocbox": {
-  "label": "鳄鱼纸箱"
+  "label": "鳄鱼纸箱",
+  "since": "0.28"
  },
  "army": {
-  "label": "军装"
+  "label": "军装",
+  "since": "0.28"
  },
  "santa": {
   "season": "christmas",
-  "label": "圣诞老人"
+  "label": "圣诞老人",
+  "since": "0.28"
  }
 }

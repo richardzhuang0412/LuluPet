@@ -97,3 +97,15 @@ test("💬 意见反馈…: in the tray paired and solo; opens the panel at 设�
   assert.deepEqual(sent, [{ type: "openPanel", tab: "settings", sheet: "feedback" }]);
   assert.doesNotThrow(() => main.trayTemplate().find((i) => i.label === "💬 意见反馈…").click(), "no window yet: nothing to send to");
 });
+
+test("👗 造型衣橱… (v0.30): in the tray paired and solo; opens the panel at 设置 with the wardrobe sheet", () => {
+  const tray = ipcOn.get("desktop:updateTray");
+  for (const info of [{ partnerLine: "噜妹 · 🟢 在线", unread: 0 }, { partnerLine: "", unread: 0, solo: true }]) {
+    tray({}, info);
+    assert.ok(labels().includes("👗 造型衣橱…"), JSON.stringify(info));
+  }
+  const sent = [];
+  main.wardrobeMenuItem((type, extra) => sent.push({ type, ...extra })).click();
+  assert.deepEqual(sent, [{ type: "openPanel", tab: "settings", sheet: "wardrobe" }]);
+  assert.doesNotThrow(() => main.trayTemplate().find((i) => i.label === "👗 造型衣橱…").click(), "no window yet: nothing to send to");
+});

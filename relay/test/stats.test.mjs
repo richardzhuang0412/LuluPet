@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { RID } from "./helpers.mjs";
 import { sqliteAdapter, startRelay } from "../node/server.mjs";
 import {
-  clientOf, platformOf, kindOf, statusClass, dayHour, addDays, StatsCollector, StatsStore, sealBatch, prehash, tokenMatches,
+  clientOf, clientOfRequest, clientTag, CLIENT_HEADER, CLIENT_PARAM, platformOf, kindOf, statusClass, dayHour, addDays, StatsCollector, StatsStore, sealBatch, prehash, tokenMatches,
   bearer, tallyFrame, socketBatch, describeRequest, recordRequest, SALT_KEEP_DAYS, KEEP_DAYS, FLUSH_MS,
 } from "../core/stats.js";
 import { THROTTLE_HEADER } from "../core/relay.js";
@@ -45,13 +45,58 @@ test("clientOf: platform + version from the User-Agent", () => {
   assert.equal(clientOf(UA.chrome), "web");
   assert.equal(clientOf(UA.iphoneSafari), "web mobile");
   assert.equal(clientOf(UA.androidChrome), "web mobile");
-  assert.equal(clientOf("curl/8.7.1"), "other");
-  assert.equal(clientOf(null), "other");
+  assert.equal(clientOf(null), "unknown empty");
+  assert.equal(clientOf(""), "unknown empty");
+  assert.equal(clientOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) lulupet-windows/0.25.2-beta.1 Chrome/140.0.7339.133 Electron/38.2.0 Safari/537.36"), "windows 0.25.2", "a pre-release suffix");
+  assert.equal(clientOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) lulupet-windows/0.28.1 Chrome/140.0.7339.133 Electron/38.2.0 Safari/537.36"), "electron-mac 0.28.1");
+  assert.equal(clientOf("Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 LuluPet-Android/0.29.1"), "android app 0.29.1", "a LuluPet-<platform>/<version> token");
+  assert.equal(clientOf("LuluPet/411 CFNetwork/1568.100.1 Darwin/24.0.0"), "mac b411");
+  assert.equal(clientOf("SomeOtherApp/12 CFNetwork/1568.100.1 Darwin/24.0.0"), "unknown cfnetwork");
+  // not an app: explicit buckets (all of these were "other" before)
+  assert.equal(clientOf("curl/8.7.1"), "script curl");
+  assert.equal(clientOf("Wget/1.21.4"), "script wget");
+  assert.equal(clientOf("node"), "script node");
+  assert.equal(clientOf("undici"), "script node");
+  assert.equal(clientOf("python-requests/2.32.3"), "script python");
+  assert.equal(clientOf("Python-urllib/3.12"), "script python");
+  assert.equal(clientOf("Go-http-client/1.1"), "script go");
+  assert.equal(clientOf("okhttp/4.12.0"), "script java");
+  assert.equal(clientOf("Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP2A)"), "script java");
+  assert.equal(clientOf("PostmanRuntime/7.39.0"), "script postman");
+  assert.equal(clientOf("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"), "bot");
+  assert.equal(clientOf("Mozilla/5.0 (compatible; CensysInspect/1.1; +https://about.censys.io/)"), "bot");
+  assert.equal(clientOf("Mozilla/5.0 zgrab/0.x"), "bot");
+  assert.equal(clientOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36"), "bot");
+  assert.equal(clientOf("something"), "unknown");
   assert.equal(clientOf("Mozilla/5.0 (Windows NT 10.0) Electron/38.2.0"), "windows", "no version token");
   assert.equal(platformOf("mac b1234"), "mac");
   assert.equal(platformOf("web mobile"), "web");
   assert.equal(platformOf("ios app"), "ios");
   assert.equal(platformOf("electron"), "other");
+});
+
+test("clientTag / clientOfRequest: the client's own tag (header, else ?c=) wins over the User-Agent; a bad one is ignored", () => {
+  assert.equal(CLIENT_HEADER, "x-lulupet-client");
+  assert.equal(CLIENT_PARAM, "c");
+  assert.equal(clientTag("mac/0.29.1"), "mac 0.29.1");
+  assert.equal(clientTag("windows-0.29.1"), "windows 0.29.1");
+  assert.equal(clientTag("linux-0.29.1"), "linux 0.29.1");
+  assert.equal(clientTag("android-0.29.1"), "android app 0.29.1");
+  assert.equal(clientTag("ios-0.29.1"), "ios app 0.29.1");
+  assert.equal(clientTag("web-0.29.1", UA.chrome), "web 0.29.1");
+  assert.equal(clientTag("web-0.29.1", UA.iphoneSafari), "web mobile 0.29.1");
+  for (const bad of [null, "", "mac", "mac/0.29", "mac/0.29.1.2", "mac/0.29.1 extra", "pixoo/1.0.0", "web-0.29.1-dev", "mac/12345.1.1", "x".repeat(500)]) {
+    assert.equal(clientTag(bad), null, `bad tag ${bad}`);
+  }
+  const H = (o) => new Headers(o);
+  const U = (q = "") => new URL(`https://relay.test/pairs/${RID}/ws${q}`);
+  assert.equal(clientOfRequest(H({ "user-agent": UA.mac, [CLIENT_HEADER]: "mac/0.29.1" }), U()), "mac 0.29.1");
+  assert.equal(clientOfRequest(H({ "user-agent": UA.win }), U("?c=windows-0.29.1")), "windows 0.29.1");
+  assert.equal(clientOfRequest(H({ "user-agent": UA.chrome, [CLIENT_HEADER]: "mac/0.29.1" }), U("?c=web-0.29.1")), "mac 0.29.1", "header first");
+  assert.equal(clientOfRequest(H({ "user-agent": UA.win }), U("?c=nonsense")), "windows 0.28.1", "bad tag → User-Agent");
+  assert.equal(clientOfRequest(H({ "user-agent": UA.mac, [CLIENT_HEADER]: "garbage" }), null), "mac b1234");
+  assert.equal(clientOfRequest(H({}), null), "unknown empty");
+  assert.equal(clientOfRequest(null, null), "unknown empty");
 });
 
 test("kindOf / statusClass: what a request does and how it ended", () => {
@@ -236,6 +281,11 @@ test("socket counters live in the socket's state and are sent on close or after 
   assert.deepEqual(state.st, { c: "web", cc: "CN", h: {}, d: [] }, "starts over");
   assert.equal(socketBatch(state), null);
   assert.ok(JSON.stringify(state).length < 200);
+
+  // a socket opened before the statistics were on has no label: its frames are "unknown socket" (not lumped into other)
+  const old = { root: "pairs", id: RID };
+  tallyFrame(old, { kind: "ws.w.presence", status: "2xx", device: "d-1" }, NOON);
+  assert.equal(old.st.c, "unknown socket");
 });
 
 // ---- the Node server, end to end ----
@@ -319,6 +369,39 @@ test("Node server: REST, SSE and WebSocket frames are counted by client, kind an
     });
     const text = dump(srv.relay.store.db);
     for (const id of [RID, "mac-A", "win-B", "and-C"]) assert.ok(!text.includes(id), `${id} not stored`);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("Node server: a client's own tag — the Mac's X-LuluPet-Client header, a page's ?c= on its socket — names the client", async () => {
+  const srv = await startRelay({ port: 0, log: () => {}, statsToken: TOKEN, statsFlushMs: 3_600_000 });
+  try {
+    const P = (path, q = "") => `${srv.url}/pairs/${RID}/${path}.json${q}`;
+    const headers = { "user-agent": UA.mac, "x-lulupet-client": "mac/0.29.1" };
+    assert.equal((await fetch(P("presence/lulu"), { method: "PUT", body: JSON.stringify({ lastSeen: Date.now(), device: "mac-A", ...ENV }), headers })).status, 200);
+    assert.equal((await fetch(P("presence", "?c=windows-0.29.1"), { headers: { "user-agent": UA.winOld } })).status, 200, "a REST query parameter is fine too (ignored by the rules)");
+    const ws = new WebSocket(srv.url.replace("http", "ws") + `/pairs/${RID}/ws?c=web-0.29.1`, { headers: { "user-agent": UA.iphoneSafari } });
+    const got = [];
+    ws.onmessage = (e) => got.push(JSON.parse(e.data));
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    ws.send(JSON.stringify({ op: "put", id: 1, path: "presence/lumei", body: { lastSeen: Date.now(), device: "web-B", ...ENV } }));
+    for (let i = 0; i < 100 && got.length < 1; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(got[0]?.status, 200);
+    const closed = new Promise((r) => { ws.onclose = r; });
+    ws.close();
+    await closed;
+    for (let i = 0; i < 50 && srv.relay.socketCount(RID); i++) await new Promise((r) => setTimeout(r, 10));
+    const r = await (await fetch(`${srv.url}/_relay/stats?day=${dayHour(Date.now()).day}`, { headers: auth })).json();
+    const x = {};
+    for (const h of Object.values(r.hours)) for (const [k, n] of Object.entries(h.x)) x[k] = (x[k] ?? 0) + n;
+    assert.deepEqual(x, {
+      "pairs|mac 0.29.1|rest.w.presence|2xx": 1,
+      "pairs|windows 0.29.1|rest.r.presence|2xx": 1,
+      "pairs|web mobile 0.29.1|ws.open|2xx": 1,
+      "pairs|web mobile 0.29.1|ws.w.presence|2xx": 1,
+    });
+    assert.deepEqual(r.distinct.devicesByClient, { "mac 0.29.1": 1, "web mobile 0.29.1": 1 });
   } finally {
     await srv.close();
   }

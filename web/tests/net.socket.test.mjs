@@ -14,7 +14,7 @@ import { createFirebase, FirebaseError } from "../js/net/firebase.js";
 import { createGroupDb } from "../js/net/group-db.js";
 import { GroupChannel, joinGroup } from "../js/net/group-channel.js";
 import {
-  routeOf, clientFrame, parseServerFrame, refusalOf, socketURL, isFallback, resetSockets, socketTransport,
+  routeOf, clientFrame, parseServerFrame, refusalOf, socketURL, isFallback, resetSockets, socketTransport, clientTag, withClientTag, setClientVersion,
 } from "../js/net/relay-socket.js";
 import { startRelay as startInProcess } from "../../relay/node/server.mjs";
 import { makeEventSource, faultyFetch, waitFor, sleep, record, FAST } from "./net.helpers.mjs";
@@ -286,4 +286,36 @@ test("reconnect: a group member heartbeats at once when its room's socket comes 
   await sleep(800);
   assert.equal(beats(), before + 1, "exactly one");
   assert.equal(g.reconnectBeats, 1);
+});
+
+test("§38 client tag: a page names platform + version on its socket (?c=), never on REST; the relay counts it", async () => {
+  assert.equal(clientTag({}), null, "a web page before version.json: no tag");
+  assert.equal(clientTag({ luluDesktop: { isDesktop: true, platform: "windows", version: "0.29.1" } }), "windows-0.29.1");
+  assert.equal(clientTag({ luluDesktop: { isDesktop: true, platform: "linux", version: "0.29.1" } }), "linux-0.29.1");
+  assert.equal(clientTag({ luluDesktop: { isDesktop: true, platform: "android", version: "v0.29.1" } }), "android-0.29.1");
+  assert.equal(clientTag({ luluDesktop: { isDesktop: true, platform: "something", version: "0.29.1" } }), "windows-0.29.1", "the Windows bridge predates `platform`");
+  assert.equal(clientTag({ luluDesktop: { isDesktop: true, version: "junk" } }), null);
+  setClientVersion("0.29.1");
+  try {
+    assert.equal(clientTag({}), "web-0.29.1");
+    assert.equal(clientTag({ luluDesktop: { isDesktop: false } }), "web-0.29.1");
+    assert.equal(withClientTag("wss://relay.example/pairs/abc/ws"), "wss://relay.example/pairs/abc/ws?c=web-0.29.1");
+    assert.equal(withClientTag("wss://relay.example/pairs/abc/ws", null), "wss://relay.example/pairs/abc/ws");
+
+    const token = "t-" + Math.random().toString(36).slice(2);
+    const r = await relay({ statsToken: token });
+    const code = generateHostedCode();
+    const a = seat(r.url, code, "lulu");
+    await a.ch.start();
+    await connected(a.log);
+    assert.equal(r.counters.upgrades, 1);
+    for (const c of a.fetch.calls) assert.ok(!JSON.stringify(c).includes("c=web-"), "REST URLs carry nothing extra");
+    await r.stats.flush();
+    const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    const s = await (await fetch(`${r.url}/_relay/stats?day=${day}`, { headers: { authorization: `Bearer ${token}` } })).json();
+    const keys = Object.values(s.hours).flatMap((h) => Object.keys(h.x));
+    assert.ok(keys.some((k) => k.startsWith("pairs|web 0.29.1|ws.open|")), keys.join(", "));
+  } finally {
+    setClientVersion(null);
+  }
 });

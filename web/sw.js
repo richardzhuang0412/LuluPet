@@ -174,7 +174,107 @@ function pushNotification(p) {
 self.addEventListener("push", (event) => {
   let p = null;
   try { p = event.data ? event.data.json() : null; } catch { p = null; }
-  const { title, options } = pushNotification(p);
-  event.waitUntil(self.registration.showNotification(title, options)
-    .catch(() => self.registration.showNotification(title, { body: options.body, icon: options.icon, tag: options.tag, data: options.data })));
+  event.waitUntil((async () => {
+    if (p?.kind === "sealed") p = await openSealedPush(p);
+    const { title, options } = pushNotification(p);
+    await self.registration.showNotification(title, options)
+      .catch(() => self.registration.showNotification(title, { body: options.body, icon: options.icon, tag: options.tag, data: options.data }));
+  })());
 });
+
+// ---- 噜噜中转 pushes (v0.30, docs/upgrade-compat.md §40; relay/core/push.js): the relay cannot read messages, so it
+// sends {v, kind: "sealed", key, tag, p, title, body, sealed?, silent?}: `sealed` is the message's end-to-end envelope
+// as stored, `title` / `body` a content-free line for when it cannot be opened here. The pair key is the page's
+// non-extractable CryptoKey, kept in IndexedDB "lulupet-push" (js/net/push-keys.js) while push is on. The copy below
+// is functions/src/rules.js messagePush (web/tests/push.test.mjs checks they agree).
+const PUSH_DB = "lulupet-push";
+const NAMES = { lulu: "噜噜", lumei: "噜妹" };
+
+function pushKeyRecord() {
+  return new Promise((resolve) => {
+    try {
+      const req = self.indexedDB.open(PUSH_DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("keys");
+      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        try {
+          const get = db.transaction("keys", "readonly").objectStore("keys").get("pair");
+          get.onsuccess = () => { db.close(); resolve(get.result ?? null); };
+          get.onerror = () => { db.close(); resolve(null); };
+        } catch { db.close(); resolve(null); }
+      };
+    } catch { resolve(null); }
+  });
+}
+
+/** js/core/e2e.js canonical(): sorted keys, no whitespace. */
+function canonicalOuter(outer) {
+  return "{" + Object.keys(outer).sort().map((k) => `${JSON.stringify(k)}:${JSON.stringify(outer[k])}`).join(",") + "}";
+}
+function unb64url(s) {
+  return Uint8Array.from(atob(String(s).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+}
+
+/** The relay's payload → the payload pushNotification shows: the real message when it opens, else its fallback. */
+async function openSealedPush(p) {
+  const fallback = { v: 1, kind: "message", key: p.key, tag: p.tag, title: p.title, body: p.body, silent: p.silent === true };
+  try {
+    const env = p.sealed;
+    const rec = env && typeof p.key === "string" ? await pushKeyRecord() : null;
+    if (!rec?.key || typeof rec.routingId !== "string") return fallback;
+    const { n, c, ...outer } = env;
+    const aad = new TextEncoder().encode(`lulupet/e2e/v1\n${rec.routingId}\nmessages/${p.key}\n${canonicalOuter(outer)}`);
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64url(n), additionalData: aad, tagLength: 128 }, rec.key, unb64url(c));
+    const msg = JSON.parse(new TextDecoder().decode(pt));
+    if (msg?.from !== outer.from || msg?.ts !== outer.ts) return fallback;
+    const copy = sealedCopy(msg);
+    return copy ? { ...copy, v: 1, key: p.key, tag: p.tag, silent: p.silent === true } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Body text: ≤ 80 UTF-16 units (79 + 「…」), never inside a character. */
+function clipPushBody(s) {
+  const t = String(s ?? "").replace(/\s+/g, " ").trim();
+  if (t.length <= 80) return t;
+  let out = "";
+  const parts = typeof Intl !== "undefined" && Intl.Segmenter
+    ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t), (x) => x.segment) : Array.from(t);
+  for (const ch of parts) { if (out.length + ch.length > 79) break; out += ch; }
+  return out + "…";
+}
+
+/** An opened message → {kind, title, body, remind?} like functions messagePush, or null (nothing to show). */
+function sealedCopy(msg) {
+  const name = NAMES[msg?.character] ?? NAMES[msg?.from];
+  if (!name) return null;
+  const said = `${name}说：`;
+  const kinds = ["water", "stand"];
+  switch (msg.kind) {
+    case "text":
+      return typeof msg.text === "string" && msg.text ? { kind: "message", title: said, body: clipPushBody(msg.text) } : null;
+    case "sticker": {
+      const t = typeof msg.text === "string" && msg.text.startsWith("[表情] ") ? msg.text.slice(5).trim() : "";
+      return { kind: "message", title: said, body: clipPushBody(`［表情］${t}`) };
+    }
+    case "poke": return { kind: "message", title: name, body: `${name}给你发了一颗爱心 ❤️` };
+    case "visit": return { kind: "message", title: name, body: `${name}跑来找你玩啦` };
+    case "remind": {
+      if (msg.ackOf == null && kinds.includes(msg.remind)) {
+        return { kind: "partner-remind", title: said, body: msg.remind === "water" ? `${name}叫你喝水啦 💧` : `${name}叫你起来动动 🧍`, remind: msg.remind };
+      }
+      if (msg.ackOf == null || typeof msg.remind !== "string") return null;
+      let kind = msg.remind, answer = "now", late = msg.late === true;
+      if (kind.endsWith(".later")) { kind = kind.slice(0, -6); answer = "later"; late = false; }
+      if (!kinds.includes(kind)) return null;
+      const w = kind === "water";
+      const body = late ? (w ? "TA 终于喝啦 💧" : "TA 终于起来动啦")
+        : answer === "now" ? (w ? "TA 说马上喝 💧" : "TA 说马上起来动动") : (w ? "TA 说等会儿再喝 ⏰" : "TA 说等会儿再动");
+      return { kind: "message", title: name, body };
+    }
+    default:
+      return null;
+  }
+}

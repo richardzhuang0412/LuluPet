@@ -1,10 +1,11 @@
-// 小工具 tab (ToolsTabView): 🍅 番茄钟 · 💧 喝水提醒 · 🧍 站立提醒 · 👁️💧 眼药水. Each card = header (emoji + name, ⓘ, switch),
+// 小工具 tab (ToolsTabView): 🍅 番茄钟 · 👁️💧 眼药水 · ⏰ 自定义提醒 (custom-reminders-card.js) · 💧 喝水提醒 · 🧍 站立提醒. Each card = header (emoji + name, ⓘ, switch),
 // a stepper, a live line. Re-rendered every 30 s while the tab is on screen, and whenever a controller changes.
 // Pomodoro durations live here too (the web has no separate 小工具 settings page; spec §2.7).
 
 import { h, setChildren, toast } from "./dom.js";
 import { toolsCopy } from "./reminders.js";
 import { resizeTimes, commitTimes } from "./eyedrop-times.js";
+import { createCustomRemindersCard } from "./custom-reminders-card.js";
 
 const DOT = { done: "✓", showing: "⏰", upcoming: "○", missed: "–", unconfirmed: "–", past: "·" };
 const DOT_TITLE = { done: "滴了", showing: "正在提醒", upcoming: "还没到", missed: "错过了", unconfirmed: "没确认", past: "今天已过（设好之前就过了，今天不提醒）" };
@@ -36,8 +37,9 @@ export function info(text) {
 const card = (cls, ...children) => h("section.tool-card" + cls, children);
 const head = (title, ...right) => h("div.tool-head", h("span.tool-title", title), ...right);
 
-export function createToolsTab({ pomodoro, reminders, eyedrops, onSettingsChange }) {
+export function createToolsTab({ pomodoro, reminders, eyedrops, custom, onSettingsChange }) {
   const el = h("div.tools");
+  const customCard = custom ? createCustomRemindersCard(custom, { info, toggle, onChange: () => onSettingsChange?.() }) : null;
   let visible = false;
   let editingTimes = false;
   let draftTimes = null;     // 「改时间」 inputs, unsaved until the whole set is valid
@@ -168,11 +170,12 @@ export function createToolsTab({ pomodoro, reminders, eyedrops, onSettingsChange
   function save(next) { reminders.update(next); onSettingsChange?.(); render(); }
 
   function render() {
-    if (!visible) return;
+    if (!visible || customCard?.busy()) return;   // typing in the 自定义提醒 editor: no re-render under the caret
     const active = el.ownerDocument.activeElement;   // the panel may live in its own popup window
     const focusEl = active && el.contains(active) ? active.getAttribute("aria-label") : null;
     const openDetails = el.querySelector("details.tool-more")?.open;
-    setChildren(el, pomodoroCard(), eyedropsCard(), reminderCard("water"), reminderCard("stand"));
+    customCard?.render();
+    setChildren(el, pomodoroCard(), eyedropsCard(), customCard?.el, reminderCard("water"), reminderCard("stand"));
     if (openDetails) el.querySelector("details.tool-more").open = true;
     if (focusEl) el.querySelector(`[aria-label="${CSS.escape(focusEl)}"]`)?.focus();
   }
@@ -181,7 +184,7 @@ export function createToolsTab({ pomodoro, reminders, eyedrops, onSettingsChange
 
   return {
     el,
-    show() { visible = true; eyedrops.refresh(); render(); },
+    show() { visible = true; eyedrops.refresh(); custom?.refresh(); render(); },
     hide() { visible = false; },
     render,
   };

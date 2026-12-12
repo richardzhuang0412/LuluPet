@@ -123,6 +123,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var demoWhatsNew: WhatsNewModel.Page?   // --demo-whatsnew [updates|todos]: open the 更新日志 window at 0.5 s
         var demoFeedback: String?          // --demo-feedback [TEXT]: open the 意见反馈 window at 0.5 s (TEXT typed in; "-" = none)
         var demoFeedbackSend: TimeInterval?   // --demo-feedback-send S: press 发送 S seconds after it opened
+        var demoWardrobe: String?          // --demo-wardrobe [light|dark|system]: open the 造型衣橱 at 0.5 s (snapshots)
+        var demoWardrobeHover: String?     // --demo-wardrobe-hover NAME: …with NAME's card hovered (its idle clip playing)
+        var demoWardrobeFocus: String?     // --demo-wardrobe-focus NAME: …with the keyboard focus on NAME's card
+        var demoWardrobeSteps: [(String, TimeInterval)] = []   // --demo-wardrobe-steps wear:bear@2,pin:frog@3,unpin@4,auto:off@5,exclude:army@6,include:army@7,random@8
         var demoWhatsNewSeen: String?      // --demo-whatsnew-seen X: set whatsNewSeen to X before the launch check (temp profiles)
         var demoWhatsNewHelp = false       // --demo-whatsnew-help: 待设置 page, partner pretended older, its explanation unfolded
         // v0.14 one-click updater (all hidden, for tests)
@@ -178,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "--autovisit": autovisit = Self.seconds(it.next())
                 case "--snapshot-at": snapshotAt = Self.seconds(it.next())
                 case "--presence-fast": presenceFast = true
-                case "--fake-app-version": fakeAppVersion = it.next(); AppVersionSource.override = fakeAppVersion
+                case "--fake-app-version": fakeAppVersion = it.next(); AppVersionSource.override = fakeAppVersion; RelayClientTag.version = fakeAppVersion
                 case "--seat-check-interval": seatCheckInterval = it.next().flatMap(TimeInterval.init)
                 case "--demo-settings-character":
                     if let spec = it.next() {
@@ -256,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "--demo-menu-tools": demoMenuTools = it.next()
                 case "--demo-snooze-delay": demoSnoozeDelay = it.next().flatMap(TimeInterval.init)
                 case "--demo-settings-tools": SettingsWindow.demoToolsPage = true
+                case "--demo-settings-custom-reminders": SettingsWindow.demoToolsPage = true; SettingsWindow.demoCustomReminders = true
                 case "--demo-settings-storage": SettingsWindow.demoStoragePage = true
                 case "--demo-settings-stickers": SettingsWindow.demoStickersPage = true
                 case "--demo-solo-compose": demoSoloCompose = true
@@ -287,6 +292,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "--demo-whatsnew-seen": demoWhatsNewSeen = it.next()
                 case "--demo-feedback": demoFeedback = it.next() ?? "-"
                 case "--demo-feedback-send": demoFeedbackSend = it.next().flatMap(TimeInterval.init) ?? 1
+                case "--demo-wardrobe": demoWardrobe = it.next() ?? "system"
+                case "--demo-wardrobe-hover": demoWardrobeHover = it.next()
+                case "--demo-wardrobe-focus": demoWardrobeFocus = it.next()
+                case "--demo-wardrobe-steps":
+                    demoWardrobeSteps = (it.next() ?? "").split(separator: ",").compactMap { part in
+                        let p = part.split(separator: "@")
+                        guard p.count == 2, let t = TimeInterval(p[1]) else { return nil }
+                        return (String(p[0]), t)
+                    }
                 case "--update-feed":   // https, or http to this Mac only; anything else is ignored (the real GitHub feed is used)
                     let raw = it.next()
                     update.feed = UpdateFeed.sanitizedOverride(raw)?.absoluteString
@@ -520,6 +534,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusMenu.onPingUpgrade = { [weak self] in self?.pingPartnerToUpgrade() }   // v0.15.5
         statusMenu.onCheckUpdate = { [weak self] in self?.updater.check(manual: true) }   // v0.14
         statusMenu.onFeedback = { [weak self] in self?.openFeedback() }   // v0.29
+        statusMenu.onWardrobe = { [weak self] in self?.openWardrobe() }   // v0.30 造型衣橱
         statusMenu.onUpdateTapped = { [weak self] in self?.updater.updateTapped() }
         statusMenu.onOpen = { [weak self] in
             self?.syncSetupTodoMenu()   // v0.13: recomputed each time the menu opens
@@ -624,8 +639,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         tools.onOpenPanel = { [weak self] in self?.openCompose(tab: .tools) }
         tools.testSnoozeDelay = options.demoSnoozeDelay
+        customReminders.testSnoozeDelay = options.demoSnoozeDelay
+        customReminders.onChange = { [weak self] in self?.tools.panel.objectWillChange.send() }
+        tools.custom = customReminders   // v0.30 自定义提醒 (synced between my devices)
         tools.start(menu: statusMenu)   // v0.10: 🍅 / 提醒 menus, restore the pomodoro, arm the reminders
         eyedrops.start()   // v0.18 (after tools: it chains the menu's onToolsOpen)
+        customReminders.start()
         // v0.14.4: 「喝了」 on the re-reminder a partner-remind 等会儿 caused → tell TA 「终于做到了」.
         NotificationCenter.default.addObserver(forName: PersonalToolsNotification.didCompleteLate, object: nil, queue: .main) { [weak self] n in
             guard let kind = (n.userInfo?["kind"] as? String).flatMap(ReminderKind.init(rawValue:)), let ackOf = n.userInfo?["ackOf"] as? String else { return }
@@ -696,6 +715,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let t = self.options.demoFeedbackSend {
                     DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.feedbackWindow?.model.send() }
                 }
+            }
+        }
+        if let look = options.demoWardrobe {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                self.openWardrobe()
+                guard let w = self.wardrobeWindow else { return }
+                if look == "dark" { w.appearance = NSAppearance(named: .darkAqua) } else if look == "light" { w.appearance = NSAppearance(named: .aqua) }
+                if let h = self.options.demoWardrobeHover { w.model.hover(h, true) }
+                if let f = self.options.demoWardrobeFocus { w.model.focusRequest = f }
+            }
+        }
+        for (step, t) in options.demoWardrobeSteps {   // the window's actions, as its buttons call them (tests)
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                guard let self else { return }
+                let arg = step.split(separator: ":").dropFirst().first.map(String.init) ?? ""
+                switch step.split(separator: ":").first.map(String.init) ?? "" {
+                case "wear": self.performWardrobe(.wear(arg))
+                case "pin": self.performWardrobe(.pin(arg))
+                case "unpin": self.performWardrobe(.unpin)
+                case "auto": self.performWardrobe(.setAutoRotate(arg == "on"))
+                case "exclude": self.performWardrobe(.setExcluded(arg, true))
+                case "include": self.performWardrobe(.setExcluded(arg, false))
+                case "random": self.changeOutfit()
+                default: break
+                }
+                NSLog("[lulu] demo: wardrobe %@ → %@; %@", step, self.wardrobeWindow?.model.logLine ?? "(no window)", self.statusMenu.pinItemDescription)
             }
         }
         if let page = options.demoWhatsNew {
@@ -1291,6 +1337,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSLog("[lulu] feedback: window opened")
     }
 
+    // MARK: v0.30 👗 造型衣橱 (rules in LuluCore Wardrobe; window in WardrobeWindow)
+
+    private var wardrobeWindow: WardrobeWindow?
+
+    /// 🍊 → 选择造型 → 「打开造型衣橱…」 / 设置 → 通用 「👗 打开造型衣橱…」.
+    func openWardrobe() {
+        if let w = wardrobeWindow, w.isVisible { w.model.reload(); w.show(); return }
+        let model = WardrobeModel(sprites: sprites, state: { [weak self] in self?.wardrobeState() },
+                                  perform: { [weak self] intent in self?.performWardrobe(intent) },
+                                  randomize: { [weak self] in self?.changeOutfit() })
+        let w = WardrobeWindow(model: model)
+        wardrobeWindow = w
+        w.show()
+        NSLog("[lulu] wardrobe: window opened (%@)", model.logLine)
+    }
+
+    /// The wardrobe's view of my character (nil before a pet is set up).
+    private func wardrobeState() -> (character: Role, input: WardrobeInput, today: Date)? {
+        guard let character = petCharacter else { return nil }
+        return (character, WardrobeInput(outfits: sprites.outfits(for: character), labels: sprites.labels(for: character),
+                                         seasons: sprites.seasons(for: character), trials: sprites.trials(for: character),
+                                         since: sprites.since(for: character), current: outfit, pinned: pinnedOutfit(for: character),
+                                         excluded: store.outfitRotationExcluded(for: character)), today)
+    }
+
+    /// A card click / 固定这套 / 自动换装 / 不想自动换到它: wears through the same path as 选择造型 (the partner sees the new
+    /// outfit via presence + the next message), then moves the pin and restarts the rotation.
+    private func performWardrobe(_ intent: WardrobeIntent) {
+        guard let (character, input, _) = wardrobeState() else { return }
+        let e = Wardrobe.effect(of: intent, input, on: today)
+        NSLog("[lulu] wardrobe: %@ → wear %@, pin %@, excluded %@", String(describing: intent), e.wear ?? "-",
+              e.pin.map { $0 ?? "off" } ?? "-", e.excluded.map { $0.sorted().joined(separator: ",") } ?? "-")
+        if let ex = e.excluded { store.setOutfitRotationExcluded(ex, for: character) }
+        if let o = e.wear { wearOutfit(o, reason: "wardrobe", remember: true) }
+        if let pin = e.pin {
+            setPinnedOutfit(pin, for: character)
+            scheduleOutfitRotation()   // pinned: stops; unpinned: resumes a full interval from now
+        }
+        refreshOutfitMenu()   // also reloads the wardrobe
+    }
+
     private func openWhatsNew(page: WhatsNewModel.Page) {
         if let w = whatsNewWindow, w.isVisible { w.show(page: page); return }
         let current = AppVersionSource.current
@@ -1691,7 +1778,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 setPinnedOutfit(pinned, for: character)
             }
             let forced = options.outfit.flatMap { all.contains($0) ? $0 : nil }
-            guard let o = forced ?? pinned ?? OutfitRules.launchOutfit(sprites.regularOutfits(for: character), seasons: seasons, on: today) else {
+            guard let o = forced ?? pinned ?? OutfitRules.launchOutfit(rotationPool(for: character), seasons: seasons, on: today) else {
                 NSLog("LuluPet: no sprites for %@ under %@", character.rawValue, sprites.root.path)
                 return
             }
@@ -1754,6 +1841,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                        for b in [self.bubble, self.personalBubble] where b.currentItem?.header == header { b.dismissCurrent(viaButton: true) }
                    }),
         store: toolsStore)
+    /// v0.30 自定义提醒 (`CustomRemindersController`; `.customReminders` housekeeping deadline, through `tools`).
+    private lazy var customReminders = CustomRemindersController(
+        store: toolsStore,
+        env: .init(pet: { [weak self] in self?.pet },
+                   blocked: { [weak self] in self?.windowsHidden ?? true },
+                   showBubble: { [weak self] in self?.showPersonalBubble($0) },
+                   closeBubble: { [weak self] title in
+                       guard let self else { return }
+                       for b in [self.bubble, self.personalBubble] {
+                           guard let c = b.currentItem, c.header == CustomRemindersController.header, case .text(let t) = c.content, t == title else { continue }
+                           b.dismissCurrent(viaButton: true)
+                       }
+                   },
+                   config: { [weak self] in self.flatMap { $0.usingDummyConfig ? nil : $0.config } },
+                   deviceId: store.deviceId,
+                   needsArm: { [weak self] in self?.housekeeping.setNeedsArm() }))
     /// 勿扰 suspends the shared bubble (TA's messages wait); my own reminders (eye drops, water / stand, pomodoro) are
     /// never held (user decision 2026-10-12), so while it is suspended they use this second bubble at the home pet.
     private lazy var personalBubble: BubbleWindow = {
@@ -2362,6 +2465,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       current: outfit, pinned: pinnedOutfit(for: character), on: today,
                                                       trials: sprites.trials(for: character)),
                                     canGoBack: store.outfitHistory(for: character).canGoBack(valid: all, current: outfit))
+        wardrobeWindow?.model.reload()   // v0.30: the 造型衣橱 follows every change (rotation, menu, partner-independent)
+    }
+
+    /// v0.30: what the rotation, 换个造型 / 随机换一套 and the launch choice pick from (no trial outfits, none the user
+    /// marked 「不想自动换到它」 in the 造型衣橱).
+    private func rotationPool(for character: Role) -> [String] {
+        OutfitRules.rotationPool(sprites.regularOutfits(for: character), excluding: store.outfitRotationExcluded(for: character))
     }
 
     /// v0.8 "换回上一个": back to the previous outfit (the pin moves along, like 换个造型).
@@ -2436,8 +2546,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     private func switchToOtherOutfit(reason: String) -> String? {
         guard let pet, let character = petCharacter else { return nil }
-        // v0.28: the rotation and 换个造型 never pick a trial outfit (those are only in 选择造型 → 试玩造型).
-        guard let o = OutfitRules.next(after: outfit, outfits: sprites.regularOutfits(for: character),
+        // v0.28: the rotation and 换个造型 never pick a trial outfit (those are only in 选择造型 → 试玩造型);
+        // v0.30: nor one marked 「不想自动换到它」 in the 造型衣橱.
+        guard let o = OutfitRules.next(after: outfit, outfits: rotationPool(for: character),
                                        seasons: sprites.seasons(for: character), on: today, using: &outfitRNG) else { return nil }
         if let old = outfit { rememberOutfit(old, for: character) }   // v0.8 换回上一个
         outfit = o
@@ -3002,6 +3113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             storage: makeStorageAccess(),
             group: groups.settings,
             openFeedback: { [weak self] in self?.openFeedback() },   // v0.29
+            openWardrobe: { [weak self] in self?.openWardrobe() },   // v0.30 造型衣橱
             deleteHostedData: (config ?? store.load())?.isHosted == true && config?.effectiveMode != .solo
                 ? { [weak self] in self?.deleteHostedData() } : nil)
         let w = SettingsWindow(initial: config ?? store.load(), defaultRole: options.role ?? .lulu, warning: warning, prefs: prefs)

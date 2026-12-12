@@ -62,7 +62,7 @@ export function socketRoute(pathname) {
 
 /**
  * The state of a new socket (also what the Durable Object stores as the attachment). §38: `client` (core/stats.js
- * clientOf of the upgrade's User-Agent) and `country` are only kept when the relay counts statistics (`st`).
+ * clientOfRequest of the upgrade: its `?c=` tag or User-Agent) and `country` are only kept when the relay counts statistics (`st`).
  */
 export function newSocketState({ root, id, ip = "?", now, client = null, country = null }) {
   const s = { ws: 1, root, id, ip, subs: [], tok: null, at: now, strikes: 0, vol: {} };

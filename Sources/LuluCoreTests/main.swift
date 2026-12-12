@@ -2180,108 +2180,101 @@ do {
 }
 
 // MARK: Custom reminders
+// v0.30: synced between my own devices, so the schedule is a fixed grid from the anchor (the moment it was switched on
+// or its schedule changed): interval = anchor + k·N, daily = the times after the anchor. v0.29 restarted an interval
+// from the moment its bubble showed; with several devices that moment differs per device, and every device must
+// compute the same instants to agree on "this occurrence" (its record `occ/{id}`). The rules themselves are checked
+// against the shared vectors (CustomReminderVectors.swift); these are hand-checked cases + the Mac's local keys.
 do {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-    func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
-        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
-    }
+    typealias R = CustomReminderRules
+    let sh = TimeZone(identifier: "Asia/Shanghai")!
+    func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Int64 { LocalClock.localToMs(year: 2026, month: 12, day: day, hour: h, minute: m, tz: sh) }
 
     let times = CustomReminder.Schedule.parseDailyTimes("16:00，10:00, 12:00, 10:00")
     check(times == [600, 720, 960] && CustomReminder.Schedule.parseDailyTimes("10:00, 24:00") == nil,
           "custom reminder: validates, sorts and deduplicates fixed times")
-    var daily = CustomReminder(title: "休息", schedule: .daily(minutes: times ?? []), anchor: date(11, 9))
-    for (hour, next) in [(10, date(11, 12)), (12, date(11, 16)), (16, date(12, 10))] {
-        check(daily.advanceIfDue(at: date(11, hour), calendar: calendar), "custom reminder: daily \(hour):00 fires")
-        check(daily.deadline(calendar: calendar) == next, "custom reminder: advances to the next fixed time")
-    }
-    check(!daily.advanceIfDue(at: date(11, 16), calendar: calendar), "custom reminder: no duplicate at the same time")
+    check(CustomReminder.Schedule.parseDailyTimes("9:30、12：00；16:00, ") == [570, 720, 960]
+          && CustomReminder.Schedule.parseDailyTimes("１０:００") == nil, "custom reminder: lenient separators, ASCII digits only")
+    check(CustomReminder.titleLimit == 40 && CustomReminder.maxCount == 20 && CustomReminder.catchUp == 7_200,
+          "custom reminder: limits")
 
-    var interval = CustomReminder(title: "走一走", schedule: .interval(minutes: 45), anchor: date(11, 9))
-    check(!interval.advanceIfDue(at: date(11, 9, 44)), "custom reminder: interval doesn't fire early")
-    check(interval.advanceIfDue(at: date(11, 10, 30)) && interval.deadline() == date(11, 11, 15),
-          "custom reminder: missed intervals coalesce into one and restart the interval")
+    let id = "0b0e6c4e-8f37-4d0a-9a7b-1f2e3d4c5b6a"
+    let daily = R.Reminder(id: id, title: "休息", schedule: .daily(minutes: [600, 960]), enabled: true, anchor: at(11, 9), updatedAt: at(11, 9), device: "mac")
+    check(R.due(daily, run: nil, now: at(11, 10), tz: sh) == .show(occ: at(11, 10), snoozed: false), "custom reminder: daily 10:00 fires")
+    check(R.due(daily, run: .init(handled: at(11, 10)), now: at(11, 10, 1), tz: sh) == .wait(wake: at(11, 16)),
+          "custom reminder: handled → waits for 16:00")
+    check(R.due(daily, run: .init(handled: at(11, 10)), now: at(12, 9), tz: sh) == .skip(occ: at(11, 16)),
+          "custom reminder: yesterday's 16:00 is skipped at 09:00")
+    check(R.due(daily, run: .init(handled: at(11, 10), snooze: .init(occ: at(11, 10), until: at(11, 10, 10))), now: at(11, 10, 10), tz: sh)
+          == .show(occ: at(11, 10), snoozed: true), "custom reminder: 等会儿 asks again after 10 minutes")
+    let interval = R.Reminder(id: id, title: "走一走", schedule: .interval(minutes: 45), enabled: true, anchor: at(11, 9), updatedAt: 0, device: "")
+    check(R.due(interval, run: nil, now: at(11, 10, 30), tz: sh) == .show(occ: at(11, 10, 30), snoozed: false)
+          && R.nextOccurrence(interval, after: at(11, 10, 40), tz: sh) == at(11, 11, 15),
+          "custom reminder: interval on a fixed grid (a late show does not move the next one)")
 
-    var shortInterval = CustomReminder(title: "起来活动", schedule: .interval(minutes: 1), anchor: date(11, 9))
-    check(shortInterval.advanceIfDue(at: date(11, 9, 1)), "custom reminder: short interval fires")
-    shortInterval.snooze(at: date(11, 9, 1))
-    check(shortInterval.deadline() == date(11, 9, 11) && !shortInterval.advanceIfDue(at: date(11, 9, 2)),
-          "custom reminder: snooze holds a due interval for ten minutes")
-    check(shortInterval.advanceIfDue(at: date(11, 9, 11)) && shortInterval.deadline() == date(11, 9, 12),
-          "custom reminder: a snoozed interval fires once and resumes its schedule")
+    // edited(): keeps the anchor only when it stays on with the same schedule.
+    let t0 = Date(timeIntervalSince1970: 1_765_440_000), t1 = t0.addingTimeInterval(600)
+    let r0 = CustomReminder(title: "喝药", schedule: .interval(minutes: 30), anchor: t0)
+    check(r0.edited(title: "改名", schedule: .interval(minutes: 30), enabled: true, at: t1, device: "mac").anchor == t0, "custom reminder: rename keeps the anchor")
+    check(r0.edited(title: "喝药", schedule: .interval(minutes: 40), enabled: true, at: t1).anchor == t1, "custom reminder: new schedule restarts the anchor")
+    check(r0.edited(title: "喝药", schedule: .interval(minutes: 30), enabled: false, at: t1).anchor == nil, "custom reminder: pause clears the anchor")
+    check(r0.edited(title: "x", schedule: .interval(minutes: 30), enabled: true, at: t1, device: "mac").updatedAt == t1, "custom reminder: edit stamps updatedAt")
 
-    var later = CustomReminder(title: "听一听", schedule: .daily(minutes: [720, 960]), anchor: date(11, 9))
-    check(later.advanceIfDue(at: date(11, 12), calendar: calendar), "custom reminder: midday time fires before snooze")
-    later.snooze(at: date(11, 12))
-    check(later.deadline(calendar: calendar) == date(11, 12, 10), "custom reminder: snooze also applies to fixed times")
-    check(later.edited(title: "改名", schedule: later.schedule, enabled: true, at: date(11, 12, 2)).snoozeUntil == date(11, 12, 10),
-          "custom reminder: changing the name keeps the snooze")
-    check(later.edited(title: later.title, schedule: .interval(minutes: 30), enabled: true, at: date(11, 12, 2)).deadline() == date(11, 12, 32),
-          "custom reminder: changing the schedule clears the snooze")
-    check(later.edited(title: later.title, schedule: later.schedule, enabled: false, at: date(11, 12, 2)).deadline() == nil,
-          "custom reminder: pausing clears the snooze")
+    // The local key: v0.29's shape still decodes (snoozeUntil kept), and the new shape decodes with the old field set.
+    let old = #"[{"id":"0B0E6C4E-8F37-4D0A-9A7B-1F2E3D4C5B6A","title":"吃药","schedule":{"daily":{"minutes":[600,960]}},"anchor":787000000,"snoozeUntil":787000600}]"#
+    let decoded = try? JSONDecoder().decode([CustomReminder].self, from: Data(old.utf8))
+    check(decoded?.first?.wireId == id && decoded?.first?.snoozeUntil != nil && decoded?.first?.updatedAt == nil
+          && decoded?.first?.anchor == Date(timeIntervalSinceReferenceDate: 787_000_000), "custom reminder: v0.29 local key decodes")
+    struct OldShape: Codable { let id: UUID; let title: String; let schedule: CustomReminder.Schedule; var anchor: Date?; var snoozeUntil: Date? }
+    var stamped = decoded!.first!
+    stamped.updatedAt = t1
+    stamped.device = "mac"
+    let back = try? JSONDecoder().decode([OldShape].self, from: JSONEncoder().encode([stamped]))
+    check(back?.first?.title == "吃药" && back?.first?.anchor == stamped.anchor, "custom reminder: v0.29 decoder reads the v0.30 local key")
 
-    let paused = CustomReminder(title: "暂停", schedule: .interval(minutes: 45), anchor: nil)
+    // Wire ↔ cache: ms on the wire, Date locally; ids lower-case.
+    let wire = R.item(stamped)
+    let leaf = R.encodeItem(wire)
+    check(leaf["anchor"] as? Int64 == R.ms(stamped.anchor!) && leaf["updatedAt"] as? Int64 == R.ms(t1)
+          && (leaf["schedule"] as? [String: Any])?["times"] as? [String] == ["10:00", "16:00"], "custom reminder: wire leaf in ms with HH:mm times")
+    var noSnooze = stamped
+    noSnooze.snoozeUntil = nil
+    check(R.decodeItem(key: id, value: leaf) == wire && wire.reminder.flatMap(R.cache) == noSnooze,
+          "custom reminder: leaf → item → cache round trip")
+
+    // Migration + merge: a v0.29 reminder (stamped) is uploaded; a newer remote tombstone deletes the other one.
+    let other = "1c1f7d5f-9048-4e1b-8b8c-2031425364a7"
+    var local = CustomRemindersSyncState().items([stamped])
+    local[other] = .reminder(R.Reminder(id: other, title: "本地", schedule: .interval(minutes: 30), enabled: true, anchor: 1, updatedAt: 100, device: "mac"))
+    let remote: [String: R.Item] = [other: .tombstone(id: other, updatedAt: 200, device: "web-1")]
+    let m = R.mergeItems(local: local, remote: remote)
+    check(m.upload == [id] && m.changed == [other] && m.items[other]?.isTombstone == true, "custom reminder: migration uploads, newer tombstone deletes")
+
+    // Run + sync state persist; bad data reads as empty.
     let key = "lulu-custom-reminder-test-\(UUID())"
     let defaults = UserDefaults(suiteName: key)!
     defer { defaults.removePersistentDomain(forName: key) }
     let store = PersonalToolsStore(defaults: defaults)
-    check(store.customReminders.isEmpty && paused.deadline() == nil, "custom reminder: older profiles and paused items arm nothing")
-    store.customReminders = [interval, daily, paused, later]
-    check(PersonalToolsStore(defaults: defaults).customReminders == [interval, daily, paused, later],
-          "custom reminder: rules, anchors, pauses and snoozes persist")
-    check(later.advanceIfDue(at: date(11, 12, 10), calendar: calendar) && later.deadline(calendar: calendar) == date(11, 16),
-          "custom reminder: completing a snooze preserves the next fixed time")
-    let nextDue = date(11, 11, 15).timeIntervalSince1970
-    let deadlines = HousekeepingDeadlines(customReminders: nextDue)
-    check(Housekeeping.due(deadlines, uptime: 1, wall: nextDue) == [.customReminders],
+    check(store.customReminders.isEmpty && store.customRemindersRun.isEmpty && store.customRemindersSync == CustomRemindersSyncState(),
+          "custom reminder: fresh profile is empty")
+    store.customReminders = [stamped]
+    store.customRemindersRun = [id: .init(handled: 5, snooze: .init(occ: 5, until: 6))]
+    var sync = CustomRemindersSyncState(target: "hosted|R1X|lulu")
+    sync.tombstones[other] = .init(updatedAt: 200, device: "web-1")
+    sync.pendingOcc[id] = R.jsonValue(R.occLeaf(.init(occ: 5, state: .done, device: "mac", at: 7)))
+    store.customRemindersSync = sync
+    let again = PersonalToolsStore(defaults: defaults)
+    check(again.customReminders == [stamped] && again.customRemindersRun[id]?.snooze?.until == 6 && again.customRemindersSync == sync,
+          "custom reminder: cache, run and sync state persist")
+    check(R.decodeOcc(R.anyValue(again.customRemindersSync.pendingOcc[id]!))?.state == .done, "custom reminder: pending occ leaf survives")
+    defaults.set(Data("{bad".utf8), forKey: "customRemindersRun")
+    defaults.set(Data("[1]".utf8), forKey: "customRemindersSync")
+    check(again.customRemindersRun.isEmpty && again.customRemindersSync == CustomRemindersSyncState(), "custom reminder: bad local data = empty")
+    check(sync.items([]).count == 1 && R.prunable(sync.items([])[other]!, now: 200 + R.tombstoneKeepMs + 1), "custom reminder: old tombstones are pruned")
+
+    let nextDue = Date(timeIntervalSince1970: 1_765_440_000).timeIntervalSince1970
+    check(Housekeeping.due(HousekeepingDeadlines(customReminders: nextDue), uptime: 1, wall: nextDue) == [.customReminders],
           "custom reminder: the housekeeping timer uses the wall clock")
-
-    // Review fixes (PR #5): lenient time input, limits, stale catch-up, DST.
-    check(CustomReminder.Schedule.parseDailyTimes("9:30、12：00；16:00, ") == [570, 720, 960]
-          && CustomReminder.Schedule.parseDailyTimes("10:00 16:00") == [600, 960],
-          "custom reminder: times accept 、；： spaces, one-digit hours and a trailing comma")
-    check(CustomReminder.Schedule.parseDailyTimes("") == nil && CustomReminder.Schedule.parseDailyTimes(" , ") == nil
-          && CustomReminder.Schedule.parseDailyTimes("10:00, 下午") == nil && CustomReminder.Schedule.parseDailyTimes("10:0") == nil
-          && CustomReminder.Schedule.parseDailyTimes("123:00") == nil && CustomReminder.Schedule.parseDailyTimes("-1:00") == nil
-          && CustomReminder.Schedule.parseDailyTimes("１０:００") == nil,
-          "custom reminder: empty / non-time / malformed / full-width digits rejected")
-    let many = (0..<25).map { String(format: "%02d:%02d", $0 % 24, $0 / 24 * 30) }.joined(separator: ",")
-    check(CustomReminder.Schedule.parseDailyTimes(many) == nil
-          && CustomReminder.Schedule.parseDailyTimes((0..<24).map { String(format: "%02d:00", $0) }.joined(separator: ","))?.count == 24,
-          "custom reminder: at most 24 times a day")
-    check(CustomReminder.titleLimit == 40 && CustomReminder.maxCount == 20 && CustomReminder.catchUp == 7_200,
-          "custom reminder: limits")
-
-    // Asleep overnight: yesterday's 16:00 is not brought up at 09:00; the schedule resumes quietly.
-    var overnight = CustomReminder(title: "喝药", schedule: .daily(minutes: [600, 960]), anchor: date(11, 15))
-    check(!overnight.advanceIfDue(at: date(12, 9), calendar: calendar) && overnight.deadline(calendar: calendar) == date(12, 10),
-          "custom reminder: a fixed time missed by more than 2 h is skipped")
-    // 10:00 long gone but 16:00 just passed: the latest missed time counts (shown once).
-    var twoMissed = CustomReminder(title: "喝药", schedule: .daily(minutes: [600, 960]), anchor: date(11, 9))
-    check(twoMissed.advanceIfDue(at: date(11, 16, 30), calendar: calendar) && twoMissed.deadline(calendar: calendar) == date(12, 10),
-          "custom reminder: the most recent missed time decides the catch-up")
-    var lateInterval = CustomReminder(title: "走一走", schedule: .interval(minutes: 45), anchor: date(11, 9))
-    check(!lateInterval.advanceIfDue(at: date(11, 12)) && lateInterval.deadline() == date(11, 12, 45),
-          "custom reminder: an interval missed by more than 2 h restarts quietly")
-    var staleSnooze = CustomReminder(title: "听一听", schedule: .daily(minutes: [720]), anchor: date(11, 9))
-    staleSnooze.snooze(at: date(11, 9, 30))
-    check(staleSnooze.deadline(calendar: calendar) == date(11, 9, 40)
-          && !staleSnooze.advanceIfDue(at: date(11, 11, 41), calendar: calendar) && staleSnooze.snoozeUntil == nil
-          && staleSnooze.deadline(calendar: calendar) == date(11, 12),
-          "custom reminder: a 「等会儿」 missed by more than 2 h is dropped")
-
-    // DST (America/Los_Angeles, 2027-03-14 02:00 → 03:00; 2027-11-07 01:00–02:00 twice).
-    var la = Calendar(identifier: .gregorian)
-    la.timeZone = TimeZone(identifier: "America/Los_Angeles")!
-    func laDate(_ m: Int, _ d: Int, _ h: Int, _ min: Int = 0) -> Date { la.date(from: DateComponents(year: 2027, month: m, day: d, hour: h, minute: min))! }
-    let skipped = CustomReminder(title: "x", schedule: .daily(minutes: [150]), anchor: laDate(3, 13, 12))
-    check(skipped.deadline(calendar: la) == laDate(3, 14, 3, 0) || skipped.deadline(calendar: la) == laDate(3, 14, 3, 30),
-          "custom reminder: a time the clocks skip still fires that day")
-    var repeated = CustomReminder(title: "x", schedule: .daily(minutes: [90]), anchor: laDate(11, 6, 12))
-    let first = repeated.deadline(calendar: la)!
-    check(repeated.advanceIfDue(at: first, calendar: la) && repeated.deadline(calendar: la)! > first.addingTimeInterval(20 * 3600),
-          "custom reminder: a repeated hour fires once")
 }
 
 do {
@@ -4691,14 +4684,17 @@ do {
 }
 
 runWebVectors()   // web/tests/vectors/wire.json (WebVectors.swift)
+runCustomReminderVectors()   // web/tests/vectors/custom-reminders.json (CustomReminderVectors.swift)
 runHostedCoreTests()   // 噜噜中转 crypto layer (HostedTests.swift)
 runGroupCoreTests()   // 噜噜客厅: group crypto vs relay/spec/group-vectors.json, room rules (GroupTests.swift)
 await runHostedSyncTests()   // 噜噜中转 in LuluSync (HostedSyncTests.swift)
+await runEyeDropsPruneTests()   // §42 old eye-drop days: staleDays vs web/tests/vectors/eyedrops-prune.json, listDays / deleteDays (EyeDropsPruneTests.swift)
 await runSelfHostedWireRegression()   // own-Firebase wire output unchanged (SelfHostedWire.swift)
 await runHostedWireRegression()   // hosted pair: what is sealed where, unchanged (HostedWire.swift)
 await runGroupSyncTests()   // 噜噜客厅 in LuluSync (GroupSyncTests.swift)
 await runRelayLoadTests()   // v0.25.1 relay load: write policy, backoff, throttle hold (RelayLoadTests.swift)
 await runRelayLinkTests()   // v0.26 relay busy wording, quick send tries, 「没发出去 · 重发」 (RelayLinkTests.swift)
+runWardrobeTests()   // v0.30 造型衣橱: sections, badges, seasons, pin / 自动换装, exclusions, keyboard nav, shipped thumbs (WardrobeTests.swift)
 await runFeedbackTests()   // v0.29 意见反馈: contract payload, validation, draft, stubbed answers (FeedbackTests.swift)
 await runRoomSocketTests()   // v0.27 room socket on 噜噜中转: frames vs relay/spec/ws-frames.json, Node relay round trip (RoomSocketTests.swift)
 // MARK: NoticePlacement (v0.27.1: the notice beside the pet never covers the pet window / its resize handle)

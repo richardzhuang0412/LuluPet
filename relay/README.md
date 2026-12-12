@@ -42,7 +42,7 @@ Cloudflare: `cp worker/wrangler.toml.template worker/wrangler.toml`, fill in you
 
 ```
 cd relay
-npm test                 # rules, limits, SSE, hosted end to end, web client end to end (Node server)
+npm test                 # rules, limits, SSE, hosted end to end, web client end to end, Web Push (Node server)
 npm run test:clients     # the web/tests network suites (channel, feed, history, Windows) against the relay
 npm install && npm run test:worker   # the same client against `wrangler dev --local` (Worker + Durable Object)
 npm run check:swift      # the pair and group test vectors with CryptoKit (macOS)
@@ -107,6 +107,39 @@ GET /pairs/<路由 id>/ws     Upgrade: websocket          （群：/groups/<路�
 - 用量：`node --disable-warning=ExperimentalWarning scripts/measure-sockets.mjs`（真网页客户端、时间加速 100 倍，前后对比每台设备每小时的
   Worker 请求、DO 请求、写入行数）。
 
+## 网页推送（v0.30，§40，`core/push.js`、`core/webpush.js`；兼容说明见 docs/upgrade-compat.md §40）
+
+托管配对里有新消息时，中转自己给收件座位的浏览器发 Web Push（iPhone 主屏幕网页 App、电脑 / 安卓浏览器），规则和
+自己的 Firebase 的云函数一样（`functions/src/rules.js` 搬过来，只用明文字段）：
+
+- **推不推**：消息的推送提示 `p`（`m` 消息、`r` 叫你喝水 / 起来动动、`a` 回话；`0` = 不推），只推这次写入新出现的 key；
+  `ts` 早于 6 小时不推；群、compat 模式不推；没有眼药水推送。
+- **推给哪台**：收件座位的每个订阅单独判断——自己的页面正开着（`devices` 记录 visible、90 秒内）或者它正占着 presence → 不推；
+  同座位另一台设备 3 分钟内有人用 → 只有「不管在不在电脑前」（`prefs.onlyWhenAway` 关）时推；其他情况推。勿扰 / 专注（presence 的
+  `q`）→ 静音推送，`prefs.dnd == "skip"` 时不推。
+- **合并**：同一个订阅 30 秒内只推一条消息 / 回话（提醒每条都推），记在对象内存里。
+- **推什么**：`{v, kind: "sealed", key, tag, p, title, body, sealed, silent?}`。`sealed` 是消息信封原样，网页的 `sw.js` 用 IndexedDB 里的
+  配对钥匙打开；`title` / `body` 是不含内容的备用文字。整个负载再按 RFC 8291（aes128gcm）用浏览器的公钥加密，带 RFC 8292 VAPID 签名
+  （ES256），全部 WebCrypto，Worker 和 Node 共用。
+- **订阅**：`PUT push/<seat>/<id>`（网页 `web/js/net/push.js` 写）；hosted 规则只收浏览器推送服务的地址（FCM、Apple、Mozilla、WNS）
+  和格式正确的钥匙，每座位 ≤ 8 个。推送服务回 404 / 410 → 中转删掉那条订阅。
+- **在哪里发**：Durable Object 在写入的同一轮里读订阅 / presence / 设备记录（SQLite + socket 里攒着的 presence），发送放进
+  `ctx.waitUntil`；没有定时器、不写存储（除了删失效的订阅），对象照样能休眠。
+- **公钥**：`GET /_relay/push/key` → `{publicKey}`（Worker 直接回答，不唤醒任何对象）；没配 VAPID 时 404，网页就不显示推送开关。
+
+装上（作者，一次）：
+
+```
+scripts/relay_push_setup.sh      # 生成 ~/LuluPet-keys/relay-vapid.json（600），打印三条 wrangler secret put（不运行、不打印私钥）
+```
+
+装好 `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` 三个密钥再部署一次。`wrangler.toml` 不用改。
+Node 版：`node node/server.mjs --vapid-file ~/LuluPet-keys/relay-vapid.json`（或同名环境变量）。
+测试用 `PUSH_FAKE_ORIGIN=http://127.0.0.1:<port>`（只认本机地址）把所有推送改发到本地假推送服务（`worker/test`）。
+
+费用估算：每条推送 = 对象里一次出站 fetch + 1–2 ms CPU + 等推送服务回话的 0.1–0.3 s 墙钟时间。每天 1 万条推送约 1.2 万 GB-s / 月
+（Workers Paid 含 40 万）；统计开着时每条被推的消息多 1 个 RelayStats 请求。日报里单独列「网页推送」。
+
 ## 统计与意见反馈（§38，`core/stats.js`、`core/feedback.js`；兼容说明见 docs/upgrade-compat.md §38）
 
 作者想知道每天有多少人在用、用什么平台和版本、大家主要在做什么、几点最忙、哪里出错 / 被限速，好决定先优化什么。
@@ -123,7 +156,7 @@ GET /pairs/<路由 id>/ws     Upgrade: websocket          （群：/groups/<路�
 | 维度 | 取值 | 从哪来 |
 |---|---|---|
 | 房间类型 | `pairs` / `groups` / `-` | 路径 |
-| 客户端 | `mac b<build>`（URLSession 默认 UA：`LuluPet/<CFBundleVersion> CFNetwork/…`，build = 构建时的 git 提交数，日报换算成版本）、`windows 0.28.1` / `linux 0.28.1`（Electron 默认 UA 里的 `<名字>/<版本> Chrome/… Electron/…`，版本是打包时写进 package.json 的 VERSION）、`android app`（WebView `; wv)`）、`ios app`（WKWebView：iPhone / iPad 而没有 `Safari/`）、`web` / `web mobile`（浏览器）、`other` | User-Agent，只取这一个标签 |
+| 客户端 | `mac b<build>`（URLSession 默认 UA：`LuluPet/<CFBundleVersion> CFNetwork/…`，build = 构建时的 git 提交数，日报换算成版本）、`windows 0.28.1` / `linux 0.28.1`（Electron 默认 UA 里的 `<名字>/<版本> Chrome/… Electron/…`，版本是打包时写进 package.json 的 VERSION）、`android app`（WebView `; wv)`）、`ios app`（WKWebView：iPhone / iPad 而没有 `Safari/`）、`web` / `web mobile`（浏览器）；不是 App 的：`bot`、`script <curl\|node\|python\|…>`、`unknown cfnetwork` / `unknown empty` / `unknown`（v0.29.1 之前都是 `other`）。v0.29.1 起客户端自己报平台 + 版本，有就优先用：Mac 的 `X-LuluPet-Client: mac/0.29.1` 头，网页 / Windows / Linux / 安卓 socket 地址上的 `?c=windows-0.29.1` → `mac 0.29.1`、`windows 0.29.1`、`web 0.29.1`、`android app 0.29.1`… | 客户端标签（只有平台 + 版本），否则 User-Agent；只取这一个标签 |
 | 做什么 | `<rest\|sse\|ws>.<r\|w\|sub>.<区>`：区 = messages / presence / read / tools / devices / push / meta / members，另有 `room`（群的 `presence/<位>/room`，客厅位置）、`wipe`（删整个房间）、`root`；还有 `ws.open`、`ws.unsub`、`ws.ping`、`ws.bad`、`preflight`、`health`、`invalid` | 方法 + 路径；socket 帧按 op + path |
 | 结果 | `2xx`（101 也算）、`3xx`、`4xx`、`429`、`429room` / `429writes`（房间请求桶 / 写桶，`X-Relay-Throttle`）、`429memo`（Worker 自己重复的 429）、`5xx` | 状态码 |
 | 国家 / 地区 | 两个字母（Cloudflare 的 `cf.country`；Node 版没有） | Cloudflare |

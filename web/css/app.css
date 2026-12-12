@@ -396,6 +396,22 @@ body.compact-window .sticker-search { top: -8px; }
 .eye-dot[data-state="past"] { border-style: dashed; background: transparent; color: var(--ink-3); }.eye-times { display: flex; flex-wrap: wrap; gap: 6px; }
 .time-input { border: 1px solid var(--line-2); border-radius: 8px; background: var(--card-2); padding: 2px 6px; font-variant-numeric: tabular-nums; }
 
+/* ⏰ 自定义提醒 (js/ui/custom-reminders-card.js) */
+.cr-sync { margin-top: -3px; }
+.cr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cr-item { display: flex; align-items: center; gap: 8px; }
+.cr-item[data-showing="1"] .cr-name { color: var(--accent-deep); }
+.cr-text { flex: 1; min-width: 0; }
+.cr-name { font-size: 12.5px; font-weight: 700; overflow-wrap: anywhere; }
+.cr-summary { font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.cr-input { border: 1px solid var(--line-2); border-radius: 8px; background: var(--card-2); padding: 4px 8px; font: inherit; font-size: 12.5px; min-width: 0; }
+input.cr-title, input.cr-times { width: 100%; box-sizing: border-box; }
+input.cr-interval { width: 5em; font-variant-numeric: tabular-nums; }
+.cr-error { color: #c0392b; }
+.cr-actions { align-items: center; }
+.cr-spacer { flex: 1; }
+.cr-delete { color: #c0392b; border-color: rgba(192, 57, 43, 0.45); }
+
 /* ---- 设置 ------------------------------------------------------------------------------------------------------ */
 .settings { display: flex; flex-direction: column; gap: 8px; }
 .set-section { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
@@ -508,6 +524,61 @@ body.compact-window .sticker-search { top: -8px; }
 .fb-thanks-big { font-size: 34px; }
 .fb-thanks-line { font-size: 16px; font-weight: 800; color: var(--ok); }
 .fb-thanks .fb-actions { justify-content: center; }
+
+/* 👗 造型衣橱 (js/ui/wardrobe.js) + 「看看样子」 grids */
+.sheet-card.wd-sheet { max-width: 600px; }
+.wd-controls { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.wd-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.wd-auto { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
+.wd-section { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.wd-section-title { margin: 4px 0 0; font-size: 13.5px; font-weight: 800; }
+.wd-count { font-weight: 600; color: var(--ink-3); font-size: 12px; }
+.wd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.wd-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 4px 7px; border: 1.5px solid var(--line); border-radius: 12px;
+  background: var(--card-2); color: var(--ink); font: inherit; cursor: pointer; text-align: center; transition: border-color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease; }
+.wd-card:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); box-shadow: var(--shadow-card); }
+.wd-card:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.wd-card.current { border-color: var(--accent); background: var(--accent-wash); cursor: default; }
+.wd-card:disabled { cursor: not-allowed; }
+.wd-card:disabled .wd-thumb { filter: grayscale(0.85); opacity: 0.55; }
+.wd-thumb { position: relative; display: block; background-repeat: no-repeat; border-radius: 8px; flex: none; }
+.wd-thumb.none { background: var(--paper-2); }
+.wd-loading .wd-thumb:not(.none) { background-color: var(--paper-2); }
+.wd-anim { position: absolute; inset: 0; width: 100%; height: 100%; background: var(--card-2); border-radius: 8px; }
+.wd-card.current .wd-anim { background: transparent; }
+.wd-label { font-size: 12.5px; font-weight: 700; line-height: 1.25; word-break: keep-all; overflow-wrap: anywhere; }
+.wd-badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; min-height: 0; }
+.wd-badges:empty { display: none; }
+.wd-badge { font-size: 10px; font-weight: 800; border-radius: 999px; padding: 0 6px; line-height: 16px; background: var(--paper-2); color: var(--ink-2); }
+.wd-badge.current { background: var(--accent); color: var(--accent-ink); }
+.wd-badge.pinned { background: var(--accent-soft); color: var(--accent-deep); }
+.wd-badge.seasonal { background: #fde2e7; color: #b8324f; }
+.wd-badge.new { background: var(--ok); color: #fff; }
+.wd-badge.trial { background: var(--warn-bg); color: var(--warn-ink); }
+.wd-avail { font-size: 10.5px; color: var(--ink-3); line-height: 1.25; }
+.wd-avail.on { color: var(--ok); font-weight: 700; }
+.wd-row { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.wd-row-label { font-weight: 700; }
+.wd-select-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.set-right .wd-look { margin-left: 6px; }
+.wd-mini { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; max-height: 260px; overflow-y: auto; padding: 6px 2px; }
+.wd-mini[hidden] { display: none; }
+.wd-card.mini { padding: 5px 2px 4px; border-radius: 10px; }
+.wd-cell { position: relative; display: flex; }
+.wd-cell > .wd-card { flex: 1; min-width: 0; }
+.wd-grid .wd-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.wd-more { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: transparent;
+  color: var(--ink-3); font: inherit; font-size: 15px; font-weight: 800; line-height: 24px; cursor: pointer; }
+.wd-more:hover:not(:disabled), .wd-more:focus-visible { background: var(--paper-2); color: var(--ink); outline: none; }
+.wd-more:focus-visible { box-shadow: 0 0 0 2px var(--accent-soft); }
+.wd-more:disabled { opacity: 0.35; cursor: not-allowed; }
+.wd-badge.excluded { background: var(--paper-2); color: var(--ink-3); }
+.wd-card.mini .wd-label { font-size: 11px; font-weight: 600; }
+@media (max-width: 420px) {
+  .wd-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .wd-card { padding: 6px 2px; }
+}
+@media (prefers-reduced-motion: reduce) { .wd-card { transition: none; } .wd-card:hover:not(:disabled) { transform: none; } }
 
 /* ---- toasts ------------------------------------------------------------------------------------------------------ */
 .toasts { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 60; pointer-events: none; }

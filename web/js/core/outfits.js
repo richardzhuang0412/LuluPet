@@ -134,3 +134,14 @@ export function regularOutfits(outfits, trials = []) {
   const r = outfits.filter((o) => !isTrial(o));
   return r.length ? r : outfits;
 }
+
+/**
+ * v0.30 造型衣橱 「不想自动换到它」 (Mac OutfitRules.rotationPool): what the rotation, 换个造型 / 随机换一套 and the launch
+ * choice pick from — `regular` without the `excluded` outfits; all of `regular` when that would leave nothing
+ * (excluding everything = no preference).
+ */
+export function rotationPool(regular, excluded = []) {
+  const ex = excluded instanceof Set ? excluded : new Set(excluded);
+  const pool = regular.filter((o) => !ex.has(o));
+  return pool.length ? pool : regular;
+}

@@ -130,6 +130,7 @@
     },
     "strawberry": {
       "label": "草莓蛋糕裙",
+      "since": "0.28",
       "idle": {"gif": "costume_lumei_strawberry_idle_01", "speed": 0.6},
       "quiet": {"gif": "costume_lumei_strawberry_idle_01", "frame": 10},
       "react": {"gif": "costume_lumei_strawberry_react_01", "speed": 0.7},
@@ -145,6 +146,7 @@
     },
     "lilac": {
       "label": "香芋紫背带裙",
+      "since": "0.28",
       "idle": {"gif": "lumei_clap_01", "frames": [3, 34], "speed": 0.55},
       "quiet": {"gif": "lumei_clap_01", "frame": 9},
       "react": {"gif": "lumei_dance_01", "frames": [15, 27], "speed": 0.7},
@@ -160,6 +162,7 @@
     },
     "dotdress": {
       "label": "波点红蝴蝶结裙",
+      "since": "0.28",
       "idle": {"gif": "costume_lumei_dotdress_idle_01", "speed": 0.7},
       "quiet": {"gif": "costume_lumei_dotdress_idle_01", "frame": 0},
       "react": {"gif": "costume_lumei_dotdress_react_01", "speed": 0.8},
@@ -173,6 +176,7 @@
     },
     "pinkbear": {
       "label": "粉熊连体衣",
+      "since": "0.28",
       "idle": {"gif": "costume_lumei_pinkbear_idle_01", "breathe": {"frame": 0, "period": 3.2, "depth": 0.015}},
       "quiet": {"gif": "costume_lumei_pinkbear_idle_01", "frame": 0},
       "react": {"gif": "lumei_dance_03", "speed": 0.9, "frames": [0, 26]},
@@ -186,6 +190,7 @@
     },
     "knitset": {
       "label": "情侣毛线帽",
+      "since": "0.28",
       "idle": {"gif": "costume_lumei_knitset_idle_01", "speed": 0.6},
       "quiet": {"gif": "costume_lumei_knitset_idle_01", "frame": 0},
       "react": {"gif": "costume_lumei_knitset_react_01", "speed": 0.9},
@@ -197,6 +202,7 @@
     },
     "tutu": {
       "label": "粉蝴蝶结纱裙",
+      "since": "0.28",
       "idle": {"gif": "costume_lumei_tutu_idle_01", "speed": 0.5},
       "quiet": {"gif": "costume_lumei_tutu_idle_01", "frame": 0},
       "react": {"gif": "costume_lumei_tutu_react_01", "speed": 0.9},
@@ -208,6 +214,7 @@
     },
     "sunhat": {
       "label": "遮阳帽白裙",
+      "since": "0.28",
       "idle": {"gif": "costume_lumei_sunhat_idle_01", "breathe": {"frame": 0, "period": 3.2, "depth": 0.015}},
       "quiet": {"gif": "costume_lumei_sunhat_idle_01", "frame": 0},
       "react": {"gif": "costume_lumei_sunhat_react_01", "speed": 0.8},
@@ -391,6 +398,7 @@
     },
     "frogcap": {
       "label": "青蛙帽星星裤",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_frogcap_idle_01", "speed": 0.6},
       "quiet": {"gif": "costume_lulu_frogcap_idle_01", "frame": 0},
       "react": {"gif": "costume_lulu_frogcap_react_01", "speed": 0.7},
@@ -404,6 +412,7 @@
     },
     "leafhood": {
       "label": "小叶子连体衣",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_leafhood_idle_01", "speed": 0.6},
       "quiet": {"gif": "costume_lulu_leafhood_idle_01", "frame": 7},
       "react": {"gif": "costume_lulu_leafhood_react_01", "speed": 0.7},
@@ -418,6 +427,7 @@
     },
     "bearwings": {
       "label": "小熊翅膀帽",
+      "since": "0.28",
       "idle": {"gif": "lulu_web_05", "frames": [0, 8], "pingpong": true, "speed": 0.75},
       "quiet": {"gif": "lulu_web_05", "frame": 0},
       "react": {"gif": "lulu_web_05", "frames": [0, 16], "pingpong": true, "speed": 0.85},
@@ -431,6 +441,7 @@
     },
     "robe": {
       "label": "古装黑袍",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_robe_01", "frames": [0, 20], "pingpong": true, "speed": 0.4},
       "quiet": {"gif": "costume_lulu_robe_01", "frame": 0},
       "react": {"gif": "costume_lulu_robe_01", "frames": [0, 40], "pingpong": true, "speed": 0.5},
@@ -444,6 +455,7 @@
     },
     "knitset": {
       "label": "情侣毛线帽",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_knitset_idle_01", "speed": 0.6},
       "quiet": {"gif": "costume_lulu_knitset_idle_01", "frame": 0},
       "react": {"gif": "costume_lulu_knitset_react_01", "speed": 0.9},
@@ -455,6 +467,7 @@
     },
     "redcoat": {
       "label": "红棉袄",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_redcoat_idle_01", "speed": 0.5, "scale": 0.78, "headroom": 0.3},
       "quiet": {"gif": "costume_lulu_redcoat_idle_01", "frame": 12, "scale": 0.78},
       "react": {"gif": "costume_lulu_redcoat_react_01", "speed": 0.7, "scale": 0.85},
@@ -468,6 +481,7 @@
     },
     "nightcap": {
       "label": "条纹睡帽",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_nightcap_idle_01", "speed": 0.8},
       "quiet": {"gif": "costume_lulu_nightcap_idle_01", "frame": 0},
       "react": {"gif": "costume_lulu_nightcap_idle_01", "speed": 1.1},
@@ -480,6 +494,7 @@
     },
     "dino": {
       "label": "小恐龙连体衣",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_dino_01", "pingpong": true, "speed": 0.7},
       "quiet": {"gif": "costume_lulu_dino_01", "frame": 2},
       "react": {"gif": "costume_lulu_dino_02", "speed": 0.8},
@@ -493,6 +508,7 @@
     },
     "hula": {
       "label": "夏威夷草裙",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_hula_01", "speed": 0.6},
       "quiet": {"gif": "costume_lulu_hula_01", "frame": 0},
       "react": {"gif": "costume_lulu_hula_01", "speed": 0.8},
@@ -506,6 +522,7 @@
     },
     "crayfish": {
       "label": "小龙虾",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_crayfish_idle_01", "speed": 0.7},
       "quiet": {"gif": "costume_lulu_crayfish_idle_01", "frame": 0},
       "react": {"gif": "costume_lulu_crayfish_react_01", "speed": 0.7},
@@ -519,6 +536,7 @@
     },
     "fairy": {
       "label": "魔法仙女",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_fairy_01", "pingpong": true, "speed": 0.7, "padTop": 0.15},
       "quiet": {"gif": "costume_lulu_fairy_01", "frame": 0},
       "react": {"gif": "costume_lulu_fairy_01", "speed": 0.9},
@@ -530,6 +548,7 @@
     },
     "ninja": {
       "label": "小忍者",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_ninja_idle_01", "speed": 0.8},
       "quiet": {"gif": "costume_lulu_ninja_idle_01", "frame": 0},
       "react": {"gif": "costume_lulu_ninja_react_01", "speed": 0.8},
@@ -543,6 +562,7 @@
     },
     "bunnyhat": {
       "label": "兔耳帽",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_bunnyhat_idle_01", "speed": 0.6},
       "quiet": {"gif": "costume_lulu_bunnyhat_idle_01", "frame": 4},
       "react": {"gif": "costume_lulu_bunnyhat_react_01", "speed": 0.7},
@@ -556,6 +576,7 @@
     },
     "snowscarf": {
       "label": "雪地条纹围巾",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_snowscarf_01", "pingpong": true, "speed": 0.45},
       "quiet": {"gif": "costume_lulu_snowscarf_01", "frame": 0},
       "react": {"gif": "costume_lulu_snowscarf_02", "speed": 0.6, "scale": 0.78},
@@ -569,6 +590,7 @@
     },
     "watermelon": {
       "label": "西瓜头套",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_watermelon_01", "frames": [0, 12], "pingpong": true, "speed": 0.5},
       "quiet": {"gif": "costume_lulu_watermelon_01", "frame": 0},
       "react": {"gif": "costume_lulu_watermelon_01", "frames": [0, 24], "pingpong": true, "speed": 0.6},
@@ -582,6 +604,7 @@
     },
     "crocbox": {
       "label": "鳄鱼纸箱",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_crocbox_01", "pingpong": true, "speed": 0.75},
       "quiet": {"gif": "costume_lulu_crocbox_01", "frame": 0},
       "react": {"gif": "costume_lulu_crocbox_02", "pingpong": true, "speed": 0.85},
@@ -595,6 +618,7 @@
     },
     "army": {
       "label": "军装",
+      "since": "0.28",
       "idle": {"gif": "costume_lulu_army_01", "frames": [0, 13], "pingpong": true, "speed": 0.75},
       "quiet": {"gif": "costume_lulu_army_01", "frame": 0},
       "react": {"gif": "costume_lulu_army_01", "pingpong": true, "speed": 0.85},
@@ -608,6 +632,7 @@
     },
     "santa": {
       "label": "圣诞老人",
+      "since": "0.28",
       "season": "christmas",
       "idle": {"gif": "costume_lulu_santa_01", "frames": [2, 5], "pingpong": true, "speed": 0.45, "padTop": 0.15},
       "quiet": {"gif": "costume_lulu_santa_01", "frame": 5},

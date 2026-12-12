@@ -32,7 +32,7 @@ export function prefetchList(looks, { full = false } = {}) {
   const ordered = [
     ...looks.flatMap((l) => outfitFiles(m, l.character, l.outfit)),
     ...files(m.couples), ...files(m.reactions), ...files(m.toolClips), ...files(m.sounds),
-    ...(full ? [...files(m.characters), ...files(m.clips), ...files(m.thumbs), ...files(m.stickers)] : []),
+    ...(full ? [...files(m.characters), ...files(m.clips), ...files(m.thumbs), ...files(m.outfitThumbs), ...files(m.stickers)] : []),
   ];
   return [...new Set(ordered)];
 }

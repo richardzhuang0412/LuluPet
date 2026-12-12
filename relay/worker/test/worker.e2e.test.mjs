@@ -14,6 +14,7 @@ import { createMemoryStore } from "../../../web/js/net/store.js";
 import { makeEventSource, waitFor, record, FAST, freePort } from "../../../web/tests/net.helpers.mjs";
 import { generate as generatePairCode } from "../../test/paircode.mjs";
 import { derive, sealMessage, open, CODE_ALPHABET } from "../../spec/e2e.mjs";
+import { fakeBrowser, decrypt, newVapid, checkVapid } from "../../test/fakepush.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RELAY = join(HERE, "../..");
@@ -253,4 +254,61 @@ test("worker (hosted) §38: statistics — REST counted by the isolate, socket f
   const gone = await fetch(`${url}/_relay/feedback/${inbox.items[0].id}`, { method: "DELETE", headers: auth });
   assert.deepEqual(await gone.json(), { ok: true, deleted: 1 });
   assert.equal((await fetch(`${base}.json`, { method: "DELETE" })).status, 200);
+});
+
+test("worker (hosted) v0.30 §40: Web Push from the Durable Object — sealed payload to a fake push service, 410 clean-up, key endpoint, stats", { skip }, async () => {
+  const http = await import("node:http");
+  // A local stand-in for FCM: the object's pushes go here (PUSH_FAKE_ORIGIN), never to the real push services.
+  const received = [];
+  const fake = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      received.push({ path: req.url, host: req.headers["x-push-host"], headers: req.headers, body: Buffer.concat(chunks) });
+      res.writeHead(req.url.endsWith("/gone") ? 410 : 201);
+      res.end();
+    });
+  });
+  await new Promise((r) => fake.listen(0, "127.0.0.1", r));
+  try {
+    const v = await newVapid();
+    const TOKEN = "stats-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const url = await startWorker("hosted", {
+      VAPID_PUBLIC_KEY: v.publicKey, VAPID_PRIVATE_KEY: v.privateKey, VAPID_SUBJECT: v.subject,
+      PUSH_FAKE_ORIGIN: `http://127.0.0.1:${fake.address().port}`, STATS_TOKEN: TOKEN, STATS_FLUSH_S: "0",
+    });
+    assert.deepEqual(await (await fetch(`${url}/_relay/push/key`)).json(), { publicKey: v.publicKey });
+    assert.equal((await fetch(`${hostedURL}/_relay/push/key`)).status, 404, "no VAPID secrets → no pushes, 404");
+    const k = await derive(Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => CODE_ALPHABET[b & 31]).join(""));
+    const base = `${url}/pairs/${k.routingId}`;
+    const put = (p, body) => fetch(`${base}/${p}.json`, { method: "PUT", body: JSON.stringify(body) });
+    const phone = fakeBrowser();
+    const sub = (name, keys) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${name}`, keys, device: `web-${name}`, phone: true, at: Date.now(), key: v.publicKey.slice(0, 16),
+      prefs: { messages: true, reminders: true, eyedrops: false, onlyWhenAway: true, dnd: "silent" } });
+    assert.equal((await put("push/lumei/phone", sub("phone", phone.keys))).status, 200);
+    assert.equal((await put("push/lumei/gone", sub("gone", fakeBrowser().keys))).status, 200);
+    assert.equal((await put("push/lumei/evil", { ...sub("x", phone.keys), endpoint: "https://evil.example/x" })).status, 403, "only push services");
+    const msg = { from: "lulu", kind: "text", text: "下班一起吃饭", ts: Date.now(), v: 1 };
+    assert.equal((await put("messages/-OWorkerPush0000001", await sealMessage(k, "-OWorkerPush0000001", msg, "m"))).status, 200);
+    await waitFor(() => received.length === 2, { timeout: 10_000, what: "two pushes from the Durable Object" });
+    const got = received.find((r) => r.path === "/fcm/send/phone");
+    assert.equal(got.host, "fcm.googleapis.com");
+    assert.equal(got.headers["content-encoding"], "aes128gcm");
+    await checkVapid(got.headers.authorization, v, "https://fcm.googleapis.com/fcm/send/phone", Date.now() / 1000);
+    const payload = JSON.parse(decrypt(phone, got.body));
+    assert.equal(payload.kind, "sealed");
+    assert.deepEqual(await open(k, `messages/${payload.key}`, payload.sealed), msg, "the phone opens the message with the pair key");
+    await waitFor(async () => Object.keys((await (await fetch(`${base}/push/lumei.json`)).json()) ?? {}).join() === "phone",
+      { timeout: 10_000, what: "the 410 subscription deleted" });
+    const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    await waitFor(async () => {
+      const body = await (await fetch(`${url}/_relay/stats?day=${day}`, { headers: { authorization: `Bearer ${TOKEN}` } })).json();
+      const x = {};
+      for (const h of Object.values(body.hours)) for (const [key, n] of Object.entries(h.x)) x[key] = (x[key] ?? 0) + n;
+      return x["pairs|relay|push.fcm|2xx"] === 1 && x["pairs|relay|push.fcm|gone"] === 1;
+    }, { timeout: 15_000, what: "pushes counted in the daily stats" });
+    assert.equal((await fetch(`${base}.json`, { method: "DELETE" })).status, 200);
+  } finally {
+    await new Promise((r) => fake.close(r));
+  }
 });

@@ -217,6 +217,8 @@ function createSealedDb(config, { fetch, EventSource, WebSocket }) {
     },
     async get(path, opts = {}) {
       const { keys, fb } = await ready;
+      // A shallow read is keys only ({child: true | scalar}): nothing sealed comes back, so nothing to open.
+      if (/(^|&)shallow=true(&|$)/.test(opts.query ?? "")) return fb.get(path, opts);
       return openAt(keys, path, await fb.get(path, opts), stats);
     },
     async put(path, body, opts = {}) {

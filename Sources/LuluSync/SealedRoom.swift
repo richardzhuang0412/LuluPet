@@ -89,6 +89,8 @@ public struct SealedRoom: Sendable {
                 // no socket now: this one goes over REST
             }
         }
+        var req = req
+        if sockets != nil { RelayClientTag.apply(&req) }   // §38: on 噜噜中转, say which app version this is
         let (body, response) = try await session.data(for: req)
         gate.note(response, body: body)
         return (body, response)
@@ -160,6 +162,7 @@ public struct SealedRoom: Sendable {
                 do {
                     var req = URLRequest(url: try makeURL())
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    if room.sockets != nil { RelayClientTag.apply(&req) }   // §38
                     req.timeoutInterval = 120
                     if let url = req.url { try gate.check(url) }
                     let (bytes, response) = try await session.bytes(for: req)

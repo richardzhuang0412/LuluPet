@@ -27,24 +27,31 @@
   "label": "粉兜帽"
  },
  "strawberry": {
-  "label": "草莓蛋糕裙"
+  "label": "草莓蛋糕裙",
+  "since": "0.28"
  },
  "lilac": {
-  "label": "香芋紫背带裙"
+  "label": "香芋紫背带裙",
+  "since": "0.28"
  },
  "dotdress": {
-  "label": "波点红蝴蝶结裙"
+  "label": "波点红蝴蝶结裙",
+  "since": "0.28"
  },
  "pinkbear": {
-  "label": "粉熊连体衣"
+  "label": "粉熊连体衣",
+  "since": "0.28"
  },
  "knitset": {
-  "label": "情侣毛线帽"
+  "label": "情侣毛线帽",
+  "since": "0.28"
  },
  "tutu": {
-  "label": "粉蝴蝶结纱裙"
+  "label": "粉蝴蝶结纱裙",
+  "since": "0.28"
  },
  "sunhat": {
-  "label": "遮阳帽白裙"
+  "label": "遮阳帽白裙",
+  "since": "0.28"
  }
 }

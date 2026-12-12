@@ -343,6 +343,33 @@ test("tools-sync: settings / days at tools/{seat}/eyedrops, same JSON as ToolsSy
   assert.equal(slotLeaf("23:59"), "2359");
 });
 
+test("tools-sync §42: listDays is a shallow read; deleteDays removes whole days in one PATCH", async () => {
+  const code = testPairCode();
+  const r = rest(fake.url, code);
+  const calls = [];
+  const spy = (url, init) => { calls.push({ url: String(url), method: init?.method ?? "GET", body: init?.body }); return fetch(url, init); };
+  const ts = createToolsSync({ config: { databaseURL: fake.url, pairCode: code, seat: "lulu" }, deviceId: "web-abc", fetch: spy });
+  assert.deepEqual(await ts.listDays(), [], "nothing stored");
+  // relative to now: under LULU_BACKEND=relay the relay drops days older than 90 itself (§42, relay/test/rules.test.mjs)
+  const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+  const days = [day(60), day(59), day(1), day(0)].sort();
+  for (const d of days) await ts.putDone(d, "0800", { done: 1, device: "x" });
+  await ts.putSettings({ enabled: true, times: ["08:00"], notify: false });
+  calls.length = 0;
+  assert.deepEqual((await ts.listDays()).sort(), days);
+  assert.ok(calls[0].url.includes("/tools/lulu/eyedrops/days.json?shallow=true"), calls[0].url);
+  calls.length = 0;
+  await ts.deleteDays(days.slice(0, 2));
+  assert.equal(calls.length, 1, "one request");
+  assert.equal(calls[0].method, "PATCH");
+  assert.deepEqual(JSON.parse(calls[0].body), { [days[0]]: null, [days[1]]: null });
+  assert.deepEqual(Object.keys(await r.get("tools/lulu/eyedrops/days")).sort(), days.slice(2));
+  assert.ok(await r.get("tools/lulu/eyedrops/settings"), "settings untouched");
+  await ts.deleteDays([]);
+  assert.equal(calls.length, 1, "nothing to delete: no request");
+  await assert.rejects(ts.deleteDays(["settings"]), TypeError, "only day keys");
+});
+
 test("tools-sync: errors reject (http / timeout); non-object bodies read as nothing", async () => {
   const code = testPairCode();
   const cfg = { databaseURL: fake.url, pairCode: code, seat: "lulu" };

@@ -57,15 +57,23 @@ export function macVersionsFromGit(root = ROOT) {
   }
 }
 
-/** "mac b1234" → "mac 0.28.1"（找不到就原样）。 */
+/**
+ * "mac b1234" → "mac 0.28.1"。发版构建有时比发版提交晚一两个提交（release.sh 在它自己的提交之前构建，发版过程中的修复
+ * 也算进去，比如 b472 = v0.28.0 之后的 Linux 打包修复），所以取「起始 build ≤ N 的最新版本」。比所有已知发版都小的
+ * build 不是我们发的：b1 = 没有 git 的源码包（scripts/build_app.sh 的兜底），几十 = 公开仓库的克隆（一版一个提交）
+ * → 「mac 源码构建 bN」（版本未知）。v0.29.1 起 Mac 自己报版本（X-LuluPet-Client），中转直接记「mac 0.29.1」。
+ */
 export function displayClient(client, macVersions = []) {
   const m = /^mac b(\d+)$/.exec(client);
   if (!m) return client;
   let v = null;
   for (const e of macVersions) if (e.build <= Number(m[1])) v = e.version;
-  return v ? `mac ${v}` : client;
+  return v ? `mac ${v}` : macVersions.length ? `mac 源码构建 b${m[1]}` : client;
 }
 const isOld = (label) => /^(mac|windows|linux) \d/.test(label) && cmpVer(ver(label), OLD_VERSION) <= 0;
+/** 不是噜噜的 App / 网页：bot、script …、unknown …、electron(-mac)，以及 v0.29.1 之前的中转记的 other。 */
+export const isNonApp = (label) => !/^(mac|windows|linux|web|ios app|android app)\b/.test(label);
+const versionOf = (label) => /\b(\d+\.\d+\.\d+)\b/.exec(label)?.[1] ?? null;
 const supportsSocket = (label) => /^(web|ios app|android app)/.test(label) || (/^(mac|windows|linux) \d/.test(label) && cmpVer(ver(label), [0, 27, 0]) >= 0);
 const platformOf = (label) => { const p = label.split(" ")[0]; return { mac: "Mac", windows: "Windows", linux: "Linux", ios: "iPhone / iPad", android: "安卓", web: "网页版" }[p] ?? "其他"; };
 
@@ -91,9 +99,11 @@ const transport = (kind) => (kind.startsWith("ws.") ? "ws" : kind.startsWith("re
 
 /** 一天的计数（{x: {"sec|client|kind|status": n}}）→ 各维度的合计。 */
 export function digest(x, macVersions = []) {
-  const d = { total: 0, byClient: {}, byPlatform: {}, byCategory: {}, byStatus: {}, bySection: {}, byTransport: {}, clientTransport: {}, clientStatus: {}, kinds: {} };
+  const d = { total: 0, byClient: {}, byPlatform: {}, byCategory: {}, byStatus: {}, bySection: {}, byTransport: {}, clientTransport: {}, clientStatus: {}, kinds: {}, clientKinds: {}, push: {} };
   for (const [k, n] of Object.entries(x ?? {})) {
     const { section, client, kind, status } = parseKey(k);
+    // v0.30 (§40): pushes the relay sent ("push.<service>" by status, "push.coalesced"): not client requests
+    if (kind.startsWith("push.")) { bump(d.push, `${kind}|${status}`, n); continue; }
     const label = displayClient(client, macVersions);
     d.total += n;
     bump(d.byClient, label, n);
@@ -105,12 +115,14 @@ export function digest(x, macVersions = []) {
     bump(d.clientTransport, `${label}|${transport(kind)}`, n);
     if (status !== "2xx") bump(d.clientStatus, `${label}|${status}`, n);
     bump(d.kinds, kind, n);
+    bump((d.clientKinds[label] ??= {}), kind, n);
   }
   // 计费估算（Workers Paid）：Worker 请求 = 除了长连接帧以外的一切；DO 请求 = 进了 Durable Object 的 HTTP / 升级（不含
   // Worker 自己挡掉的 429memo 和无效请求、预检、健康检查）+ 帧 / 20
   let worker = 0, doReq = 0;
   for (const [k, n] of Object.entries(x ?? {})) {
     const { kind, status } = parseKey(k);
+    if (kind.startsWith("push.")) continue;
     const frame = kind.startsWith("ws.") && kind !== "ws.open";
     if (!frame) worker += n;
     if (frame) doReq += n / 20;
@@ -182,6 +194,13 @@ export function buildReport({ day, dayData, daysData, feedback = [], macVersions
   row("估算 Worker 请求", D.billing.worker, P?.billing.worker ?? null, avg((_, g) => g.billing.worker));
   row("估算 Durable Object 请求", D.billing.do, P?.billing.do ?? null, avg((_, g) => g.billing.do));
   L.push("", `每台活跃设备每天约 ${fmt(D.total / Math.max(1, dist.devices ?? 0))} 次请求 / 帧（Workers Paid 每月含 1000 万 Worker 请求、100 万 DO 请求）。`, "");
+  // v0.30 (§40): Web Push sent by the rooms' objects (each one = an outbound fetch, not a Worker / DO request)
+  const pushes = Object.entries(D.push ?? {});
+  if (pushes.length) {
+    const sent = sum(Object.fromEntries(pushes.filter(([k]) => !k.startsWith("push.coalesced"))));
+    const ok = sum(Object.fromEntries(pushes.filter(([k]) => k.endsWith("|2xx"))));
+    L.push(`网页推送：发出 ${fmt(sent)} 条（成功 ${pct(ok, sent)}），${pushes.sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, n]) => `${k} ${fmt(n)}`).join("，")}。`, "");
+  }
 
   // 平台与版本
   const devs = devicesByLabel(dist, macVersions);
@@ -202,6 +221,70 @@ export function buildReport({ day, dayData, daysData, feedback = [], macVersions
   const oldDev = sum(Object.fromEntries(Object.entries(devs).filter(([l]) => isOld(l))));
   L.push("", `旧版（≤ 0.25）：${fmt(oldDev)} 台设备（${pct(oldDev, dist.devices ?? 0)}），占请求 ${pct(oldReq, D.total)}。` +
     (macVersions.length ? "" : " （没找到 git 发版记录，Mac 只显示 build 号。）"), "");
+
+  // 按版本（各平台合在一起）
+  const byVer = {};
+  for (const l of labels) {
+    if (isNonApp(l)) continue;
+    const v = versionOf(l) ?? "版本未知";
+    const e = (byVer[v] ??= { req: 0, dev: 0, plats: new Set(), old: false });
+    e.req += D.byClient[l] ?? 0;
+    e.dev += devs[l] ?? 0;
+    e.plats.add(platformOf(l));
+    e.old ||= isOld(l);
+  }
+  L.push("### 按版本", "", "| 版本 | 平台 | 设备 | 请求 | 占比 | 每台设备 |", "|---|---|---:|---:|---:|---:|");
+  for (const v of Object.keys(byVer).sort((a, b) => (a === "版本未知") - (b === "版本未知") || cmpVer(ver(b), ver(a)))) {
+    const e = byVer[v];
+    L.push(`| ${v}${e.old ? " ⚠️旧版" : ""} | ${[...e.plats].join("、")} | ${fmt(e.dev)} | ${fmt(e.req)} | ${pct(e.req, D.total)} | ${e.dev ? fmt(e.req / e.dev) : "–"} |`);
+  }
+  L.push("", "「版本未知」= 还没报版本的网页 / 安卓 / iOS（v0.29.1 起长连接会带上版本）和 Mac 源码构建。", "");
+
+  // 旧版占比趋势
+  const trend = [...daysList].filter((d) => d.hours > 0 && d.day <= day).sort((a, b) => (a.day < b.day ? -1 : 1)).map((d) => {
+    const g = d.day === day ? D : digest(d.x, macVersions);
+    const dv = devicesByLabel(d.distinct, macVersions);
+    const oReq = sum(Object.fromEntries(Object.entries(g.byClient).filter(([l]) => isOld(l))));
+    const oDev = sum(Object.fromEntries(Object.entries(dv).filter(([l]) => isOld(l))));
+    return { day: d.day, req: g.total ? oReq / g.total : 0, dev: (d.distinct?.devices ?? 0) ? oDev / d.distinct.devices : 0 };
+  });
+  if (trend.length) {
+    const bar = (f) => "▁▂▃▄▅▆▇█"[Math.min(7, Math.floor(f * 8))];
+    L.push(`旧版占比趋势（请求）：${trend.map((t) => bar(t.req)).join("")}  ${trend.map((t) => `${t.day.slice(5)} ${pct(t.req, 1)}`).join(" · ")}`);
+    L.push(`旧版占比趋势（设备）：${trend.map((t) => bar(t.dev)).join("")}  ${trend.map((t) => `${t.day.slice(5)} ${pct(t.dev, 1)}`).join(" · ")}`, "");
+  }
+
+  // 不是 App 的请求（v0.29.1 之前都叫 other）
+  const nonApp = [...labels].filter(isNonApp).sort((a, b) => (D.byClient[b] ?? 0) - (D.byClient[a] ?? 0));
+  if (nonApp.length) {
+    L.push("### 不是噜噜 App 的请求（以前的 other）", "", "| 来源 | 设备 | 请求 | 占比 | 主要在做什么 |", "|---|---:|---:|---:|---|");
+    const what = { bot: "爬虫 / 扫描器", "unknown empty": "没有 User-Agent", "unknown cfnetwork": "别的 Apple 程序", "unknown socket": "统计开启前就连着的长连接", unknown: "认不出", other: "旧中转没细分", "electron-mac": "Mac 上跑的 Windows 版", electron: "认不出系统的 Electron" };
+    for (const l of nonApp) {
+      const top = sorted(D.clientKinds[l] ?? {}).slice(0, 3).map(([k, n]) => `${k} ${pct(n, D.byClient[l])}`).join("、");
+      L.push(`| ${l}${what[l] ? `（${what[l]}）` : l.startsWith("script") ? "（脚本 / 命令行）" : ""} | ${fmt(devs[l] ?? 0)} | ${fmt(D.byClient[l] ?? 0)} | ${pct(D.byClient[l] ?? 0, D.total)} | ${top || "–"} |`);
+    }
+    L.push("", "有设备数的来源一定写过在线心跳（带 device），多半是没认出来的 App 版本，值得看一眼。");
+    // v0.29.0 的中转：一条 socket 的帧用的是 Durable Object 那边看到的 User-Agent；`other` 里几乎全是 ws.* 帧、却没有
+    // ws.open（升级在 Worker 那边按 UA 认出来了）→ 是 DO 那边没拿到 UA，不是陌生客户端（v0.29.1 起 Worker 把标签传过去）。
+    for (const l of nonApp.filter((l) => l === "other" || l === "unknown socket")) {
+      const k = D.clientKinds[l] ?? {};
+      const frames = sum(Object.fromEntries(Object.entries(k).filter(([kind]) => kind.startsWith("ws.") && kind !== "ws.open")));
+      if (frames / Math.max(1, D.byClient[l] ?? 0) > 0.5 && !k["ws.open"]) {
+        L.push(`「${l}」${pct(frames, D.byClient[l])} 是长连接的帧、没有一次 ws.open：是已经认出来的客户端的 socket（统计开启前连上的，或者 Durable Object 那边没拿到 User-Agent），不是陌生程序。`);
+      }
+    }
+    L.push("");
+  }
+
+  // 小工具同步（眼药水设置 / 当天打卡）走 REST 的读
+  const toolsReads = Object.fromEntries(Object.entries(D.clientKinds).map(([l, k]) => [l, k["rest.r.tools"] ?? 0]).filter(([, n]) => n > 0));
+  const activeHours = Math.max(1, today.hours ?? Object.keys(dayData?.hours ?? {}).length);
+  if (Object.keys(toolsReads).length) {
+    L.push("### 小工具读取（REST GET …/tools/…）", "", `共 ${fmt(sum(toolsReads))} 次（${pct(sum(toolsReads), D.total)}），按 ${activeHours} 个有数据的小时算：`, "",
+      "| 客户端 | 次数 | 每台设备每小时 |", "|---|---:|---:|");
+    for (const [l, n] of sorted(toolsReads).slice(0, 8)) L.push(`| ${l}${isOld(l) ? " ⚠️旧版" : ""} | ${fmt(n)} | ${devs[l] ? (n / devs[l] / activeHours).toFixed(1) : "–"} |`);
+    L.push("", "约定：设置每 30 分钟读一次（≤ 0.25 每 10 分钟），提醒气泡开着时每分钟读一次当天打卡；Mac ≤ 0.29.0 每 10 分钟走 REST，v0.29.1 起走长连接（不再出现在这里）。", "");
+  }
 
   // 行为
   L.push("## 行为分布", "", "| 做什么 | 次数 | 占比 | 每台设备 | 比前一天 |", "|---|---:|---:|---:|---:|");
@@ -253,7 +336,7 @@ export function buildReport({ day, dayData, daysData, feedback = [], macVersions
   }
 
   // 建议
-  const tips = suggestions({ D, P, dist, devs, oldReq, oldDev, capableOld, capable, macVersions });
+  const tips = suggestions({ D, P, dist, devs, oldReq, oldDev, capableOld, capable, macVersions, activeHours });
   L.push("## 优化建议（按数据自动给出）", "");
   tips.forEach((t, i) => L.push(`${i + 1}. ${t}`));
   L.push("");
@@ -279,7 +362,7 @@ export function buildReport({ day, dayData, daysData, feedback = [], macVersions
 }
 
 /** 规则式建议（按影响排序，最多 4 条）。 */
-export function suggestions({ D, dist, devs, oldReq, oldDev, capableOld, capable }) {
+export function suggestions({ D, dist, devs, oldReq, oldDev, capableOld, capable, activeHours = 24 }) {
   const out = [];
   const total = Math.max(1, D.total);
   const perDev = (labels) => {
@@ -319,9 +402,26 @@ export function suggestions({ D, dist, devs, oldReq, oldDev, capableOld, capable
   if (dist.devices && pres > 1600) {
     out.push({ score: Math.min(0.5, pres / 16000), text: `**在线心跳每台设备每天 ${fmt(pres)} 次**：55 秒一次、整天在线也只有 1,571 次，说明有客户端写得比约定勤（2026-12-10 的 Windows 10 秒一次就是这样）。按客户端看「每台设备」那一列找出是谁。` });
   }
+  const tools = Object.fromEntries(Object.entries(D.clientKinds ?? {}).map(([l, k]) => [l, k["rest.r.tools"] ?? 0]).filter(([, n]) => n > 0));
+  const toolsN = sum(tools);
+  if (toolsN / total > 0.03) {
+    const top = sorted(tools).slice(0, 3).map(([l, n]) => `${l}${devs[l] ? `（每台设备每小时 ${(n / devs[l] / Math.max(1, activeHours)).toFixed(1)} 次）` : ""}`).join("、");
+    const oldShare = sum(Object.fromEntries(Object.entries(tools).filter(([l]) => isOld(l)))) / toolsN;
+    out.push({
+      score: toolsN / total,
+      text: `**小工具读取（REST GET …/tools/…）占 ${pct(toolsN, total)}**，最多的是 ${top}；其中旧版占 ${pct(oldShare, 1)}。` +
+        "≤ 0.25 的网页 / Windows 每 10 分钟读一次眼药水设置、提醒气泡开着时每分钟读一次当天打卡；Mac ≤ 0.29.0 每 10 分钟走 REST（v0.29.1 起走长连接）。" +
+        "能做的：提醒升级；如果新版本也很高，查是不是提醒气泡一直开着没人点（每分钟一次）。",
+    });
+  }
   const pre = D.byCategory["CORS 预检"] ?? 0;
   if (pre / Math.max(1, D.billing.worker) > 0.05) {
-    out.push({ score: pre / D.billing.worker / 2, text: `**CORS 预检占 Worker 请求 ${pct(pre, D.billing.worker)}**：每个预检都是一个 Worker 请求。网页 / Windows 尽量用不需要预检的请求（不带自定义头、Content-Type 用 text/plain），或者确认 Access-Control-Max-Age 生效。` });
+    const who = {};
+    for (const [l, k] of Object.entries(D.clientKinds ?? {})) if (k.preflight) who[l] = k.preflight;
+    const oldPre = sum(Object.fromEntries(Object.entries(who).filter(([l]) => isOld(l))));
+    const [top, topN] = sorted(who)[0] ?? ["–", 0];
+    out.push({ score: pre / D.billing.worker / 2, text: `**CORS 预检占 Worker 请求 ${pct(pre, D.billing.worker)}**：每个预检都是一个 Worker 请求；最多的是 ${top}（${pct(topN, pre)}），旧版合计 ${pct(oldPre, pre)}。` +
+      (oldPre / pre > 0.8 ? "≤ 0.25 的写请求带 no-store，Chromium 每次都先预检（v0.26 起没有了，中转的 Access-Control-Max-Age 是 86400）：只能靠升级。" : "看看这个版本是不是有请求带了自定义头 / 非简单的 Content-Type，或者 no-store 让预检缓存失效。") });
   }
   const s5 = D.byStatus["5xx"] ?? 0;
   if (s5 / total > 0.005) out.push({ score: 0.2 + s5 / total, text: `**5xx 占 ${pct(s5, total)}**：中转出错或超了 Cloudflare 的额度。去 Cloudflare 后台看 lulupet-relay 的 Errors 和 Durable Objects 用量。` });

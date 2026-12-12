@@ -14,7 +14,7 @@ const BUDGET = {
   idle: 320 * KB, clip: 900 * KB, weather: 600 * KB, outfit: 2560 * KB, firstScreen: 1536 * KB,
   sticker: 400 * KB, total: 150 * MB,
 };
-const DIRS = ['sprites', 'stickers'];
+const DIRS = ['sprites', 'stickers', 'outfits'];
 const CHARACTERS = ['lulu', 'lumei'];
 
 const manifestBytes = readFileSync(join(ASSETS, 'manifest.json'));
@@ -22,7 +22,7 @@ const manifest = JSON.parse(manifestBytes.toString('utf8'));
 const sizeCache = new Map();
 
 function file(rel) {
-  assert.match(rel, /^(sprites|stickers)\/[A-Za-z0-9_.-]+\.webp$/, `safe relative path: ${rel}`);
+  assert.match(rel, /^(sprites|stickers|outfits)\/[A-Za-z0-9_.-]+\.webp$/, `safe relative path: ${rel}`);
   const data = readFileSync(join(ASSETS, rel));
   sizeCache.set(rel, data.length);
   return data;
@@ -63,7 +63,7 @@ test('manifest shape (v2)', () => {
   assert.equal(manifest.version, 2);
   assert.equal(manifest.frameHeight, 240);
   for (const k of ['modes', 'clips', 'characters', 'couples', 'reactions', 'toolClips', 'sounds', 'stickers',
-    'stickerGroups', 'thumbs', 'defaultFavorites', 'changelog', 'totalBytes']) {
+    'stickerGroups', 'thumbs', 'outfitThumbs', 'defaultFavorites', 'changelog', 'totalBytes']) {
     assert.ok(k in manifest, k);
   }
   assert.deepEqual(Object.keys(manifest.characters).sort(), CHARACTERS);
@@ -190,6 +190,7 @@ function referencedFiles() {
     ...Object.values(manifest.clips).map((c) => c.file),
     ...manifest.stickers.map((s) => s.file),
     manifest.thumbs.file,
+    ...Object.values(manifest.outfitThumbs).map((t) => t.file),   // v0.30 造型衣橱 (web/tests/wardrobe.test.mjs)
   ]);
 }
 

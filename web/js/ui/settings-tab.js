@@ -55,14 +55,15 @@ export function segmented(label, options, value, onPick) {
 }
 
 export function createSettingsTab({ config, me, seatInfo, editConnection, leaveRelay = () => {}, setCharacter = () => {}, placeWindow, canPlaceWindow, openTodos, openChangelog, todoCount, version, appVersion = () => null, onPrefs, downloadAll, intimate, friendFirst = () => false,
-  backdrop, layout, canChooseLayout, setLayout, canChooseBackdrop = () => false, modeSection = () => null, minimal = false, groupSection = () => null }) {
+  backdrop, layout, canChooseLayout, setLayout, canChooseBackdrop = () => false, modeSection = () => null, minimal = false, groupSection = () => null,
+  outfitLabel = () => "", openWardrobe = null }) {
   const el = h("div.settings");
   let visible = false;
   let showAllStickers = false;
   const section = (title, ...children) => h("section.set-section", h("h3.set-title", title), children);
   const row = (label, ...right) => h("div.set-row", h("span.set-label", label), h("span.set-right", right));
   const note = (text) => h("div.set-note", text);
-  initPush(config);
+  initPush(config, () => render());   // 噜噜中转: the relay's push key arrives a moment later
 
   function connection() {
     // 一个人用: no pair yet; 「和 TA 配对…」 opens the usual pairing form (js/ui/setup.js)
@@ -96,17 +97,24 @@ export function createSettingsTab({ config, me, seatInfo, editConnection, leaveR
       h("div.set-actions", h("button.pill-btn", { type: "button", onclick: editConnection }, "改连接设置…")));
   }
 
+  /** v0.30: 「造型」 row → 👗 造型衣橱 (pictures of every outfit). */
+  const outfitRow = () => (openWardrobe ? row("造型", h("span.wd-row",
+    h("span.wd-row-label", outfitLabel() || ""),
+    h("button.pill-btn", { type: "button", onclick: () => openWardrobe() }, "👗 造型衣橱…"))) : null);
+
   function meSection() {
     const s = seatInfo();
     if (config.server === "solo") {
       return section("我",
         row("角色", segmented("角色", [{ value: "lulu", label: "噜噜" }, { value: "lumei", label: "噜妹" }], s.character, (v) => { if (v !== s.character) setCharacter(v); })),
         row("模式", MODE.solo),
-        note("换角色会重新打开页面。造型在 🍊 菜单 →「选择造型」里换。"));
+        outfitRow(),
+        note("换角色会重新打开页面。造型在「造型衣橱」里看着图挑，🍊 菜单 →「选择造型」也能换。"));
     }
     return section("我",
       row("角色", `我是${nameOf(s.character)}`),
       row("模式", MODE[s.mode] ?? "情侣"),
+      outfitRow(),
       s.mode === "friend" ? note("朋友模式：可以选同一个角色；朋友动作优先，亲密动作也能用。") : null,
       row("城市", s.place?.name ?? "还没设置"),
       note("角色、模式和城市跟着家里的 Mac 走（Mac 上 🍊 → 设置 → 通用）。"));

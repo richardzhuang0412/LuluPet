@@ -28,10 +28,12 @@
 import { createRelay, SqlStore, HOSTED_ID, PAIR_CODE, RETRY_AFTER_S, THROTTLE_HEADER } from "../../core/relay.js";
 import { socketRoute, admitSocket, refusal, newSocketState, onFrame, onSocketGone, PING, PONG } from "../../core/socket.js";
 import {
-  StatsStore, sealBatch, describeRequest, recordRequest, clientOf, tokenMatches, bearer, prehash, STATS_PATH, TZ_OFFSET_MS,
+  StatsStore, sealBatch, describeRequest, recordRequest, clientOfRequest, tokenMatches, bearer, prehash, STATS_PATH, TZ_OFFSET_MS,
 } from "../../core/stats.js";
 import { FeedbackStore, feedbackRoute, FEEDBACK_CORS, FEEDBACK_LIMITS } from "../../core/feedback.js";
 import { THROTTLE_MEMO_MS, throttle, collector } from "./isolate.js";
+import { PushSender, vapidFromEnv } from "../../core/push.js";
+import { PUSH_KEY_PATH } from "../../core/relay.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -123,6 +125,11 @@ async function route(request, env, url) {
   const done = (res, status = res.status, extra = {}) => ({ res, status, throttle: null, memo: false, ...extra });
   if (request.method === "OPTIONS") return done(new Response(null, { status: 204, headers: CORS }));
   if (url.pathname === "/" || url.pathname === "/_relay/health") return done(json(200, { ok: true, service: "lulupet-relay" }));
+  if (url.pathname === PUSH_KEY_PATH) {
+    // v0.30 (§40): answered here, without waking any Durable Object; 404 while the VAPID secrets are not installed
+    const vapid = vapidFromEnv(env);
+    return done(vapid ? json(200, { publicKey: vapid.publicKey }, { "Cache-Control": "public, max-age=3600" }) : json(404, { error: "Not found" }));
+  }
   const m = /^\/(pairs|groups)\/([^/]+?)(?:\.json$|\/)/.exec(url.pathname);
   const ids = m?.[1] === "groups" || env.RELAY_MODE !== "compat" ? HOSTED_ID : PAIR_CODE;
   const sock = socketRoute(url.pathname);
@@ -138,6 +145,8 @@ async function route(request, env, url) {
       const headers = new Headers(request.headers);
       headers.set("x-relay-ip", request.headers.get("cf-connecting-ip") ?? "?");
       if (statsOn(env) && request.cf?.country) headers.set("x-relay-country", request.cf.country);   // §38: frames' country
+      // §38 (v0.29.1): the frames' client as the Worker sees it (tag or User-Agent), so the object needs neither
+      if (statsOn(env)) headers.set("x-relay-client", clientOfRequest(request.headers, url));
       res = await stub.fetch(new Request(request, { headers }));
     } catch (e) {
       res = unavailable(e);
@@ -276,6 +285,16 @@ function sseOverSocket(res) {
   return new Response(body, { status: 200, headers: SSE_HEADERS });
 }
 
+/**
+ * The network the push sender uses. `PUSH_FAKE_ORIGIN` (local tests only: must be http://127.0.0.1:<port>) sends every
+ * push to that origin instead of the push service, same path (worker/test: a fake push service that decrypts).
+ */
+export function pushFetch(env) {
+  const fake = typeof env?.PUSH_FAKE_ORIGIN === "string" && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(env.PUSH_FAKE_ORIGIN) ? env.PUSH_FAKE_ORIGIN : null;
+  if (!fake) return (url, init) => fetch(url, init);
+  return (url, init) => { const u = new URL(url); return fetch(fake + u.pathname + u.search, { ...init, headers: { ...init.headers, "x-push-host": u.host } }); };
+}
+
 /** One pair or one group (the class name stays PairRelay: renaming a Durable Object class needs a migration). Its
  * SQLite database holds only that room's rows. */
 export class PairRelay {
@@ -300,6 +319,16 @@ export class PairRelay {
       statsSink: statsOn(env) ? (raw) => { const p = sendStats(env, raw); try { ctx.waitUntil(p); } catch { /* still runs */ } } : null,
     });
     this.statsOn = statsOn(env);
+    // v0.30 (§40): Web Push to the recipient's browsers, sent from this object in ctx.waitUntil (only with the VAPID
+    // secrets installed: scripts/relay_push_setup.sh)
+    const vapid = vapidFromEnv(env);
+    if (vapid) {
+      PushSender.attach(this.relay, {
+        vapid, fetch: pushFetch(env),
+        waitUntil: (p) => { try { ctx.waitUntil(p); } catch { /* still runs */ } },
+        statsSink: this.statsOn ? (raw) => { const p = sendStats(env, raw); try { ctx.waitUntil(p); } catch { /* still runs */ } } : null,
+      });
+    }
   }
 
   /** The Worker's SSE bridges (attachments without `ws: 1`). */
@@ -357,7 +386,7 @@ export class PairRelay {
       this.ctx.acceptWebSocket(server);
       server.serializeAttachment(newSocketState({
         ...route, ip: request.headers.get("x-relay-ip") ?? "?", now: Date.now(),
-        client: this.statsOn ? clientOf(request.headers.get("user-agent")) : null, country: request.headers.get("x-relay-country"),
+        client: this.statsOn ? (request.headers.get("x-relay-client") || clientOfRequest(request.headers, new URL(request.url))) : null, country: request.headers.get("x-relay-country"),
       }));
       return new Response(null, { status: 101, webSocket: client });
     }

@@ -106,3 +106,12 @@ test("presence.js: v2 arguments absent → v1 bodies byte for byte", () => {
   assert.equal(v2.pose, "dnd");
   assert.equal(v2.app, undefined);
 });
+
+test("§42 staleDays: shared vector (Mac: EyeDrops.staleDays)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const v = JSON.parse(readFileSync(new URL("./vectors/eyedrops-prune.json", import.meta.url), "utf8"));
+  assert.equal(E.REMOTE_KEEP_DAYS, v.remoteKeepDays);
+  for (const c of v.cases) assert.deepEqual(E.staleDays(c.keys, c.now, c.tz, c.keepDays), c.stale, c.name);
+  assert.deepEqual(E.staleDays(null, 0, LA), [], "not a list");
+  assert.ok(E.REMOTE_KEEP_DAYS >= 14, "never deletes a day the local mirror (14 days) still shows");
+});

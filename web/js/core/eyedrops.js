@@ -94,6 +94,20 @@ export function dayKey(ms, tz) {
   return dayString(ms, tz);
 }
 
+/**
+ * upgrade-compat §42: days of check-ins kept on the server. Nothing reads a day older than 14 (the local mirror); once a
+ * day the active device deletes remote `days/<day>` older than this (the relay itself drops > 90 days).
+ */
+export const REMOTE_KEEP_DAYS = 30;
+export const PRUNE_EVERY_MS = 86_400_000;
+
+/** The well-formed day keys of `keys` before the local day `keepDays` days ago (that day is kept), sorted. Mac twin:
+ *  `EyeDrops.staleDays`; shared vector web/tests/vectors/eyedrops-prune.json. */
+export function staleDays(keys, now, tz, keepDays = REMOTE_KEEP_DAYS) {
+  const cutoff = dayString(now - keepDays * 86_400_000, tz);
+  return (Array.isArray(keys) ? keys : []).filter((k) => typeof k === "string" && parseDay(k) && k < cutoff).sort();
+}
+
 /** The instant of `time` on local `day` in `tz` (skipped time → the jump; repeated time → first). null if malformed. */
 export function slotInstant(day, time, tz) {
   const d = parseDay(day), m = parseTime(time);

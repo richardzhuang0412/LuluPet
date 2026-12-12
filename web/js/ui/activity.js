@@ -50,5 +50,12 @@ export function isActive() {
   return !document.hidden || Date.now() - lastInput < INPUT_WINDOW_MS;
 }
 
+/** ms of the last real input this page can see (IdleDetector: "now" while the user is active anywhere); 0 = unknown.
+ *  自定义提醒 renews its claim on a reminder only while this is within 3 minutes (js/core/devices.js ACTIVE_WINDOW_MS). */
+export function lastActiveAt() {
+  if (detector) return detector.userState === "active" && detector.screenState === "unlocked" ? Date.now() : 0;
+  return lastInput;
+}
+
 /** fn(active) when the IdleDetector reports a change (only with the permission). */
 export function onActiveChange(fn) { listeners.add(fn); }

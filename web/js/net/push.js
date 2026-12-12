@@ -3,16 +3,21 @@
 // TA's messages and my eye drops to it while I'm away from the Mac / this page. sw.js shows them.
 //
 //   const push = createPush({config, deviceId, store});
-//   push.support()             → "ok" | "no-key" | "ios-install" | "unsupported"
+//   push.support()             → "ok" | "no-key" | "ios-install" | "unsupported" | "app"
 //   push.status()              → {on, prefs}
 //   await push.enable(prefs?)  → needs a user gesture (permission prompt); throws Error with a Chinese message
 //   await push.disable()
 //   await push.setPrefs(patch)
 //   await push.refresh()       → at startup: re-stores a renewed subscription, forgets a lost one ("lost" | "ok" | "off")
 //   push.watchVisibility()     → phones only: `vis` = {hidden, at} so the server pushes while the page is frozen
+//
+// v0.30 (§40) 噜噜中转: the relay sends the pushes itself, with its own VAPID key (fetchRelayPushKey: GET
+// <relay>/_relay/push/key, cached). The record is the same minus `ua` / `tz` (the relay rules refuse them; no eye-drop
+// pushes there), and while push is on the pair key is kept in IndexedDB for sw.js (push-keys.js).
 
-import { createPairDb } from "./pair-db.js";
+import { createPairDb, isHostedConfig } from "./pair-db.js";
 import { VAPID_PUBLIC_KEY } from "./vapid.js";
+import { savePairKey, clearPairKey } from "./push-keys.js";
 
 export const KEY_PREFIX = 16;
 export const DEFAULT_PREFS = Object.freeze({ messages: true, reminders: true, eyedrops: true, onlyWhenAway: true, dnd: "silent" });
@@ -36,7 +41,8 @@ export function isPhoneDevice(nav) {
 }
 
 /** What the settings section can offer. iOS only has Web Push in a home-screen app (iOS 16.4+). */
-export function supportOf({ key, nav, standalone, hasPush }) {
+export function supportOf({ key, nav, standalone, hasPush, app = false }) {
+  if (app) return "app";   // the Windows / Linux / Android / iOS app (window.luluDesktop): no Web Push in Electron / WebViews
   if (!key) return "no-key";
   if (isIOS(nav) && !standalone) return "ios-install";
   return hasPush ? "ok" : "unsupported";
@@ -49,8 +55,22 @@ export function cleanPrefs(p) {
     onlyWhenAway: o.onlyWhenAway !== false, dnd: o.dnd === "skip" ? "skip" : "silent" };
 }
 
-/** The record stored for the server (functions/src/rules.js decodeSub). No pair code: it's in the path already. */
-export function subscriptionRecord({ json, deviceId, phone, tz, ua, prefs, now, key }) {
+/**
+ * The record stored for the server (functions/src/rules.js decodeSub; hosted: relay/core/push.js). No pair code: it's in
+ * the path already. Hosted: no `ua`, no `tz`, eye drops off (the relay has no eye-drop pushes).
+ */
+export function subscriptionRecord({ json, deviceId, phone, tz, ua, prefs, now, key, hosted = false }) {
+  if (hosted) {
+    return {
+      endpoint: json.endpoint,
+      keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+      device: deviceId,
+      phone: !!phone,
+      at: now,
+      key: String(key).slice(0, KEY_PREFIX),
+      prefs: { ...cleanPrefs(prefs), eyedrops: false },
+    };
+  }
   return {
     endpoint: json.endpoint,
     keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
@@ -77,8 +97,35 @@ function shortUA(nav) {
   return `${br} · ${os}`;
 }
 
-export function createPush({ config, deviceId, store, fetch, key = VAPID_PUBLIC_KEY, nav = globalThis.navigator, now = () => Date.now() }) {
+/** Store key of the relay's VAPID public key: {url, key, at}. */
+export const RELAY_KEY_STORE = "pushRelayKey";
+export const RELAY_KEY_MAX_AGE_MS = 86_400_000;
+
+/**
+ * The hosted relay's VAPID public key: cached for a day; "" when the relay sends no pushes (404); the cached one (or
+ * "") when it cannot be asked right now.
+ */
+export async function fetchRelayPushKey({ relayURL, store, fetch = globalThis.fetch, now = () => Date.now() }) {
+  const cached = store.get(RELAY_KEY_STORE, null);
+  if (cached && cached.url === relayURL && now() - cached.at < RELAY_KEY_MAX_AGE_MS) return cached.key;
+  try {
+    const r = await fetch(`${relayURL}/_relay/push/key`, { cache: "no-store" });
+    if (r.status === 404) { store.set(RELAY_KEY_STORE, { url: relayURL, key: "", at: now() }); return ""; }
+    if (!r.ok) throw new Error(String(r.status));
+    const k = (await r.json())?.publicKey;
+    const key = typeof k === "string" && /^B[A-Za-z0-9_-]{86}$/.test(k) ? k : "";
+    store.set(RELAY_KEY_STORE, { url: relayURL, key, at: now() });
+    return key;
+  } catch {
+    return cached?.url === relayURL ? cached.key : "";
+  }
+}
+
+export function createPush({ config, deviceId, store, fetch, key = VAPID_PUBLIC_KEY, nav = globalThis.navigator, now = () => Date.now(), idb = globalThis.indexedDB }) {
   const fb = createPairDb(config, { fetch });
+  const hosted = isHostedConfig(config);
+  // 噜噜中转: sw.js opens the sealed pushes with the pair key (kept only while push is on)
+  const keepKey = () => (hosted ? savePairKey(config, idb).catch(() => false) : Promise.resolve(false));
   const path = (id) => `push/${config.seat}/${id}`;
   const saved = () => { const s = store.get(STORE_KEY, null); return s && typeof s.subId === "string" ? s : null; };
   const save = (s) => (s ? store.set(STORE_KEY, s) : store.remove(STORE_KEY));
@@ -94,7 +141,7 @@ export function createPush({ config, deviceId, store, fetch, key = VAPID_PUBLIC_
   async function store1(sub, prefs) {
     const json = sub.toJSON();
     const subId = await subIdFor(json.endpoint);
-    const rec = subscriptionRecord({ json, deviceId, phone: isPhoneDevice(nav), tz: tz(), ua: shortUA(nav), prefs, now: now(), key });
+    const rec = subscriptionRecord({ json, deviceId, phone: isPhoneDevice(nav), tz: tz(), ua: shortUA(nav), prefs, now: now(), key, hosted });
     await fb.put(path(subId), rec);
     const old = saved();
     if (old && old.subId !== subId) await fb.del(path(old.subId)).catch(() => {});
@@ -110,7 +157,7 @@ export function createPush({ config, deviceId, store, fetch, key = VAPID_PUBLIC_
     support() {
       const standalone = typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches || nav?.standalone === true;
       const hasPush = typeof globalThis.PushManager === "function" && !!nav?.serviceWorker && typeof globalThis.Notification === "function";
-      return supportOf({ key, nav, standalone, hasPush });
+      return supportOf({ key, nav, standalone, hasPush, app: !!globalThis.window?.luluDesktop });
     },
 
     status() {
@@ -131,6 +178,7 @@ export function createPush({ config, deviceId, store, fetch, key = VAPID_PUBLIC_
         if (have.length !== want.length || have.some((b, i) => b !== want[i])) { await sub.unsubscribe().catch(() => {}); sub = null; }
       }
       sub = sub ?? await subscribe(reg);
+      await keepKey();
       await store1(sub, prefs);
       this.watchVisibility();
     },
@@ -140,12 +188,13 @@ export function createPush({ config, deviceId, store, fetch, key = VAPID_PUBLIC_
       save(null);
       try { const reg = await registration(); await (await reg.pushManager.getSubscription())?.unsubscribe(); } catch { /* gone already */ }
       if (s) await fb.del(path(s.subId)).catch(() => {});
+      if (hosted) await clearPairKey(idb);
     },
 
     async setPrefs(patch) {
       const s = saved();
       if (!s) return;
-      const prefs = cleanPrefs({ ...s.prefs, ...patch });
+      const prefs = cleanPrefs({ ...s.prefs, ...patch, ...(hosted ? { eyedrops: false } : {}) });
       save({ ...s, prefs });
       await fb.put(`${path(s.subId)}/prefs`, prefs);   // PUT prefs → the server re-indexes eye-drop seats
     },
@@ -161,8 +210,10 @@ export function createPush({ config, deviceId, store, fetch, key = VAPID_PUBLIC_
         if (!sub) {
           save(null);
           await fb.del(path(s.subId)).catch(() => {});
+          if (hosted) await clearPairKey(idb);
           return "lost";
         }
+        await keepKey();
         if (sub.endpoint !== s.endpoint || s.key !== String(key).slice(0, KEY_PREFIX)) await store1(sub, s.prefs);
         this.watchVisibility();
         return "ok";

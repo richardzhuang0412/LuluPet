@@ -76,6 +76,20 @@ public struct SpriteCatalog: Sendable {
         OutfitIndex.regular(outfits(for: character), trials: trials(for: character))
     }
 
+    /// v0.30 outfits.json `since`: the version that added each outfit (造型衣橱 「新」).
+    public func since(for character: Role) -> [String: String] {
+        OutfitIndex.since(outfitIndexData(character))
+    }
+
+    /// v0.30 造型衣橱 thumbnail (`<root>/../OutfitThumbs/<character>/<outfit>.png`, tools/build_outfit_thumbs.py);
+    /// nil when it was not built (the window then decodes the idle clip's first frame).
+    public func thumbnailURL(_ character: Role, outfit: String) -> URL? {
+        guard ClipIndex.isSafe(outfit) else { return nil }
+        let url = root.deletingLastPathComponent().appendingPathComponent("OutfitThumbs")
+            .appendingPathComponent(character.rawValue).appendingPathComponent(outfit + ".png")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     private func outfitIndexData(_ character: Role) -> Data? {
         try? Data(contentsOf: root.appendingPathComponent(character.rawValue).appendingPathComponent("outfits.json"))
     }

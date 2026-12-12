@@ -9,7 +9,9 @@
 //
 // Pieces (transport-agnostic; Node ≥ 22 and Cloudflare Workers both have WebCrypto):
 //   clientOf(ua)            User-Agent → "mac b1234" | "windows 0.28.1" | "linux 0.28.1" | "ios app" | "android app" |
-//                           "web" | "web mobile" | "other"
+//                           "web" | "web mobile" | "bot" | "script <tool>" | "unknown …"
+//   clientOfRequest(h, url) the client's own tag (X-LuluPet-Client header / `?c=`, v0.29.1: "mac 0.29.1", "web 0.29.1",
+//                           …) when there is a valid one, else clientOf(User-Agent)
 //   kindOf(transport, method, segs, root)   → "rest.w.presence", "ws.r.messages", "sse.messages", …
 //   StatsCollector          in-memory counters of one process / isolate; take() → a raw batch (ids in clear, memory only)
 //   tallyFrame / socketBatch  per-socket counters kept in the socket's state (the Durable Object's attachment, so they
@@ -54,28 +56,77 @@ const isDay = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !
 // ---- what a request is ----
 
 /**
- * The client of a request, from its User-Agent (nothing else is looked at):
+ * The client of a request, from its User-Agent (clientOfRequest prefers the client's own tag):
  *   Mac app       URLSession's default "LuluPet/<CFBundleVersion> CFNetwork/… Darwin/…": the build number (git commit
  *                 count, scripts/build_app.sh) → "mac b<N>"; scripts/relay_daily_report.mjs maps it to a version
  *   Windows/Linux Electron's default "… <name>/<app version> Chrome/… Electron/…" (app version = VERSION, written into
  *                 the packaged package.json by scripts/windows_installers.sh / linux_installers.sh)
  *   Android app   WebView ("; wv)")             iOS app  WKWebView (iPhone / iPad without "Safari/")
  *   browsers      "web" (desktop) / "web mobile"
+ *   a "LuluPet-<Platform>/<x.y.z>" token anywhere → that platform and version
+ *   not an app    "bot" (crawlers, scanners, headless browsers), "script <curl|node|python|go|java|…>" (HTTP libraries,
+ *                 command-line tools), "unknown cfnetwork" (another Apple program), "unknown empty" (no User-Agent),
+ *                 "unknown" (anything else). Before v0.29.1 all of these were one "other" (old days keep that label).
  */
 export function clientOf(ua) {
-  ua = String(ua ?? "");
+  ua = String(ua ?? "").trim();
   let m = /^LuluPet\/(\d{1,7})\s+CFNetwork\//.exec(ua);
   if (m) return `mac b${m[1]}`;
   if (/^LuluPet[/ ]/.test(ua) && /CFNetwork\//.test(ua)) return "mac dev";
+  m = /\bLuluPet-(Mac|Windows|Linux|Android|iOS|Web)\/(\d{1,4}\.\d{1,4}\.\d{1,4})\b/.exec(ua);   // case matters: Electron's "lulupet-windows/…" is the package name
+  if (m) return tagLabel(m[1].toLowerCase(), m[2], ua);
   if (/\bElectron\//.test(ua)) {
     const os = /\(Windows/.test(ua) ? "windows" : /Linux|X11|CrOS/.test(ua) ? "linux" : /Macintosh/.test(ua) ? "electron-mac" : "electron";
-    m = /\/(\d{1,3}\.\d{1,3}\.\d{1,3})\s+Chrome\/\S+\s+Electron\//.exec(ua);
+    m = /\/(\d{1,3}\.\d{1,3}\.\d{1,3})(?:[-+][\w.]{1,20})?\s+Chrome\/\S+\s+Electron\//.exec(ua);
     return m ? `${os} ${m[1]}` : os;
   }
+  if (!ua) return "unknown empty";
+  if (BOT_UA.test(ua)) return "bot";
   if (/Android/.test(ua) && /; wv\)/.test(ua)) return "android app";
   if (/AppleWebKit\//.test(ua) && !/Safari\//.test(ua) && /\b(iPhone|iPad|iPod)\b|Macintosh/.test(ua) && !/Chrome|CriOS|FxiOS/.test(ua)) return "ios app";
   if (/^Mozilla\/5\.0/.test(ua)) return /Mobile|Android|iPhone|iPad|iPod/.test(ua) ? "web mobile" : "web";
-  return "other";
+  for (const [name, re] of SCRIPT_UA) if (re.test(ua)) return `script ${name}`;
+  if (/CFNetwork\//.test(ua)) return "unknown cfnetwork";
+  return "unknown";
+}
+const BOT_UA = /bot\b|bot\/|crawl|spider|slurp|scanner|zgrab|masscan|nmap|censys|expanse|nuclei|Headless|PhantomJS|facebookexternalhit/i;
+const SCRIPT_UA = [
+  ["curl", /^curl\//i], ["wget", /^Wget\//i], ["node", /^(node|undici|node-fetch|axios|got)\b/i],
+  ["python", /python|aiohttp|httpx|urllib/i], ["go", /^Go-http-client\//], ["java", /^(okhttp|Java\/|Apache-HttpClient|Dalvik\/)/i],
+  ["deno", /^Deno\//], ["bun", /^Bun\//], ["postman", /PostmanRuntime|insomnia/i], ["powershell", /PowerShell/i],
+];
+
+/** v0.29.1: platform of a client's own tag → label (the same labels clientOf gives, plus the version). */
+const TAG_PLATFORMS = { mac: "mac", windows: "windows", linux: "linux", android: "android app", ios: "ios app", web: "web" };
+function tagLabel(platform, version, ua) {
+  const p = TAG_PLATFORMS[platform];
+  if (!p) return null;
+  const label = p === "web" && /Mobile|Android|iPhone|iPad|iPod/.test(String(ua ?? "")) ? "web mobile" : p;
+  return `${label} ${version}`;
+}
+
+/** The header a non-browser client (the Mac app) names itself with: "X-LuluPet-Client: mac/0.29.1". */
+export const CLIENT_HEADER = "x-lulupet-client";
+/**
+ * …and the query parameter a page names itself with when it opens a socket (`/pairs/<id>/ws?c=web-0.29.1`): a browser
+ * cannot put a header on a WebSocket, and a custom header on fetch() would cost a CORS preflight. Relays ignore query
+ * parameters they do not know (core/relay.js parseQuery), so a new client on an older relay is not bothered by it.
+ */
+export const CLIENT_PARAM = "c";
+
+/** "mac/0.29.1", "web-0.29.1", "android-0.29.1" … → label; null when it is not such a tag (platform + version only). */
+export function clientTag(tag, ua = null) {
+  const m = /^(mac|windows|linux|android|ios|web)[-/](\d{1,4}\.\d{1,4}\.\d{1,4})$/.exec(String(tag ?? "").trim().toLowerCase());
+  return m ? tagLabel(m[1], m[2], ua) : null;
+}
+
+/**
+ * The client of an HTTP request or socket upgrade: the client's own valid tag (CLIENT_HEADER, else `?c=`), else
+ * clientOf(User-Agent). `headers` = Headers or anything with get(name); `url` = a URL (or null).
+ */
+export function clientOfRequest(headers, url = null) {
+  const ua = headers?.get?.("user-agent") ?? null;
+  return clientTag(headers?.get?.(CLIENT_HEADER), ua) ?? clientTag(url?.searchParams?.get(CLIENT_PARAM), ua) ?? clientOf(ua);
 }
 
 /** "mac b1234" → "mac"; "windows 0.28.1" → "windows"; "web mobile" → "web". */
@@ -139,7 +190,7 @@ const SOCKET_ROUTE = /^\/(pairs|groups)\/([^/]+)\/ws$/;
  * room, device}. Reads the body only of a presence write, and of that only `device`.
  */
 export async function describeRequest(request, url = new URL(request.url)) {
-  const client = clientOf(request.headers.get("user-agent"));
+  const client = clientOfRequest(request.headers, url);
   const method = request.method.toUpperCase();
   const base = { section: "-", client, room: null, device: null };
   if (method === "OPTIONS") return { ...base, kind: "preflight" };
@@ -251,7 +302,8 @@ export class StatsCollector {
  * hibernation). Returns true when the socket should send its counters now (socketBatch).
  */
 export function tallyFrame(state, { kind, status, device = null, client = null, country = null }, now) {
-  const st = (state.st ??= { c: clean(client ?? "other"), cc: country && /^[A-Z]{2}$/.test(country) ? country : null, h: {}, d: [] });
+  // no label from the upgrade (a socket older than the statistics): "unknown socket" (was "other" before v0.29.1)
+  const st = (state.st ??= { c: clean(client ?? "unknown socket"), cc: country && /^[A-Z]{2}$/.test(country) ? country : null, h: {}, d: [] });
   const { day, hour } = dayHour(now);
   const hk = `${day}|${hour}`;
   const h = (st.h[hk] ??= {});

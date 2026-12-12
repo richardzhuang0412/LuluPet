@@ -24,6 +24,18 @@ func runRoomSocketTests() async {
     check(RelaySocketFrames.socketURL(databaseURL: "http://127.0.0.1:8787", section: "groups", id: "abc")?.absoluteString == "ws://127.0.0.1:8787/groups/abc/ws",
           "socket: http → ws, groups")
     check(RelaySocketFrames.socketURL(databaseURL: "relay.example", section: "pairs", id: "abc") == nil, "socket: not an http(s) URL → none")
+
+    // §38 (v0.29.1): the Mac names platform + version to 噜噜中转, nothing else
+    check(RelayClientTag.value(version: "0.29.1") == "mac/0.29.1", "client tag: mac/<version>")
+    check(RelayClientTag.value(version: nil) == nil && RelayClientTag.value(version: "dev") == nil && RelayClientTag.value(version: "0.29") == nil
+          && RelayClientTag.value(version: "0.29.1 (500)") == nil, "client tag: only x.y.z")
+    let savedVersion = RelayClientTag.version
+    RelayClientTag.version = "0.29.1"
+    let up = RelayClientTag.request(URL(string: "wss://relay.example/pairs/abc/ws")!)
+    check(up.value(forHTTPHeaderField: "X-LuluPet-Client") == "mac/0.29.1" && up.url?.query == nil, "client tag: on the socket upgrade as a header")
+    RelayClientTag.version = "dev"
+    check(RelayClientTag.request(URL(string: "wss://relay.example/pairs/abc/ws")!).value(forHTTPHeaderField: "X-LuluPet-Client") == nil, "client tag: none without a version")
+    RelayClientTag.version = savedVersion
     let base = "http://127.0.0.1:8787/"
     func route(_ s: String) -> (String, String?)? {
         RelaySocketFrames.route(URL(string: s)!, databaseURL: base, section: "pairs", id: "rid").map { ($0.path, $0.query) }
@@ -230,6 +242,15 @@ private func runRoomSocketIntegration() async {
         let first = try? await room.send("PUT", "read/lumei", json: ["ts": 1], headers: ["if-match": "null_etag"])
         let second = try? await room.send("PUT", "read/lumei", json: ["ts": 2], headers: ["if-match": "null_etag"])
         check(first?.status == 200 && second?.status == 412 && second?.etag != nil, "\(mode): if-match null_etag → 200, then 412 + ETag")
+
+        // v0.29.1: the eye-drop tool sync goes through the room too (over the socket when there is one: the HTTP
+        // check below stays at 0), sealed as before.
+        let tools = ToolsSync(client: a, seat: .lulu)
+        if let s = EyeDropsSettings(json: ["enabled": true, "times": ["08:00"], "at": 1_765_000_000_000, "device": "D"]) {
+            do { try await tools.putSettings(s) } catch { check(false, "\(mode): tools put \(error)") }
+        }
+        let back = try? await tools.getSettings()
+        check(back?.times == ["08:00"], "\(mode): tools settings round trip (\(String(describing: back?.times)))")
 
         let c = await relay.counters()
         if ws {

@@ -57,6 +57,8 @@ final class SettingsWindow: NSWindow {
         /// saved config is not on the relay (no button).
         /// v0.29 「💬 意见反馈…」 at the bottom of 通用; nil = no button.
         var openFeedback: (() -> Void)? = nil
+        /// v0.30 「👗 打开造型衣橱…」 in 通用 (造型 section); nil = no row.
+        var openWardrobe: (() -> Void)? = nil
         var deleteHostedData: (() -> Void)? = nil
     }
 
@@ -84,6 +86,7 @@ final class SettingsWindow: NSWindow {
 
     /// Hidden `--demo-settings-tools`: open on the 小工具 page (snapshots).
     nonisolated(unsafe) static var demoToolsPage = false
+    nonisolated(unsafe) static var demoCustomReminders = false
     /// Hidden `--demo-settings-storage`: open on the 存储 page (snapshots).
     nonisolated(unsafe) static var demoStoragePage = false
 
@@ -113,6 +116,7 @@ final class SettingsWindow: NSWindow {
             city: prefs.city,
             deleteHostedData: prefs.deleteHostedData,
             openFeedback: prefs.openFeedback,
+            openWardrobe: prefs.openWardrobe,
             onPageChange: { [weak self] in self?.fitToContent() },
             onSave: { [weak self] config in
                 self?.onSave?(config)
@@ -180,6 +184,8 @@ private struct SettingsView: View {
     let deleteHostedData: (() -> Void)?
     /// v0.29 「💬 意见反馈…」; nil = no row.
     let openFeedback: (() -> Void)?
+    /// v0.30 「👗 打开造型衣橱…」; nil = no row.
+    let openWardrobe: (() -> Void)?
     /// The page changed: the window fits itself to the new page.
     var onPageChange: () -> Void = {}
     let onSave: (AppConfig) -> Void
@@ -382,6 +388,19 @@ private struct SettingsView: View {
                 .disabled(!prefs.soundEnabled)
             }
 
+            if let openWardrobe {
+                Divider().padding(.vertical, -4)
+                section("造型") {
+                    HStack(spacing: 8) {
+                        Text("看看\(petName)所有造型的样子，挑一套穿上、固定，或者设置自动换装。")
+                            .font(.system(size: 12, design: .rounded))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button("👗 " + Wardrobe.openMenuTitle, action: openWardrobe).controlSize(.small)
+                    }
+                }
+            }
+
             if let openFeedback {
                 Divider().padding(.vertical, -4)
                 section("意见反馈") {
@@ -502,6 +521,10 @@ final class ToolsPrefsModel: ObservableObject {
         }
     }
 
+    /// v0.30: shared with my other devices (paired), or only on this Mac (solo).
+    var customRemindersSynced: Bool { access.customRemindersSynced() }
+    func refreshCustomReminders() { access.refreshCustomReminders() }
+
     init(_ access: PersonalToolsController.SettingsAccess) {
         self.access = access
         bag = access.changed.sink { [weak self] in self?.objectWillChange.send() }
@@ -510,7 +533,7 @@ final class ToolsPrefsModel: ObservableObject {
 
 private struct ToolsPage: View {
     @ObservedObject var model: ToolsPrefsModel
-    @State private var showCustomReminders = false
+    @State private var showCustomReminders = SettingsWindow.demoCustomReminders   // --demo-settings-custom-reminders (snapshots)
     /// v0.18 眼药水 (EyeDropsController's model; one per app).
     @ObservedObject var eyedrops: EyeDropsPanelModel = .shared
     private static let accent = Color(red: 0.91, green: 0.54, blue: 0.29)
@@ -580,7 +603,9 @@ private struct ToolsPage: View {
                     Spacer(minLength: 0)
                     Button("管理…") { showCustomReminders = true }
                 }
-                hint("自己写提醒什么，按间隔或每天定时，比如「休息一下」「吃药」。只存在这台 Mac 上")
+                hint(model.customRemindersSynced
+                     ? "自己写提醒什么，按间隔或每天定时，比如「休息一下」「吃药」。和你的网页版 / Windows / 手机同步，只在你正在用的那台上提醒"
+                     : "自己写提醒什么，按间隔或每天定时，比如「休息一下」「吃药」。一个人模式：只在这台 Mac 上")
             }
         }
         .padding(22)

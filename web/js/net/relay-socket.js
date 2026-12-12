@@ -34,6 +34,26 @@ export function socketURL(databaseURL, root, id) {
   return base.replace(/^http/i, "ws") + `/${root}/${encodeURIComponent(id)}/ws`;
 }
 
+// §38 statistics (v0.29.1): the page names its platform + version when it opens a socket (`?c=windows-0.29.1`), so
+// the relay's daily counts tell versions apart. Nothing else: no device, pair or person. A query parameter, not a
+// header: a browser cannot put headers on a WebSocket, and a custom header on fetch() would cost a CORS preflight.
+// REST requests carry nothing extra (the relay goes by their User-Agent).
+let webVersion = null;
+/** The web page's own version (version.json, read by ui/version.js); the apps' bridge knows theirs. */
+export function setClientVersion(v) { webVersion = v ?? null; }
+/** "<platform>-<x.y.z>" of this page (windows / linux / android / ios from the app's bridge, else web); null when the
+ * version is not known yet. */
+export function clientTag(g = globalThis) {
+  const d = g?.luluDesktop?.isDesktop ? g.luluDesktop : null;
+  const platform = d ? (["linux", "android", "ios"].includes(d.platform) ? d.platform : "windows") : "web";
+  const m = /^v?(\d{1,4}\.\d{1,4}\.\d{1,4})(?![\d.])/.exec(String((d ? d.version : webVersion) ?? "").trim());
+  return m ? `${platform}-${m[1]}` : null;
+}
+/** The socket URL with `?c=<clientTag>` (unchanged when there is no tag). */
+export function withClientTag(url, tag = clientTag()) {
+  return tag ? `${url}${String(url).includes("?") ? "&" : "?"}c=${encodeURIComponent(tag)}` : url;
+}
+
 /** A REST URL of this room (firebase.js buildURL) → {path, query} of a frame; null for anything else. */
 export function routeOf(url, databaseURL, root, id) {
   const prefix = `${trimBase(databaseURL)}/${root}/${encodeURIComponent(id)}`;
@@ -268,7 +288,7 @@ export class RoomSocket {
   }
 
   async open() {
-    const ws = new this.WS(this.url);
+    const ws = new this.WS(withClientTag(this.url));   // §38: ?c=<platform>-<version>
     this.gen = (this.gen ?? 0) + 1;
     const ok = await new Promise((resolve) => {
       let settled = false;

@@ -62,3 +62,55 @@ test("a check-in from the Mac closes the bubble and 「👁️ 该滴了」 with
     mock.timers.reset();
   }
 });
+
+test("§42: remote days older than 30 are pruned once a day; a 413 prunes at once, without a retry loop", async () => {
+  const t0 = E.slotInstant("2027-02-10", "09:00", TZ);
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: t0 });
+  mem.clear();
+  try {
+    const settings = { enabled: true, times: ["08:00"], notify: false, at: t0 - 86_400_000, device: "mac-1" };
+    let remoteDays = ["2026-11-01", "2026-12-31", E.dayKey(t0 - 30 * 86_400_000, TZ), "2027-02-09", "2027-02-10"];
+    const lists = [], deletes = [], puts = [];
+    let full = false;
+    const sync = {
+      getSettings: async () => settings,
+      putSettings: async () => {},
+      getDay: async () => ({}),
+      putDone: async (d, s) => {
+        puts.push(s);
+        if (full) throw Object.assign(new Error("HTTP 413"), { kind: "http", status: 413 });
+      },
+      deleteDone: async () => {},
+      listDays: async () => { lists.push(Date.now()); return remoteDays; },
+      deleteDays: async (ks) => { deletes.push(ks); remoteDays = remoteDays.filter((k) => !ks.includes(k)); full = false; },
+    };
+    const ed = createEyedrops({ sync, deviceId: "web-test", scheduler: { setTimeout, clearTimeout }, show: () => {}, hide: () => {}, onChange: () => {} });
+    await flush();
+    assert.equal(lists.length, 1, "pruned on the first pull");
+    assert.deepEqual(deletes, [["2026-11-01", "2026-12-31"]], "older than 30 days only; the 30th day back is kept");
+
+    // pulls every 30 min, but the prune is once a day (also across a reload: eyedropsPrunedAt)
+    mock.timers.tick(2 * 3_600_000); await flush();
+    assert.equal(lists.length, 1);
+    mock.timers.tick(22 * 3_600_000); await flush();
+    assert.equal(lists.length, 2, "a day later");
+
+    // an old client filled the node: the check-in gets 413 → prune now; the write stays pending, retried at the next pull
+    remoteDays.push("2026-10-01");
+    full = true;
+    const before = lists.length;
+    ed.markDone(E.slotId(E.dayKey(Date.now(), TZ), "08:00"));
+    await flush();
+    assert.equal(lists.length, before + 1, "413 → one prune");
+    assert.ok(deletes.at(-1).includes("2026-10-01"));
+    assert.equal(ed.syncLine(), "同步失败，稍后重试", "the user sees it failed (pending), not a silent loop");
+    const putsAfter = puts.length;
+    mock.timers.tick(60_000); await flush();
+    assert.equal(puts.length, putsAfter, "no retry within the minute");
+    mock.timers.tick(30 * 60_000); await flush();
+    assert.equal(puts.length, putsAfter + 1, "retried with the next pull");
+    assert.equal(ed.syncLine(), "已和家里的 Mac 同步 ✓");
+  } finally {
+    mock.timers.reset();
+  }
+});

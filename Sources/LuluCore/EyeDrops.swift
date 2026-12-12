@@ -275,6 +275,18 @@ public enum EyeDrops {
     /// Local date "yyyy-MM-dd" of `ms` in `tz`.
     public static func dayKey(_ ms: Int64, tz: TimeZone) -> String { LocalClock.dayString(ms, tz: tz) }
 
+    /// upgrade-compat §42: days of check-ins kept on the server. Nothing reads a day older than 14 (the local mirror);
+    /// once a day the active device deletes remote `days/<day>` older than this (the relay itself drops > 90 days).
+    public static let remoteKeepDays = 30
+    public static let pruneEveryMs: Int64 = 86_400_000
+
+    /// The well-formed day keys of `keys` before the local day `keepDays` days ago (that day is kept), sorted.
+    /// Web twin: `staleDays` in web/js/core/eyedrops.js; shared vector web/tests/vectors/eyedrops-prune.json.
+    public static func staleDays(_ keys: [String], now: Int64, tz: TimeZone, keepDays: Int = remoteKeepDays) -> [String] {
+        let cutoff = dayKey(now - Int64(keepDays) * 86_400_000, tz: tz)
+        return keys.filter { LocalClock.parseDay($0) != nil && $0 < cutoff }.sorted()
+    }
+
     /// The instant of `time` on local `day` (a skipped time → the jump; a repeated time → its first occurrence).
     public static func slotInstant(day: String, time: String, tz: TimeZone) -> Int64? {
         guard let d = LocalClock.parseDay(day), let m = parseTime(time) else { return nil }

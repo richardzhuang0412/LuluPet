@@ -28,6 +28,8 @@
                           v0.28 trial outfits: "trial": true (an outfit built for the owner to try out) is copied into
                           outfits.json as is; the apps list it only under 选择造型 → 试玩造型 and never pick it at
                           launch or in the rotation (docs/upgrade-compat.md §32).
+                          v0.30 "since": "0.28" (the version that added the outfit) is copied into outfits.json; the
+                          造型衣橱 marks the outfits of the newest "since" with 「新」.
                           Any clip spec may add "pingpong": true: its frames (after "frames") play forwards and back
                           (a..b..a+1 looped; a one-shot ends one frame before it started), for single-clip outfits.
                           "padTop": 0.3 adds that fraction of the clip's height as empty space above it: on `idle`
@@ -292,7 +294,7 @@ def spec_headroom(spec):
 CLIP_LISTS = {'fidgets': 'fidget', 'stay': 'stay', 'clips': 'clip'}
 # v0.5 per-outfit settings (not clips): "label" (display name), "season" (see SEASONS) and
 # "reactionClips" (true = this outfit gets every reactions.json visitor clip of its character).
-OUTFIT_META = ('label', 'season', 'reactionClips', 'trial')
+OUTFIT_META = ('label', 'season', 'reactionClips', 'trial', 'since')
 # LuluCore OutfitSeason raw values: springFestival = 春节 ±15 days, christmas = December.
 SEASONS = ('springFestival', 'christmas')
 
@@ -538,9 +540,11 @@ for character, outfits in json.load(open('assets/sprites.json')).items():
         info = {k: actions.pop(k) for k in OUTFIT_META if k in actions}
         assert info.get('season') in (None,) + SEASONS, f'{character}/{outfit}: unknown season {info.get("season")!r} (one of {SEASONS})'
         assert info.get('trial') in (None, True), f'{character}/{outfit}: "trial" must be true or absent'
-        if 'season' in info or 'label' in info or 'trial' in info:
+        assert info.get('since') is None or isinstance(info['since'], str), f'{character}/{outfit}: "since" must be a version string'
+        if any(k in info for k in ('season', 'label', 'trial', 'since')):
             # "trial": true = built for review only, not yet picked to ship (LuluCore OutfitIndex.trials)
-            meta[outfit] = {k: info[k] for k in ('season', 'label', 'trial') if k in info}
+            # v0.30 "since": the version that added the outfit (造型衣橱 「新」 badge, LuluCore OutfitIndex.since)
+            meta[outfit] = {k: info[k] for k in ('season', 'label', 'trial', 'since') if k in info}
         have = {parse_spec(x)[0] for k in CLIP_LISTS if k != 'clips' for x in actions.get(k) or []}
         # Reaction clips are the default costume's: only outfits with "reactionClips": true get them
         # all; any other outfit only those made of its own GIFs (never another costume's clips).
@@ -676,3 +680,7 @@ if os.path.exists('assets/changelog.json'):
 # v0.5 sounds (stdlib only, also run on its own by scripts/build_app.sh).
 import build_sounds
 build_sounds.build()
+
+# v0.30 造型衣橱 thumbnails (Resources/OutfitThumbs/<character>/<outfit>.png), from the idle clips built above.
+import build_outfit_thumbs
+build_outfit_thumbs.build()

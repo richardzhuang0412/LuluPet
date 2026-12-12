@@ -778,6 +778,17 @@ function feedbackMenuItem(send = sendToRenderer) {
   };
 }
 
+/** 托盘「👗 造型衣橱…」（v0.30）：面板开在设置页，盖上造型衣橱（渲染进程 window.__luluOpenWardrobe）。`send` 只给测试换。 */
+function wardrobeMenuItem(send = sendToRenderer) {
+  return {
+    label: "👗 造型衣橱…",
+    click: () => {
+      if (isPetHiddenByTray) togglePetVisible();
+      send("openPanel", { tab: "settings", sheet: "wardrobe" });
+    },
+  };
+}
+
 // 向渲染进程发送动作指令
 function sendToRenderer(type, extra = {}) {
   if (!mainWin || mainWin.isDestroyed()) return;
@@ -838,6 +849,7 @@ function trayTemplate() {
       label: "👀 偷看 TA",
       click: () => sendToRenderer("peek"),
     }]),
+    wardrobeMenuItem(),
     { type: "separator" },
     {
       label: "📌 始终置顶",
@@ -1400,4 +1412,4 @@ app.on("window-all-closed", () => {
 });
 
 // 测试用（web/tests/windows-solo.test.mjs、linux-desktop.test.mjs）：托盘菜单的内容、开机自启
-module.exports = { trayTemplate, applyAutoLaunch, feedbackMenuItem };
+module.exports = { trayTemplate, applyAutoLaunch, feedbackMenuItem, wardrobeMenuItem };

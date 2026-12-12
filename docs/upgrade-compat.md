@@ -37,7 +37,7 @@
 | | `pomodoroState`（v0.10，JSON `{"phase": "idle\|focus\|shortBreak\|longBreak", "until": Unix 秒（暂停时没有）, "pausedRemaining": 秒（只在暂停时有）, "completedFocus": 本轮已完成的专注次数}`；缺省 = idle） | 番茄钟进度，重启后从这里恢复（`until` 是 wall clock，睡眠期间照常走，醒来后只推进一步）。老版本忽略 |
 | | `waterLog`（v0.10，JSON `{"day": "yyyy-MM-dd"（本地日期）, "cups": 杯数}`；缺省 = 空，跨天读成 0） | 今天喝了几杯 |
 | | `reminder.water` / `reminder.stand`（v0.10，JSON `{"interval", "activeSeconds", "lastTick", "snoozeUntil", "showing"}`，秒 / Unix 秒；没存过 = 按设置新建） | 喝水 / 站立提醒的累计活跃时间和「等会儿」状态 |
-| | `customReminders`（PR #5，JSON 数组 `[{"id": UUID 字符串, "title", "schedule": {"interval": {"minutes": 45}} 或 {"daily": {"minutes": [600, 960]}}, "anchor"?, "snoozeUntil"?}]`，时间是 Swift `Date` 的默认编码（2001-01-01 起的秒数，**不是** Unix 秒）；缺省 / 坏数据 = 空） | 自定义提醒（只在这台 Mac，不同步）。没有 `anchor` = 暂停。见第 34 节 |
+| | `customReminders`（PR #5，JSON 数组 `[{"id": UUID 字符串, "title", "schedule": {"interval": {"minutes": 45}} 或 {"daily": {"minutes": [600, 960]}}, "anchor"?, "snoozeUntil"?}]`，时间是 Swift `Date` 的默认编码（2001-01-01 起的秒数，**不是** Unix 秒）；缺省 / 坏数据 = 空） | 自定义提醒。没有 `anchor` = 暂停。v0.30 起是「我的设备间同步」的本地缓存，多了可选的 `updatedAt`（`Date`）/ `device`，`anchor` 改成固定的起点。见第 34、41 节 |
 | | `deviceId`（v0.11，String，UUID；第一次读取时生成并保存，每台机器 / 每个 profile 一个） | 发布在 presence 的 `device` 里，用来分辨两台机器是不是占了同一个座位（`SeatClash`）。老版本忽略这个键 |
 | | `upgradeNudgedFor`（v0.11.2，String，如 `"0.12.0"`；缺省 = 没提醒过） | 我已经被"TA 升级了"气泡提醒过的那个对方版本（`UpgradeNudge`）：同一个对方版本只弹一次，对方升到更高版本才再弹。老版本忽略这个键 |
 | | `upgradePingSent`（v0.15.5，String，如 `"0.15.5"`；缺省 = 没叫过） | 我上一次点「📣 叫 TA 升级」时自己的版本（`UpgradePing`）：同一个版本只叫一次，自己再升级后才能再叫。老版本忽略这个键 |
@@ -608,6 +608,8 @@ WebSocket），而**每一次写**（55 秒一次的 presence 保活、消息、
 
 ## 34. 自定义提醒（PR #5，Mac）
 
+> v0.30 起不再「只在这台 Mac」：配对时在我的几台设备间同步，规则也改了一处（按间隔改成固定节拍）。见第 41 节；下面是 v0.29 的原样记录。
+
 - **新本地键 `customReminders`**（第 1 节表格）：只存在这台 Mac 的这个 profile 里，**不写 Firebase / 中转，不同步到网页版、Windows、我的其他设备**。老版本不认识这个键、不读不写，降级再升级后提醒还在。
 - 解码是整个数组一起：以后给 `schedule` 加新的方式（新的 case）时，老版本会把整个数组读成空——但它不会写这个键，所以数据不会丢；新版本自己要能读老的两种。
 - 新的 `HousekeepingTask.customReminders`（wall clock）只是 app 内部的计时挂点，不涉及数据格式。
@@ -675,3 +677,169 @@ WebSocket（v0.27 §30，55 秒保活和退避都是网页版自己的代码）�
   直接失败，部署也会失败）。常量和每个 isolate 的状态挪到 `worker/src/isolate.js`；主模块只导出函数和类。
 - 测试：`relay/test/stats.test.mjs`、`feedback.test.mjs`、`report.test.mjs`；`npm run test:worker` 在 `wrangler dev --local` 上跑统计和
   反馈的一条完整路径。
+- **v0.29.1 补充：客户端自己报平台 + 版本（只为统计）**。第一天的统计里有 10 台设备是 `other`、Mac 只有 build 号，所以：
+  - Mac 发往噜噜中转（有 socket 池的房间）的 REST、SSE 和 WebSocket 升级请求带一个头 `X-LuluPet-Client: mac/0.29.1`
+    （`Sources/LuluSync/RelayClientTag.swift`；不是浏览器，不会多出预检）。发往自己的 Firebase 的请求不带。
+  - 网页 / Windows / Linux / 安卓打开 WebSocket 时在地址后面加 `?c=<平台>-<版本>`（`web/js/net/relay-socket.js` `withClientTag`：
+    windows / linux / android / ios 来自 `window.luluDesktop`，网页来自 version.json，还不知道版本时不加）。**REST 请求不加任何东西**：
+    浏览器里自定义头会让每个请求多一个 CORS 预检，查询参数也不必（现在几乎所有请求都走 socket）。
+  - 只有平台和版本（`^(mac|windows|linux|android|ios|web)[-/]\d+\.\d+\.\d+$`，别的一律不认），不是设备、配对或人的标识。
+  - 中转（`clientOfRequest`）：有合法的标签就用它（「mac 0.29.1」「web mobile 0.29.1」…），否则照旧看 User-Agent；以前的 `other`
+    细分成 `bot`、`script <curl|node|python|…>`、`unknown cfnetwork`、`unknown empty`、`unknown`。**兼容**：中转本来就不认识的查询参数
+    一律忽略（`parseQuery`），所以新客户端连还没部署这次改动的中转、老客户端连新中转都和以前一样；Firebase 不受影响（不带）。
+  - 同一版本的 Mac 小工具同步（眼药水 `tools/<座位>/eyedrops`）改走房间的 `exchange`：在噜噜中转上就是走 socket（以前每次都是
+    REST：每台 Mac 每小时约 6 个 Worker + 6 个 DO 请求 → 6 个帧 = 0.3 个 DO 请求）。路径、封装、内容一个字节都没变。
+  - Worker 把它认出来的客户端标签放进转给 Durable Object 的升级请求（`x-relay-client`，和 `x-relay-ip` 一样会覆盖客户端自己发的），
+    socket 的帧按它记；没有标签的 socket（统计开启前就连着的）记为 `unknown socket`（以前混在 `other` 里）。
+
+## 39. 造型衣橱：outfits.json 的 `since`、`outfitRotationExclude`、`Resources/OutfitThumbs`（Mac v0.30）
+
+- **outfits.json 多一个字段 `since`**（这套造型是哪个版本加的，比如 `"0.28"`）：`assets/sprites.json` 里写，`tools/build_sprites.py`
+  原样抄进 `Resources/Sprites/<角色>/outfits.json`（只加字段，第 20 节）。现在 v0.28 加的 25 套（噜噜 18、噜妹 7）标了 `"0.28"`。
+  造型衣橱给「`since` 最新的那一批」打「新」（`Wardrobe.newestSince`，按版本号比，不按字符串）；下次加造型标新的版本号，「新」自动挪过去。
+  老版本的 `OutfitIndex` 只读 `season` / `label` / `trial`，不受影响。网页的 `tools/build_web_assets.py` 也把 `since` 抄进
+  `web/assets/manifest.json` 的 `characters.<c>.outfits.<o>.since`（没有就不写；只加字段，别的素材一个字节都不变），网页衣橱用同样的
+  「`since` 最新的那一批 = 新」（`web/js/core/wardrobe.js` `newestSince`，按版本号比）。网页第一版衣橱按「上次打开衣橱以后新加的」
+  打「新」，记在本机 `lulupet.outfitSeen`；现在不用了，启动时删掉这个键。
+- **新的偏好键 `outfitRotationExclude`**（每个 profile 一份，`{角色: [造型名]}`，排好序；空了就删掉这个角色）：造型衣橱里「不想自动换到它」。
+  自动换装、「换个造型」/「随机换一套」、启动时（没固定时）的造型都从 `OutfitRules.rotationPool(regularOutfits, excluding:)` 里挑；
+  全部都排除 = 不排除。手动点、固定、TA 来串门穿的造型都不受影响。已经不存在的造型名留在里面也没事。老版本不认这个键，照旧全部轮换。
+  网页 / Windows / Linux / 安卓也一样：本机 `lulupet.outfitRotationExclude`（同样的 `{角色: [造型名]}`、排好序、空了删掉这个角色，
+  一个角色都没有了就删掉整个键），`web/js/ui/outfits.js` 的自动换装、「换个造型」/「随机换一套」和打开时的造型都从
+  `rotationPool`（`web/js/core/outfits.js`）里挑；试玩造型不能标。家里的 Mac 占着座位时网页衣橱只能看，这个也改不了（造型听 Mac 的）。
+  不跨设备同步（Mac 的偏好也是每台 Mac 各自的）。
+- **「自动换装（每 30 分钟）」开关没有新键**：开 = 没有固定（`pinnedOutfit` 里没有这个角色），关 = 固定现在穿的这套。所以和 🍊「固定这套造型」
+  永远一致。
+- **缩略图 `Resources/OutfitThumbs/<角色>/<造型>.png`** + `thumbs.json`（`{造型: {"w", "h"}}`）：`tools/build_outfit_thumbs.py` 从已经打好的
+  idle 片段第一帧做（裁到不透明的部分，160 px 高、最宽 200 px，透明底，256 色 PNG，共约 340 KB）；`build_sprites.py` 最后会调用它，
+  单独跑也行（只读 Resources，不碰 GIF，`Resources/Clips` 一个字节都不变）。缺了某张缩略图时 App 退回到解 idle 第一帧。
+- 🍊 →「选择造型」子菜单最上面多了「打开造型衣橱…」和一条分隔线，下面的造型列表和「试玩造型」子菜单不变（日志里的
+  `outfit menu: 选择造型: …` 只列造型行，格式不变）。
+
+## 40. 噜噜中转发网页推送（Web Push，v0.30）
+
+- **新东西都是"加"的**：线上格式（信封、presence、socket 帧、`push/<seat>/<id>`、`devices/<seat>/<id>` 的路径和字段）没有改名、
+  没有删字段。自己的 Firebase 的推送路径（`functions/`、`web/js/net/vapid.js` 的公钥）一个字节都没变。
+- **中转**（`relay/core/push.js`、`relay/core/webpush.js`）：一条**新**消息（这次写入才出现的 key；同一条重发不算）写进托管配对后，
+  按明文的推送提示 `p`（`m` / `r` / `a`；`0` 或没有 = 不推）、收件座位的 `push` / `presence`（`lastSeen` / `device` / `q`）/
+  `devices` 判断推给哪些订阅——规则就是 `functions/src/rules.js` 的 `whereIs` / `shouldSend` / `messageTargets`（§18 的路由矩阵），
+  勿扰 / 专注改看 `q`（有 `q` 且 `q == 0` 或 `q > 现在` = 安静 → 静音推送，`prefs.dnd == "skip"` 时不推）。群和 compat 模式不推；
+  没有眼药水推送（眼药水的时间表是密文）。`ts` 早于 6 小时不推。
+- **推送内容**（`sw.js` 读）：`{v: 1, kind: "sealed", key, tag: "msg-<key>", p, title, body, sealed?, silent?}`。`sealed` = 消息信封
+  原样（中转读不了）；`title` / `body` 是不含内容的备用文字（`m`「TA 给你发了一条消息」、`r`「TA 给你发了一个提醒」、
+  `a`「TA 回复了你的提醒」）。整个负载超过一条推送能装的 3993 字节时去掉 `sealed`。不带路由 id、配对码。
+  老的 `sw.js`（没更新的网页）收到 `kind: "sealed"` 会当成 `message` 显示备用文字——不会崩、不会漏通知。
+- **网页**：`sw.js` 从 IndexedDB `lulupet-push` / `keys` / `pair` = `{routingId, key}` 取**不可导出的** AES-GCM `CryptoKey`
+  （`web/js/net/push-keys.js`，开推送 / 每次启动 `refresh()` 时写，关推送或订阅丢了时删），按 §23 的 AAD 解开，再用和
+  `functions/src/rules.js` `messagePush` 一样的文案显示（`web/tests/push.test.mjs` 对照）。解不开 → 备用文字。
+  订阅记录在托管配对里**不写** `ua`、`tz`，`prefs.eyedrops` 恒为 false。中转的 VAPID 公钥从 `GET <中转>/_relay/push/key`
+  取（`{publicKey}`，网页缓存一天；404 = 这个中转不发推送，设置里显示「推送服务还没开通」）——不是 `vapid.js` 里自己 Firebase 那把，
+  所以同一个浏览器从自己的 Firebase 换到中转时 `enable()` 会按新公钥重新订阅（已有的「公钥不同就退订重订」逻辑）。
+- **中转的订阅规则（hosted 模式，更严）**：`push/<seat>/<id>` 只能有 `endpoint` / `keys{p256dh, auth}` / `device` / `phone` / `tz` /
+  `at` / `key` / `prefs` / `vis`；`p256dh` 87 个 base64url 字符、`auth` 22 个；**`endpoint` 只能是浏览器推送服务的 https 地址**
+  （`fcm.googleapis.com`、`*.push.apple.com`、`*.push.services.mozilla.com`、`*.notify.windows.com`，不带端口和用户名）——中转会向这个地址
+  发请求，别的地址一律 403。每座位 ≤ 8 个订阅（没变）。中转上以前没有任何客户端写过订阅（托管版之前不推送），所以不影响已有数据。
+- **设备使用记录**：托管配对里网页现在也写 `devices/<seat>/<deviceId>`，但**只在这个座位有推送订阅时**（10 分钟查一次
+  `push/<seat>?shallow=true`，开 / 关推送时马上再查）；Mac 的托管配对从一开始就是这个规则（`PairChannel.activityDeviceAllowed`）。
+- **退订**：推送服务回 404 / 410 → 中转用一次内部 `PATCH push/<seat>` 删掉那条订阅（流 / socket 会看到删除）。其他错误只计数。
+- **合并**：同一个订阅 30 秒内只推一条 `m` / `a`（`r` 每条都推）。记在房间对象的内存里（对象被回收就忘了：最多多推一条），没有定时器、
+  不写存储。
+- **统计**（§38 开着时）：每条推出去的消息一批计数，`pairs|relay|push.<fcm|apple|mozilla|wns|other>|<2xx|gone|429|4xx|5xx>` 和
+  `push.coalesced|skip`；`scripts/relay_daily_report.mjs` 单独列「网页推送」，不算进请求数和计费估算。
+- **部署**（作者）：`scripts/relay_push_setup.sh` 生成 `~/LuluPet-keys/relay-vapid.json`（600）并打印三条
+  `wrangler secret put VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT`；装上、部署后中转才推送。没装 = 和以前一样
+  （`/_relay/push/key` 404，网页不显示开关）。`wrangler.toml` 不用改（没有新绑定、没有迁移）。回滚到老代码：订阅记录留在中转上
+  但没人用，无害；新网页拿不到公钥时不提供开关。
+- **费用（Workers Paid）**：每条推送 = 房间对象里一次出站 `fetch`（不是 Worker / DO 请求）+ 约 1–2 ms CPU（ECDH + HKDF + AES-GCM；
+  VAPID 签名每个推送服务每 11 小时一次）+ 等推送服务回话的墙钟时间（约 0.1–0.3 s，对象本来就因为这次写入醒着）。按每天 1 万条推送：
+  约 30 万条 / 月 × 0.128 GB × 0.3 s ≈ 1.2 万 GB-s（含量 40 万 GB-s 以内），统计开着时另加约 30 万个 RelayStats DO 请求（含量
+  100 万以内）。超出含量时上限约 $0.2 / 月。另外开了推送的座位多了设备使用记录的写入（每台在用的设备最多每分钟 1 次、空闲时每 5 分钟
+  1 次），都在行写入含量以内。
+- **不在这次范围**：Windows / Linux / 安卓 App（Electron、WebView 没有 Web Push，它们开着时自己提醒）；iPhone 原生 App（分支
+  `worktree-agent-a4b7c36e6b9ec557f`，WKWebView 里没有 Web Push，以后要推送得走 APNs）。
+- 测试：`relay/test/push.test.mjs`（RFC 8291 测试向量、VAPID JWT 校验、订阅增删、路由矩阵、合并、404 / 410、勿扰、统计、Node 版对着
+  本地假推送服务）、`npm run test:worker`（`wrangler dev --local`：Durable Object 发到本地假推送服务 `PUSH_FAKE_ORIGIN`，解密后用配对钥匙
+  打开信封）、`web/tests/push.test.mjs`（托管订阅记录、钥匙存取、`sw.js` 解开 / 退回备用文字、文案和云函数对照、设备记录的开关）。
+
+## 41. 自定义提醒：所有平台 + 在我的设备间同步（v0.30）
+
+网页版 / Windows / Linux / 安卓（都用 `web/`）有了和 Mac 一样的「⏰ 自定义提醒」；配对时同一个人的几台设备共用一份列表，同一次提醒只在一台上出现。
+规则在 `web/js/core/custom-reminders.js` 和 LuluCore `CustomReminderRules`（逐条对应），共用向量 `web/tests/vectors/custom-reminders.json`
+（`node web/tests/vectors/make-custom-reminders.mjs` 重新生成；`node --test` 和 `LuluCoreTests` 都对它检查）。
+
+- **新路径 `/pairs/{code}/tools/{seat}/reminders`**（只有我的座位的设备读写，TA 的客户端从不读；在 `pairs/$code` 下，Firebase 规则不用改；
+  中转的 `tools` 规则本来就接受任意深度的封口叶子）。**线上的时间一律是 Unix 毫秒。**
+  - `items/{id}`：一条提醒。`{"v": 1, "title", "schedule": {"kind": "interval", "minutes": 1…10080} | {"kind": "daily", "times": ["HH:mm", …]}（≤ 24 个）,
+    "enabled": bool, "anchor": 毫秒, "updatedAt": 毫秒, "device": "<最后改它的设备 id>"}`。删除 = 墓碑 `{"v": 1, "deleted": true, "updatedAt", "device"}`，
+    30 天后谁先看到谁删掉（`DELETE items/{id}` 和 `occ/{id}`）。
+  - `id` = **小写** UUID（Mac 的 `UUID` 写出去时 `lowercased()`，读的时候 key 一律转小写；不是 UUID 的 key 忽略）。
+  - **合并**：每条提醒单独比，`updatedAt` 大的赢；一样大时 `device` 字符串大的赢（确定、两边一致）。墓碑也一样参加。
+  - `occ/{id}`：这条提醒**最近一次**的状态（只留一格，覆盖写）。`{"v": 1, "occ": 毫秒（这一次的计划时刻）, "state": "shown" | "done" | "snoozed",
+    "device", "at": 毫秒, "until"?: 毫秒（只有 snoozed）}`。
+  - 读的时候宽容：标题去空格、超过 40 个字截断；没有 `anchor` = `updatedAt`；`times` 里坏的去掉；**不认识的 `schedule.kind`（以后的新方式）
+    整条原样保留、不提醒、不改写，只能删除**（列表里写「新版本的提醒」）；`occ` 里不认识的 `state` = 没有记录。`v` 只是提示，按字段解码。
+  - 噜噜中转：每个叶子是封口的 `{n, c}`，绑定在自己的路径上（和眼药水一样，`tools/<座位>/…`），中转看不到标题和时间；挪到别的路径就打不开，读成没有。
+    中转 `tools` 节点的上限（原来 64 KB，§42 起 256 KB）：20 条提醒 + 20 格 `occ` 约 13 KB。
+- **时间表（两边一样算）**：按间隔 = `anchor + k × N 分钟`（k ≥ 1），`anchor` 在打开 / 改了时间表时设成当时，**晚提醒了一次不会把后面的往后推**
+  （v0.29 Mac 是「从上次提醒起再过 N 分钟」；改成固定节拍是为了每台设备算出同一个时刻）。每天定时 = `anchor` 之后各台设备**自己时区**的这些时刻
+  （夏令时：跳过的时刻在跳过后的第一刻、重复的一小时只算第一次，`js/core/tz.js` / `LocalClock`）。漏掉的合成最近一次；最近一次已经晚了 2 小时以上就不补。
+  「等会儿」= 这一次 10 分钟后再来；新的一次先到就不等了。
+- **一台设备提醒（「正在用的那台」）**：到点的设备先读 `occ/{id}`：
+  - 已经 `done` → 这次不提醒；`snoozed` 且 `until` 还没到 → 等到那时；
+  - 别的设备 `shown` 且 `at` 在 5 分钟内（`CLAIM_MS`）→ 这台不提醒，等那个认领过期再看；
+  - 都没有：这台**正在用**（网页：页面在前台或 5 分钟内有输入 / IdleDetector；Mac：键鼠空闲 < 300 秒且桌宠在屏幕上）就写 `shown` 认领并冒泡，
+    不在用就 1 分钟后再看。
+  - 气泡开着时每分钟读一次：别的设备 `done` / `snoozed` → 收起；记录换成了别的设备（它接手了）→ 收起；这台 3 分钟内有真实输入
+    （`devices.js` 的 `ACTIVE_WINDOW_MS`，和推送选设备同一个「在用」）→ 每 4 分钟续一次认领。没人用了就不续，5 分钟后正在用的那台接手。
+  - 读失败（断网 / 3 秒超时）→ 按本机显示。两台同时认领时，后写的那条留下，另一台下一分钟收起。
+  - 「完成了」/ 关掉气泡 → `done`；「等会儿」→ `snoozed` + `until`。写失败排队重试（30 秒起、最多 5 分钟）。认领写失败不重试。
+  - 推送：中转 / 云函数看不到提醒内容，**不推送自定义提醒**；手机要开着噜噜（安卓前台服务一直在）才会响。
+- **一个人用（没配对）**：只在本机，不读写网络，到点就提醒（不看在不在用），和 v0.29 Mac 一样。
+- **Mac 本地**（第 1 节）：`customReminders` 还是本地缓存（Swift `Date` = 2001 起的秒，写线上时换成 Unix 毫秒）。新增：
+  - `customRemindersRun`：`{"<小写 id>": {"handled": 毫秒（这台已经处理过的最近一次）, "snooze"?: {"occ", "until"}}}`；
+  - `customRemindersSync`：`{"target"?: "<server>|<数据库地址>|<配对码>|<座位>", "tombstones": {id: {"updatedAt", "device"}}, "unknown": {id: <原样的叶子>},
+    "pendingOcc": {id: <occ 叶子>}}`。坏数据 = 空。
+  - **迁移**：v0.29 留下的提醒没有 `updatedAt`，读进来时补成现在 + 这台 Mac；第一次和某个配对同步时，本地赢的整条上传（所以老提醒会出现在网页上）。
+    换配对 / 座位：本地列表和新的那边重新合并。
+  - 降级回 v0.29：老版本照读 `customReminders`（多的键忽略），`anchor` 是很早的起点 → 到点补一次或安静跳过后接着按老规则走；它不同步，也不写
+    新的键；再升级回来时按 `updatedAt` 合并，不丢。
+- **网页本地键**：`lulupet.customReminders` = `{items: {id: 线上叶子}}`（含墓碑）、`lulupet.customRemindersRun`（同 Mac）、
+  `lulupet.customRemindersPending` = `{items: [id], occ: {id: 叶子}}`。
+- **通知**：网页 / Windows / 安卓用已有的 `own-remind` 种类，`remind` = `"custom:<id>"`，tag `own-custom:<id>`，按钮 `done`（完成了）/ `later`；
+  所以 `sw.js`、`windows/notify.js`、安卓 `Notifier` 都不用改（划掉通知 = 完成了，和 Mac 关掉气泡一样）。
+- 测试：`web/tests/custom-reminders.test.mjs`（向量 + 两台设备的控制器）、`custom-reminders.net.test.mjs`（假 Firebase + 中转封口）、
+  `LuluCoreTests`（`CustomReminderVectors.swift`、迁移、老格式）；e2e `design/v030-custom-reminders/scripts/e2e.mjs`（Mac 离屏实例 + 网页同一座位，
+  中转和假 Firebase 各一遍；`--custom-test-timing` 把 5 分钟 / 4 分钟 / 1 分钟缩成 20 / 16 / 4 秒）。
+
+## 42. 眼药水的旧打卡记录：客户端每天清 30 天前的，中转兜底清 90 天前的、`tools` 上限 256 KB（v0.30）
+
+**问题**：`/pairs/{code}/tools/{seat}/eyedrops/days/<yyyy-MM-dd>/<HHmm>` 从 v0.18 起只增不删（本地镜像只留 14 天，线上从来不删）。
+噜噜中转按整个 `tools/{seat}` 节点算大小，原来上限 64 KB；封口后每格打卡约 150 字节，一天 4–8 次 ≈ 0.6–1.2 KB，
+两个月左右就满了，之后这个座位在 `tools/{seat}` 下的**每一次**写（眼药水打卡、设置，§41 的自定义提醒）都回 413。
+中转 2026-12-08 上线，最早的用户大约 2027 年 2 月初碰到。自己的 Firebase 没有这个上限，但也一直在长。
+
+- **日期 key 是明文**：封口的只是 `days/<日期>/<HHmm>` 下面的叶子 `{n, c}`，`<日期>` 本身是路径上的明文（DESIGN §2.3），
+  所以中转不用解密就能按日期删。
+- **客户端（Mac、网页 / Windows / Linux / 安卓）**：每天一次（Mac：启动后第一次 step，之后每 24 小时，跟着 10 分钟一次的设置刷新走；
+  网页：页面第一次拉设置时，之后 30 分钟一次的拉取里满 24 小时才做，记在 `lulupet.eyedropsPrunedAt`，重新打开页面不会重复），
+  先 `GET …/eyedrops/days.json?shallow=true`（只要 key，不下载打卡），再把**本地日期 30 天前那天之前**的日子用一个
+  `PATCH …/eyedrops/days.json {"<日期>": null, …}`（每次最多 100 个）删掉。规则 `EyeDrops.staleDays` / `staleDays`（js/core/eyedrops.js），
+  共用向量 `web/tests/vectors/eyedrops-prune.json`。我的几台设备谁先跑谁删，重复删无害。本地 14 天的镜像不动；没有任何界面读 14 天以前的日子。
+  - 写眼药水时收到 **413**：马上清一次（每小时最多一次），没写成的那条留在 `eyedropsPending`，按原来的退避再试
+    （Mac 30 秒起、最多 5 分钟；网页下一次 30 分钟的拉取），不会连着重试；界面写「同步失败，稍后重试」。
+  - 噜噜中转上的 shallow 读：网页 `pair-db` 的 `get` 带 `shallow=true` 时不再去开封（返回的只是 key）；Mac 的 `ToolsSync.listDays` 本来就不开封。
+- **中转兜底（老客户端不用升级）**：
+  - `tools` 每个座位的上限 64 KB → **256 KB**（`relay/core/rules.js` `SIZE.tools`）。
+  - 每次写 `tools/{seat}`，中转先把 `eyedrops/days` 下**比中转的 UTC 日期早 90 天以上**的日子删掉，再检查大小（`pruneToolsDays`，
+    hosted 和 compat 模式都做；群没有 `tools`）。90 天 × 8 次 × 150 字节 ≈ 110 KB + 提醒 13 KB，离 256 KB 还远，
+    所以从不清理的老客户端也一直能写。存储：每对最多两个座位 × 256 KB，跟每对 10 MB 的总上限比可以忽略。
+  - **要重新部署中转才对老客户端生效**（`relay/worker` 里 `npx wrangler deploy`）；不部署的话，只有升级到 v0.30 的客户端自己会清。
+- **自定义提醒**（§41）：墓碑 30 天后删（`DELETE items/{id}` + `occ/{id}`，Mac `CustomRemindersController.refresh`、网页 `custom-reminders.js`），
+  `occ` 每条只有一格、跟着提醒一起删，所以不会一直长；写失败的退避最长 5 分钟，没有紧密重试。
+- **降级**：v0.30 及更早的客户端不认识这些，照常只读写当天 / 前一天的 `days/<日期>`；被删的都是它们不会再读的旧日子。
+- **自己的 Firebase**：规则不用改（`pairs/$code` 下随便读写），客户端照样每天清；Firebase 没有 64 KB 的上限，清理只是让数据库别一直长。
+  云函数（functions/）只读当天和前一天的 `days`，不受影响。
+- 测试：`relay/test/rules.test.mjs`（老客户端一年每天 8 次打卡 + 20 条提醒一直 200，节点留约 90 天；shallow 列出 + PATCH null 删除），
+  `web/tests/eyedrops.test.mjs`（向量）、`ui.eyedrops.test.mjs`（每天一次、413 马上清且不连着重试）、`net.v2.test.mjs`（假 Firebase 上的线上格式）、
+  `eyedrops-prune.net.test.mjs`（Node 中转 hosted：封口树的 key 能列、能删，剩下的照样能开）；`LuluCoreTests` 的 `EyeDropsPruneTests.swift`
+  （向量、`listDays` / `deleteDays` 的请求，自己的 Firebase 和中转各一遍）。

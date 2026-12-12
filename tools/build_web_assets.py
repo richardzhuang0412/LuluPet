@@ -15,6 +15,8 @@ and writes web/assets/:
   sprites/<clipid>-h240.<sha10>.webp     one sprite sheet per stored clip: distinct frames ("cells"), 240 px tall, 8 columns
   stickers/<id>.<sha10>.webp             animated WebP, longest side 200 px
   stickers/thumbs.<sha10>.webp           every sticker's first frame in a 72 px cell (one request)
+  outfits/<character>-thumbs.<sha10>.webp  v0.30 造型衣橱: every outfit's idle pose, one 120x160 cell each (one request
+                                          per character, loaded only when the wardrobe opens: not first screen)
 
 File names carry the first 10 hex digits of the file's sha256, so a file never changes under the same
 name (cache forever). Output is deterministic (same inputs -> byte-identical files); files under
@@ -29,7 +31,8 @@ build fails naming the clip / outfit.
 Budgets (§5; the build fails when one is exceeded): idle sheet <= 320 KB; outfit (core actions + all
 fidgets, distinct sheet files) <= 2.5 MB; weather sheet <= 600 KB; couple sheet and every clip a
 reactions.json `visitor` pool names (click / poke included) <= 900 KB; first screen (manifest + largest
-idle + largest default-outfit idle + thumbs) <= 1.5 MB; sticker <= 400 KB; web/assets total <= 150 MB.
+idle + largest default-outfit idle + thumbs) <= 1.5 MB; sticker <= 400 KB; outfit thumbnail sheet (per character)
+<= 256 KB; web/assets total <= 150 MB.
 
 usage: nice -n 10 python3 tools/build_web_assets.py
 """
@@ -51,6 +54,11 @@ STICKER_MAX = 200
 STICKER_QUALITIES = (75, 65, 55)
 THUMB = 72
 THUMB_COLS = 10
+# v0.30 造型衣橱 thumbnails: the idle pose of every outfit, cropped around the character (all idle frames' union, so
+# the hover animation fits the same box), bottom-aligned, OUTFIT_THUMB_W x OUTFIT_THUMB_H per cell.
+OUTFIT_THUMB_W, OUTFIT_THUMB_H = 120, 160
+OUTFIT_THUMB_COLS = 8
+OUTFIT_THUMB_PAD = 0.04          # of the character's height, around the union box
 # Actions exported per outfit (missing ones are simply absent; see "modes" in the manifest).
 ACTIONS = ('idle', 'happy', 'react', 'sleep', 'quiet', 'run', 'wave')
 MODES = {'idle': 'loop', 'sleep': 'loop', 'run': 'loop', 'quiet': 'still',
@@ -66,6 +74,7 @@ BUDGET_WEATHER = 600 * KB
 BUDGET_OUTFIT = 2560 * KB
 BUDGET_FIRST = 1536 * KB
 BUDGET_STICKER = 400 * KB
+BUDGET_OUTFIT_THUMBS = 256 * KB
 BUDGET_TOTAL = 150 * MB
 
 
@@ -205,6 +214,7 @@ def outfit_plan(character):
         info = index.get(o, {})
         outfits[o] = {
             'label': info.get('label', o), 'season': info.get('season'), 'trial': info.get('trial') is True,
+            'since': info.get('since') if isinstance(info.get('since'), str) and info.get('since') else None,
             'actions': {a: u for a in ACTIONS if (u := clip_use(f'{d}/{a}'))},
             'fidgets': clip_index(f'{d}/fidgets.json', d),
             'stay': clip_index(f'{d}/stay.json', d),
@@ -332,7 +342,8 @@ def build_clips():
                       'stay': [n for n, _, _ in spec['stay']],
                       'extras': [n for n, _, _ in spec['extras']],
                       'named': named, 'clipSounds': sounds,
-                      **({'trial': True} if spec['trial'] else {})}   # v0.28 trial outfits (outfits.json "trial")
+                      **({'trial': True} if spec['trial'] else {}),   # v0.28 trial outfits (outfits.json "trial")
+                      **({'since': spec['since']} if spec['since'] else {})}   # v0.30 造型衣橱 「新」 (outfits.json "since")
         wout = {look: [dict({'name': n, 'clip': key_of[u]}, **({'sound': s} if s else {})) for n, u, s in entries]
                 for look, entries in weather.items()}
         characters[c] = {'order': order, 'outfits': out, 'weather': wout}
@@ -341,6 +352,64 @@ def build_clips():
         if lv:
             notes.append(f'clip {cid} encoded at quality {QUALITY_STEPS[lv][0]} (budget)')
     return clips, characters, couples_out, groups, level, notes
+
+
+# ---------------------------------------------------------------- outfit thumbnails (v0.30 造型衣橱)
+
+def idle_box(cid):
+    """Union of the opaque pixels (alpha > 8) of every frame of stored clip `cid`, in source pixels, and frame 0."""
+    stored = load_json(f'{CLIPS}/{cid}/meta.json')
+    ext = stored.get('ext', 'png')
+    box, first = None, None
+    for i in range(stored['frames']):
+        fr = Image.open(f'{CLIPS}/{cid}/{i:03d}.{ext}').convert('RGBA')
+        if first is None:
+            first = fr
+        b = fr.getchannel('A').point(lambda a: 255 if a > 8 else 0).getbbox()
+        if b:
+            box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+    return box or (0, 0, stored['width'], stored['height']), first
+
+
+def thumb_crop(box):
+    """The source rect [x, y, w, h] (cell aspect, may reach past the frame) that frames `box` bottom-aligned."""
+    x0, y0, x1, y1 = box
+    pad = max(2, round((y1 - y0) * OUTFIT_THUMB_PAD))
+    need_h = (y1 - y0) + 2 * pad
+    need_w = (x1 - x0) + 2 * pad
+    h = max(need_h, math.ceil(need_w * OUTFIT_THUMB_H / OUTFIT_THUMB_W))
+    w = round(h * OUTFIT_THUMB_W / OUTFIT_THUMB_H)
+    return [round((x0 + x1) / 2 - w / 2), y1 + pad - h, w, h]
+
+
+def build_outfit_thumbs(characters, clips):
+    """One sheet per character; sets outfits[o]['thumb'] = cell index and ['thumbCrop'] = the source rect."""
+    out = {}
+    for c, ch in characters.items():
+        cells = []
+        for i, o in enumerate(ch['order']):
+            of = ch['outfits'][o]
+            cid = clips[of['actions']['idle']]['file'].split('/')[1].split('-h')[0]
+            box, first = idle_box(cid)
+            x, y, w, h = thumb_crop(box)
+            cells.append(first.crop((x, y, x + w, y + h)).resize((OUTFIT_THUMB_W, OUTFIT_THUMB_H), Image.LANCZOS))
+            of['thumb'] = i
+            of['thumbCrop'] = [x, y, w, h]
+        cols = min(OUTFIT_THUMB_COLS, len(cells))
+        rows = math.ceil(len(cells) / cols)
+        im = Image.new('RGBA', (cols * OUTFIT_THUMB_W, rows * OUTFIT_THUMB_H), (0, 0, 0, 0))
+        for i, t in enumerate(cells):
+            im.paste(t, ((i % cols) * OUTFIT_THUMB_W, (i // cols) * OUTFIT_THUMB_H))
+        for q, aq in QUALITY_STEPS:
+            data = webp_bytes(im, quality=q, alpha_quality=aq, method=6)
+            if len(data) <= BUDGET_OUTFIT_THUMBS:
+                break
+        else:
+            fail(f'{c} outfit thumbnails are {len(data) / KB:.0f} KB > {BUDGET_OUTFIT_THUMBS // KB} KB')
+        name = f'outfits/{c}-thumbs.{sha10(data)}.webp'
+        write(name, data)
+        out[c] = {'file': name, 'w': OUTFIT_THUMB_W, 'h': OUTFIT_THUMB_H, 'cols': cols, 'count': len(cells)}
+    return out
 
 
 # ---------------------------------------------------------------- tool clips
@@ -501,6 +570,7 @@ def main():
         fail('Resources/Clips missing')
     clips, characters, couples, groups, level, notes = build_clips()
     stickers, thumbs, favorites, groups_st, sticker_report, snotes = build_stickers()
+    outfit_thumbs = build_outfit_thumbs(characters, clips)
     tools = tool_clips()
     reactions = load_json('Resources/reactions.json')
     changelog = load_json('Resources/changelog.json') if os.path.exists('Resources/changelog.json') else []
@@ -532,6 +602,7 @@ def main():
         'stickers': stickers,
         'stickerGroups': groups_st,
         'thumbs': thumbs,
+        'outfitThumbs': outfit_thumbs,
         'defaultFavorites': favorites,
         'changelog': changelog,
         'totalBytes': assets_total,
@@ -543,7 +614,7 @@ def main():
     mdata = (text + '\n').encode('utf-8')
     write('manifest.json', mdata)
 
-    for path in sorted(glob.glob(f'{OUT}/sprites/*') + glob.glob(f'{OUT}/stickers/*')):
+    for path in sorted(glob.glob(f'{OUT}/sprites/*') + glob.glob(f'{OUT}/stickers/*') + glob.glob(f'{OUT}/outfits/*')):
         rel = os.path.relpath(path, OUT)
         if rel not in _written:
             os.remove(path)
@@ -585,6 +656,8 @@ def main():
     big = max(sticker_report, key=lambda r: r[1])
     print(f'sprites: {sum(1 for k in _written if k.startswith("sprites/"))} sheets; largest sticker {big[0]} '
           f'{big[1] / KB:.0f} KB; sheets below quality {QUALITY_STEPS[0][0]}: {sum(1 for v in level.values() if v)}')
+    for c, t in outfit_thumbs.items():
+        print(f'outfit thumbnails {c}: {t["count"]} cells, {_written[t["file"]] / KB:.1f} KB ({t["file"]})')
     print(f'manifest {len(mdata) / KB:.1f} KB; first screen (worst case) {first / KB:.0f} KB; '
           f'web/assets total {total / MB:.2f} MB')
     for n in notes + snotes:

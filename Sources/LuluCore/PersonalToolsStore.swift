@@ -40,6 +40,19 @@ public final class PersonalToolsStore: @unchecked Sendable {
         set { save(newValue, "customReminders") }
     }
 
+    /// v0.30 `customRemindersRun`: {"<wire id>": {"handled": ms, "snooze"?: {"occ": ms, "until": ms}}} (bad = empty).
+    public var customRemindersRun: [String: CustomReminderRun] {
+        get { load("customRemindersRun") ?? [:] }
+        set { save(newValue.isEmpty ? nil : newValue, "customRemindersRun") }
+    }
+
+    /// v0.30 `customRemindersSync`: {"target"?, "tombstones": {id: {updatedAt, device}}, "unknown": {id: leaf},
+    /// "pendingOcc": {id: leaf}} (bad = empty).
+    public var customRemindersSync: CustomRemindersSyncState {
+        get { load("customRemindersSync") ?? CustomRemindersSyncState() }
+        set { save(newValue == CustomRemindersSyncState() ? nil : newValue, "customRemindersSync") }
+    }
+
     /// v0.14.4 key `remindSnooze.water` / `remindSnooze.stand` (JSON `{"ackOf", "at"}`; absent = none): which partner
     /// reminder the current 「等会儿」 answers. Additive; older versions ignore it.
     public func remindSnooze(_ kind: ReminderKind) -> RemindSnoozeOrigin? { load("remindSnooze.\(kind.rawValue)") }

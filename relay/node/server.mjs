@@ -12,6 +12,9 @@
 //   --db :memory:   (default) nothing is written to disk
 //   --no-ws         v0.27: refuse WebSocket upgrades (like a proxy that blocks them; clients fall back to SSE + REST)
 //   --metrics-every MS   how often the counters line is logged (default 60 s; e2e scripts read it)
+//   --vapid-file F  v0.30 (§40): send Web Push to the pages' subscriptions with this key pair (JSON {publicKey,
+//                   privateKey, subject} as written by scripts/relay_push_setup.sh; or the env vars VAPID_PUBLIC_KEY,
+//                   VAPID_PRIVATE_KEY, VAPID_SUBJECT). Hosted mode only. Without a key nothing is pushed.
 //   --stats-token-file F §38: daily aggregate statistics on, readable at GET /_relay/stats with this bearer token
 //                   (or the env var LULU_RELAY_STATS_TOKEN). Without a token nothing is counted.
 //
@@ -24,9 +27,10 @@ import { createRelay, SqlStore, THROTTLE_HEADER } from "../core/relay.js";
 import { handleUpgrade } from "./ws.mjs";
 import { readFileSync } from "node:fs";
 import {
-  StatsCollector, StatsStore, sealBatch, socketBatch, describeRequest, recordRequest, clientOf, tokenMatches, bearer, prehash, STATS_PATH, FLUSH_MS,
+  StatsCollector, StatsStore, sealBatch, socketBatch, describeRequest, recordRequest, clientOfRequest, tokenMatches, bearer, prehash, STATS_PATH, FLUSH_MS,
 } from "../core/stats.js";
 import { FeedbackStore, feedbackRoute, FEEDBACK_CORS, FEEDBACK_LIMITS } from "../core/feedback.js";
+import { PushSender, vapidFromEnv } from "../core/push.js";
 
 export function sqliteAdapter(file = ":memory:") {
   const db = new DatabaseSync(file);
@@ -103,6 +107,7 @@ export async function startRelay({
   port = 8787, host = "127.0.0.1", db = ":memory:", mode = "hosted", anyId = false, reject = false, limits = {},
   housekeepMs = 3_600_000, log = (s) => console.log(s), ws = true, now, metricsMs = 60_000,
   statsToken = process.env.LULU_RELAY_STATS_TOKEN || null, statsFlushMs = FLUSH_MS,
+  vapid = vapidFromEnv(process.env), pushFetch, pushCoalesceMs,
 } = {}) {
   const adapter = sqliteAdapter(db);
   const clock = now ?? (() => Date.now());
@@ -126,6 +131,11 @@ export async function startRelay({
     idPattern: anyId ? /^[A-Za-z0-9_-]{8,64}$/ : undefined,
     statsSink: stats ? ingest : null,
   });
+  // v0.30 (§40): Web Push from the relay (hosted pairs only; the push service is `pushFetch` in tests)
+  const push = vapid && mode === "hosted" ? PushSender.attach(relay, {
+    vapid, ...(pushFetch ? { fetch: pushFetch } : {}), ...(now ? { now } : {}), ...(pushCoalesceMs !== undefined ? { coalesceMs: pushCoalesceMs } : {}),
+    statsSink: stats ? ingest : null, log,
+  }) : null;
   // v0.27: what the hosted relay is billed for, counted the Node way (docs/upgrade-compat.md §30): every HTTP request
   // (= a Worker request + a Durable Object request), every socket upgrade (= one of each), every frame received
   // (= 1/20 of a Durable Object request).
@@ -187,7 +197,7 @@ export async function startRelay({
     upgraded.add(sock);
     sock.on("close", () => upgraded.delete(sock));
     // §38: the upgrade itself is counted here (ws.open), its frames in the socket's state (core/socket.js)
-    const client = stats ? clientOf(req.headers["user-agent"]) : null;
+    const client = stats ? clientOfRequest({ get: (k) => req.headers[k] ?? null }, new URL(req.url, "http://relay")) : null;
     const onOpen = stats ? (status) => {
       const path = new URL(req.url, "http://relay").pathname;
       const m = /^\/(pairs|groups)\/([^/]+)\/ws$/.exec(path);
@@ -212,6 +222,7 @@ export async function startRelay({
   return {
     url: `http://${addr.address}:${addr.port}`,
     relay,
+    push,
     counters,
     stats: stats ? { store: stats.store, feedback: stats.feedback, flush: async () => { await flushStats(); await stats.pending; } } : null,
     close: () => new Promise((resolve) => {
@@ -230,6 +241,9 @@ export async function startRelay({
   };
 }
 
+/** {publicKey, privateKey, subject} (relay-vapid.json) → the env var names vapidFromEnv reads. */
+const vapidEnv = (j) => ({ VAPID_PUBLIC_KEY: j?.publicKey, VAPID_PRIVATE_KEY: j?.privateKey, VAPID_SUBJECT: j?.subject });
+
 const isMain = import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("relay/node/server.mjs");
 if (isMain) {
   const args = process.argv.slice(2);
@@ -240,6 +254,7 @@ if (isMain) {
     mode: opt("--mode", "hosted"), anyId: args.includes("--any-id"), reject: args.includes("--reject"),
     ws: !args.includes("--no-ws"), metricsMs: Number(opt("--metrics-every", 60_000)),
     ...(tokenFile ? { statsToken: readFileSync(tokenFile, "utf8").trim() } : {}),
+    ...(opt("--vapid-file", null) ? { vapid: vapidFromEnv(vapidEnv(JSON.parse(readFileSync(opt("--vapid-file"), "utf8")))) } : {}),
   });
   console.log(`lulupet relay on ${url} (mode ${opt("--mode", "hosted")}${args.includes("--reject") ? ", rejecting" : ""})`);
   // A clean stop stores the presence held by open sockets (close() above); a second signal or 3 s = exit anyway.

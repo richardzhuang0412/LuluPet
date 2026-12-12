@@ -53,10 +53,13 @@ test("hosted: presence keeps only routing fields in the clear; tools are sealed 
 
   for (let i = 0; i < 8; i++) assert.equal((await call("PUT", P(r, `devices/lulu/d${i}`), { kind: "web", activeAt: 1, at: 2 })).status, 200);
   assert.equal((await call("PUT", P(r, "devices/lulu/d8"), { kind: "web", activeAt: 1, at: 2 })).status, 403, "9th device");
-  const sub = { endpoint: "https://push.example.test/abc", keys: { p256dh: "x", auth: "y" }, prefs: {} };
+  // v0.30 (§40): the hosted relay sends to these endpoints itself, so only known push services and well-formed keys
+  const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "B" + "A".repeat(86), auth: "A".repeat(22) }, prefs: {} };
   assert.equal((await call("PUT", P(r, "push/lumei/s1"), sub)).status, 200);
   assert.equal((await call("PUT", P(r, "push/lumei/s2"), { ...sub, ua: "Safari · iOS" })).status, 403, "no user agent on the hosted relay");
   assert.equal((await call("PUT", P(r, "push/lumei/s3"), { ...sub, endpoint: "http://x" })).status, 403);
+  assert.equal((await call("PUT", P(r, "push/lumei/s4"), { ...sub, endpoint: "https://push.example.test/abc" })).status, 403, "not a push service");
+  assert.equal((await call("PUT", P(r, "push/lumei/s5"), { ...sub, keys: { p256dh: "x", auth: "y" } })).status, 403, "bad keys");
 });
 
 test("queries: orderBy ts with startAt / endAt / limits; shallow; errors like Firebase", async () => {
@@ -196,4 +199,60 @@ test("metrics carry counts only (no ids, no paths)", async () => {
   assert.ok(!m.includes(r));
   assert.ok(!m.includes("messages/"));
   assert.equal(relay.metrics().messagesWritten, 1);
+});
+
+// §42: a check-in leaf as the clients seal it: {"done": ms, "device": "<uuid>"} → 78 bytes sealed → 104 base64url chars.
+const LEAF = { n: "AAAAAAAAAAAAAAAA", c: "Q".repeat(104) };
+const SLOTS = ["0700", "0900", "1100", "1300", "1500", "1700", "1900", "2100"];   // EyeDrops.maxSlots = 8
+const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+test("§42 tools: old eye-drop days are dropped on write, so an old client that never prunes keeps working", async () => {
+  for (const mode of ["hosted", "compat"]) {
+    const { call, clock, relay } = local({ mode });
+    const r = mode === "hosted" ? rid() : "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    // 20 自定义提醒 + their occurrence records (≈ 13 KB, upgrade-compat §41)
+    for (let i = 0; i < 20; i++) {
+      const id = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+      assert.equal((await call("PUT", P(r, `tools/lulu/reminders/items/${id}`), { n: "AAAAAAAAAAAAAAAA", c: "Q".repeat(400) })).status, 200);
+      assert.equal((await call("PUT", P(r, `tools/lulu/reminders/occ/${id}`), { n: "AAAAAAAAAAAAAAAA", c: "Q".repeat(160) })).status, 200);
+    }
+    // An old client: 8 check-ins every day for a year, never deleting a day.
+    for (let d = 0; d < 365; d++) {
+      for (const s of SLOTS) {
+        const res = await call("PUT", P(r, `tools/lulu/eyedrops/days/${dayOf(clock.t)}/${s}`), LEAF);
+        assert.equal(res.status, 200, `${mode} day ${d} slot ${s}: ${res.status}`);
+      }
+      clock.t += 86_400_000;
+    }
+    const node = relay.store.node(r, "tools/lulu");
+    const days = Object.keys(node.eyedrops.days).sort();
+    assert.ok(days.length >= 90 && days.length <= 91, `${mode}: ≈ 90 days kept (${days.length})`);
+    assert.ok(days[0] >= dayOf(clock.t - 91 * 86_400_000), `${mode}: oldest kept ${days[0]}`);
+    assert.equal(Object.keys(node.reminders.items).length, 20, `${mode}: reminders untouched`);
+    const size = JSON.stringify(node).length;
+    assert.ok(size < 262_144 * 0.75, `${mode}: node ${size} B stays well under the cap`);
+    assert.equal((await call("PUT", P(r, "tools/lulu/reminders/occ/00000000-0000-4000-8000-000000000000"), LEAF)).status, 200,
+      `${mode}: a reminder write still goes through after a year`);
+  }
+});
+
+test("§42 tools: what the new clients do — shallow list of days, PATCH nulls; the 64 KB that used to fill up", async () => {
+  const { call, clock } = local();
+  const r = rid();
+  const keys = [];
+  for (let d = 40; d >= 0; d--) {
+    const k = dayOf(clock.t - d * 86_400_000);
+    keys.push(k);
+    assert.equal((await call("PUT", P(r, `tools/lulu/eyedrops/days/${k}/0800`), LEAF)).status, 200);
+  }
+  const listed = await (await call("GET", P(r, "tools/lulu/eyedrops/days") + "?shallow=true")).json();
+  assert.deepEqual(Object.keys(listed).sort(), keys, "shallow: day keys only");
+  assert.ok(Object.values(listed).every((v) => v === true), "no leaves in a shallow read");
+  const res = await call("PATCH", P(r, "tools/lulu/eyedrops/days"), Object.fromEntries(keys.slice(0, 10).map((k) => [k, null])));
+  assert.equal(res.status, 200, "multi-path delete");
+  const after = await (await call("GET", P(r, "tools/lulu/eyedrops/days") + "?shallow=true")).json();
+  assert.deepEqual(Object.keys(after).sort(), keys.slice(10));
+  // The bug this fixes: 8 check-ins a day are ≈ 1.2 KB, so ~2 months filled the old 64 KB node next to the reminders.
+  const perDay = JSON.stringify({ [dayOf(clock.t)]: Object.fromEntries(SLOTS.map((s) => [s, LEAF])) }).length;
+  assert.ok(perDay * 60 > 65_536 - 13_000, `60 days × ${perDay} B do not fit next to the reminders in 64 KB`);
 });

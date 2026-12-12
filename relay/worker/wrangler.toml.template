@@ -39,3 +39,8 @@ new_sqlite_classes = ["RelayStats"]
 [observability]
 enabled = true
 head_sampling_rate = 0.01   # request logs carry the URL, i.e. the routing id: keep sampling low, retention short
+
+# v0.30 §40 Web Push from the relay (relay/README.md "网页推送"): no binding or migration, only three secrets. Nothing is
+# pushed (and /_relay/push/key is a 404) until they are installed; scripts/relay_push_setup.sh prints the commands:
+#   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
+# PUSH_FAKE_ORIGIN (tests only, http://127.0.0.1:<port>) sends every push to a local fake push service instead.

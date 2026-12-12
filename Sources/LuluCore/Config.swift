@@ -247,6 +247,19 @@ public struct ConfigStore: @unchecked Sendable {
         defaults.set(all, forKey: "outfitHistory")
     }
 
+    /// v0.30 造型衣橱 「不想自动换到它」 per character (`outfitRotationExclude`, dictionary `{role rawValue: [outfit]}`):
+    /// outfits the rotation / 换个造型 / the launch choice skip (`OutfitRules.rotationPool`). Absent = none; names of
+    /// outfits that no longer exist are harmless and kept.
+    public func outfitRotationExcluded(for role: Role) -> Set<String> {
+        Set(((defaults.dictionary(forKey: "outfitRotationExclude") as? [String: [String]]) ?? [:])[role.rawValue] ?? [])
+    }
+
+    public func setOutfitRotationExcluded(_ excluded: Set<String>, for role: Role) {
+        var all = (defaults.dictionary(forKey: "outfitRotationExclude") as? [String: [String]]) ?? [:]
+        all[role.rawValue] = excluded.isEmpty ? nil : excluded.sorted()
+        defaults.set(all, forKey: "outfitRotationExclude")
+    }
+
     /// v0.15 「常用」 stickers: the ordered ids the user pinned (`stickerFavorites`, array of strings); nil = never
     /// edited → `StickerPanel.defaultFavorites`. Unknown ids are skipped on read, never deleted.
     public var stickerFavorites: [String]? {

@@ -9,8 +9,12 @@
 // immediately on visibilitychange (keepalive when hiding: iOS freezes the page right after), and a heartbeat every
 // 5 minutes while the page is open. With the IdleDetector permission (granted in 设置 for the reminders), input
 // anywhere on the computer counts too, so a background tab on a laptop in use still says "in use".
+//
+// 噜噜中转 (v0.30, §40; design/hosted/DESIGN.md §1.4): the record is plaintext on the relay, so it is only written
+// while my seat has a push subscription (any device of the seat) — checked every 10 minutes, like the Mac
+// (PairChannel.activityDeviceAllowed). No subscription → nothing is written and nobody needs it.
 
-import { createPairDb } from "./pair-db.js";
+import { createPairDb, isHostedConfig } from "./pair-db.js";
 import { isIOS } from "./push.js";
 import { deviceRecord, HEARTBEAT_MS, INPUT_WRITE_MS } from "../core/devices.js";
 
@@ -19,6 +23,31 @@ export const INPUT_EVENTS = Object.freeze(["pointerdown", "keydown", "pointermov
 export const TICK_MS = 60_000;
 /** IdleDetector's smallest threshold: userState "active" = input within the last minute. */
 export const IDLE_THRESHOLD_MS = 60_000;
+/** Hosted: how often "does my seat have a push subscription?" is asked (one shallow GET). */
+export const HOSTED_PUSH_CHECK_MS = 600_000;
+/** Window event push-section.js fires after turning push on / off. */
+export const PUSH_CHANGED_EVENT = "lulupet-push-changed";
+
+/**
+ * Hosted gate: `allowed()` → whether the record may be written now. Asks `hasSubs()` at most every HOSTED_PUSH_CHECK_MS
+ * (and at once after `recheck()`, e.g. when push was just turned on); keeps the last answer while it cannot ask.
+ */
+export function createPushGate({ hasSubs, now }) {
+  let known = false, checkedAt = -Infinity, asking = null;
+  const ask = () => {
+    if (asking) return asking;
+    checkedAt = now();
+    asking = hasSubs().then((v) => { known = v; }, () => {}).finally(() => { asking = null; });
+    return asking;
+  };
+  return {
+    async allowed() {
+      if (now() - checkedAt >= HOSTED_PUSH_CHECK_MS) await ask();
+      return known;
+    },
+    recheck() { checkedAt = -Infinity; },
+  };
+}
 
 /** "phone": an iOS home-screen app, or a coarse pointer on a small screen; else "web" (a desktop browser). */
 export function deviceKind({ nav, matchMedia, screen, standalone }) {
@@ -86,9 +115,16 @@ export function startDeviceActivity({
   const mm = typeof win?.matchMedia === "function" ? (q) => win.matchMedia(q) : null;
   const standalone = !!mm?.("(display-mode: standalone)")?.matches || nav?.standalone === true;
   const kind = deviceKind({ nav, matchMedia: mm, screen: win?.screen, standalone });
+  const gate = isHostedConfig(config) ? createPushGate({
+    now,
+    hasSubs: async () => { const v = await fb.get(`push/${config.seat}`, { query: "shallow=true" }); return !!v && typeof v === "object" && Object.keys(v).length > 0; },
+  }) : null;
   const writer = createActivityWriter({
     kind, now, visible: doc.visibilityState !== "hidden",
-    write: (rec, keepalive) => { fb.put(path, rec, { keepalive }).catch(() => {}); },
+    write: (rec, keepalive) => {
+      if (!gate) { fb.put(path, rec, { keepalive }).catch(() => {}); return; }
+      gate.allowed().then((ok) => (ok ? fb.put(path, rec, { keepalive }) : null)).catch(() => {});
+    },
   });
 
   const onInput = () => writer.input();
@@ -111,16 +147,22 @@ export function startDeviceActivity({
     d?.addEventListener("change", () => { if (idleActive()) writer.input(); });
   });
   const timer = setIv(() => { if (idleActive()) writer.input(); writer.tick(); }, TICK_MS);
+  // push-section.js says when push was turned on / off here: the gate asks again before the next write
+  const onPushChanged = () => { gate?.recheck(); writer.input(); };
+  win?.addEventListener?.(PUSH_CHANGED_EVENT, onPushChanged);
   writer.start();
 
   return {
     writer,
     watch,
+    /** Hosted: push was just turned on / off here — ask again before the next write. */
+    recheck() { gate?.recheck(); },
     stop() {
       clearIv(timer);
       doc.removeEventListener("visibilitychange", onVis);
       for (const d of docs) for (const t of INPUT_EVENTS) d.removeEventListener(t, onInput, { capture: true });
       win?.documentPictureInPicture?.removeEventListener?.("enter", onPip);
+      win?.removeEventListener?.(PUSH_CHANGED_EVENT, onPushChanged);
     },
   };
 }

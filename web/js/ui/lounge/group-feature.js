@@ -19,6 +19,7 @@ import { groupDeviceId } from "../../core/group-seat.js";
 import { validateDatabaseURL } from "../../core/config.js";
 import { loungeLinkNote } from "../../core/link.js";
 import { url as assetURL, getManifest, stickerList, stickerById, thumbEl, outfitIds, outfitLabel } from "../assets.js";
+import { lookPicker } from "../wardrobe.js";
 
 const KEY = "lulupet." + GROUP_STORAGE_KEY;
 const readRaw = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
@@ -477,18 +478,24 @@ export function profileFields(p, { look = true } = {}) {
     b.style.background = col;
     return b;
   }));
-  const outfit = h("select.lg-to", { "aria-label": "造型", onchange: (e) => { p.outfit = e.target.value || null; } });
+  const outfit = h("select.lg-to", { "aria-label": "造型", onchange: (e) => { p.outfit = e.target.value || null; look_.update(); } });
+  const sortedIds = () => { const all = outfitIds(p.character); return [...all.filter((o) => !o.trial), ...all.filter((o) => o.trial)].map((o) => o.id); };
+  // v0.30: 「看看样子」 — the same choice as pictures (loaded only when opened)
+  const look_ = lookPicker({ character: () => p.character, ids: sortedIds, value: () => p.outfit,
+    onPick: (id) => { p.outfit = id; outfit.value = id; } });
   function fillOutfits() {
     // v0.28 trial outfits last, marked 试玩 (like the Mac's group settings)
     const all = outfitIds(p.character), sorted = [...all.filter((o) => !o.trial), ...all.filter((o) => o.trial)];
     setChildren(outfit, sorted.map((o) => h("option", { value: o.id }, (outfitLabel(p.character, o.id) || o.id) + (o.trial ? "（试玩）" : ""))));
     outfit.value = p.outfit ?? outfitIds(p.character)[0]?.id ?? "";
     if (!p.outfit) p.outfit = outfit.value || null;
+    look_.update();
   }
   if (look) fillOutfits();
   return h("div.lg-profile",
     h("div.set-row", h("span.set-label", "昵称"), h("span.set-right", nick)),
     look ? h("div.set-row", h("span.set-label", "角色"), h("span.set-right", chars)) : null,
     h("div.set-row", h("span.set-label", "颜色"), h("span.set-right", swatches)),
-    look ? h("div.set-row", h("span.set-label", "造型"), h("span.set-right", outfit)) : null);
+    look ? h("div.set-row", h("span.set-label", "造型"), h("span.set-right", outfit, look_.button)) : null,
+    look ? look_.grid : null);
 }

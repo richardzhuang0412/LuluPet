@@ -1,0 +1,115 @@
+{
+ "about": "upgrade-compat §42: which remote eye-drop days a client deletes. Hand-checked; read by web/tests/eyedrops.test.mjs (staleDays in js/core/eyedrops.js) and LuluCoreTests (EyeDrops.staleDays).",
+ "remoteKeepDays": 30,
+ "cases": [
+  {
+   "name": "Shanghai just after midnight: the day 30 days back is kept",
+   "tz": "Asia/Shanghai",
+   "now": 1802190600000,
+   "keepDays": 30,
+   "keys": [
+    "2027-01-10",
+    "2027-01-11",
+    "2026-12-31",
+    "2027-02-10",
+    "2027-02-12",
+    "2027-02-13",
+    "bad",
+    "2027-13-01",
+    "2027-02-30",
+    "2027-1-05",
+    "settings",
+    "pushed",
+    "２０２７-01-01"
+   ],
+   "stale": [
+    "2026-12-31",
+    "2027-01-10"
+   ]
+  },
+  {
+   "name": "New York across the DST start (30 x 24 h lands on the evening before)",
+   "tz": "America/New_York",
+   "now": 1805085000000,
+   "keepDays": 30,
+   "keys": [
+    "2027-01-10",
+    "2027-01-11",
+    "2026-12-31",
+    "2027-02-10",
+    "2027-02-12",
+    "2027-02-13",
+    "bad",
+    "2027-13-01",
+    "2027-02-30",
+    "2027-1-05",
+    "settings",
+    "pushed",
+    "２０２７-01-01"
+   ],
+   "stale": [
+    "2026-12-31",
+    "2027-01-10",
+    "2027-01-11",
+    "2027-02-10"
+   ]
+  },
+  {
+   "name": "UTC, keep 0 days: everything before today",
+   "tz": "UTC",
+   "now": 1802433600000,
+   "keepDays": 0,
+   "keys": [
+    "2027-01-10",
+    "2027-01-11",
+    "2026-12-31",
+    "2027-02-10",
+    "2027-02-12",
+    "2027-02-13",
+    "bad",
+    "2027-13-01",
+    "2027-02-30",
+    "2027-1-05",
+    "settings",
+    "pushed",
+    "２０２７-01-01"
+   ],
+   "stale": [
+    "2026-12-31",
+    "2027-01-10",
+    "2027-01-11",
+    "2027-02-10"
+   ]
+  },
+  {
+   "name": "nothing old",
+   "tz": "Asia/Shanghai",
+   "now": 1796086800000,
+   "keepDays": 30,
+   "keys": [
+    "2027-01-10",
+    "2027-01-11",
+    "2026-12-31",
+    "2027-02-10",
+    "2027-02-12",
+    "2027-02-13",
+    "bad",
+    "2027-13-01",
+    "2027-02-30",
+    "2027-1-05",
+    "settings",
+    "pushed",
+    "２０２７-01-01"
+   ],
+   "stale": []
+  },
+  {
+   "name": "no keys",
+   "tz": "Asia/Shanghai",
+   "now": 1802190600000,
+   "keepDays": 30,
+   "keys": [],
+   "stale": []
+  }
+ ]
+}
